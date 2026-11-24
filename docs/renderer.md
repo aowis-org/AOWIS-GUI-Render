@@ -296,6 +296,17 @@ is coloured by, in the legend's unit (`MapLabelSettings`,
   missing one keeps its place and appears in the next build. A full atlas
   defers the labels that do not fit and is cleared at the start of the next
   build, never while quads refer to it. ID and value are two centred lines.
+* Overlay text (`map_bgfx_overlay_glyphs.h`): the host's editor overlay
+  (map annotations) draws its text the same way, from its own 1024 x 1024
+  glyph atlas (never cleared under the labels' feet, nor theirs under its),
+  into a glyph canvas the overlay builders receive next to their HUD canvas
+  and atlas. The view draws it with a second `MapBgfxLabelGpu` right after
+  the overlay canvas, with the same pan offset and the labels' white halo.
+  Typing or zooming only moves quads; a glyph is rasterized once. 64 new
+  distance fields per frame; a line still missing one is deferred whole and
+  the view keeps presenting frames until it appears. A full atlas is cleared
+  at the start of the next overlay frame (`beginFrame()`); its generation
+  tells a builder that keeps a pan-reused draw list to rebuild.
 * Fade-in: a label the previous build did not draw fades in over 0.18 s, so
   labels revealed by zooming or panning do not pop; the view keeps building
   frames while one fades.

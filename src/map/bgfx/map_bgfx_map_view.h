@@ -17,6 +17,7 @@
 #include "map/bgfx/map_bgfx_hud_text_cache.h"
 #include "map/bgfx/map_bgfx_label_gpu.h"
 #include "map/bgfx/map_bgfx_labels.h"
+#include "map/bgfx/map_bgfx_overlay_glyphs.h"
 #include "map/bgfx/map_bgfx_pan_reuse.h"
 #include "map/bgfx/map_bgfx_panorama_gpu.h"
 #include "map/core/map_frame_pacer.h"
@@ -357,12 +358,16 @@ public:
     // --- Map editor (Phase 2) ---------------------------------------------------
     // Called every 2D frame after the network and before the HUD with the
     // frame's continuous camera; draws into its own canvas and atlas, which
-    // the surface uploads and submits with the HUD program. Returns the
-    // translation (logical px) to draw the canvas with: a builder may keep
-    // the canvas of an earlier frame and only move it (pure pans,
-    // map_bgfx_pan_reuse.h); QPointF() for a canvas built for this camera.
+    // the surface uploads and submits with the HUD program. Text goes into
+    // glyphs (map_bgfx_overlay_glyphs.h: signed-distance glyph quads, drawn
+    // right after the canvas with the same translation). Returns the
+    // translation (logical px) to draw both with: a builder may keep the
+    // canvases of an earlier frame and only move them (pure pans,
+    // map_bgfx_pan_reuse.h), but only while glyphs->generation() is
+    // unchanged; QPointF() for canvases built for this camera.
     using OverlayBuilder = std::function<QPointF(MapBgfxHudCanvas *canvas,
                                               MapBgfxHudTextCache *cache,
+                                              MapBgfxOverlayGlyphs *glyphs,
                                               const MapBgfx2d::Camera &camera,
                                               const QSizeF &viewport)>;
     void setOverlayBuilder(OverlayBuilder builder);
@@ -383,10 +388,12 @@ public:
                                                       QPointF *screen_position,
                                                       double *distance_m)>;
     // Called every globe frame after the terrain and the network and before
-    // the HUD; draws into the overlay's canvas and atlas (the 2D builder's,
-    // the two never run in the same frame), submitted untranslated.
+    // the HUD; draws into the overlay's canvas, atlas and glyphs (the 2D
+    // builder's, the two never run in the same frame), submitted
+    // untranslated. It rebuilds every frame, so it clears glyphs->canvas.
     using GlobeOverlayBuilder = std::function<void(MapBgfxHudCanvas *canvas,
                                                    MapBgfxHudTextCache *cache,
+                                                   MapBgfxOverlayGlyphs *glyphs,
                                                    const GlobeProjector &projector,
                                                    const GlobeElevatedProjector &elevated_projector,
                                                    const QSizeF &viewport,
@@ -630,6 +637,19 @@ private:
     MapBgfxHudTextCache overlay_text_cache{2048};
     MapBgfxHudCanvas overlay_canvas;
     MapBgfxHudGpu overlay_gpu;
+    // Overlay text (annotations): its own glyph distance atlas (created on
+    // first use: 1 MiB, never cleared under the map labels' feet and vice
+    // versa), the glyph quads and their SDF program. deferred: glyphs were
+    // still missing in the last overlay frame (keep presenting).
+    std::unique_ptr<MapBgfxGlyphAtlas> overlay_glyph_atlas;
+    MapBgfxHudCanvas overlay_glyph_canvas;
+    MapBgfxLabelGpu overlay_label_gpu;
+    bool overlay_glyphs_deferred = false;
+    // Prepares this frame's overlay glyph context (beginFrame()).
+    MapBgfxOverlayGlyphs beginOverlayGlyphs();
+    // Draws the overlay text after the overlay canvas.
+    void drawOverlayGlyphs(const MapBgfxOverlayGlyphs &glyphs, const QSizeF &logical,
+                           const QPointF &offset);
     // Map labels: settings, value formats, optional symbol boxes, the
     // builder, its glyph distance atlas (created on first use: 1 MiB) and
     // bgfx objects. The canvas is rebuilt only when label_build_key changes,

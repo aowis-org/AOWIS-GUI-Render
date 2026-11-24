@@ -1088,6 +1088,7 @@ void MapBgfxMapView::releaseGpuResources()
     this->gpu_2d_scene.release();
     this->hud_gpu.release();
     this->overlay_gpu.release();
+    this->overlay_label_gpu.release();
     this->label_gpu.release();
     this->panorama_gpu.release();
     this->panorama_upload_pending = !this->panorama_image.isNull();
@@ -1601,6 +1602,8 @@ void MapBgfxMapView::requestRedraw()
 void MapBgfxMapView::setOverlayBuilder(OverlayBuilder builder)
 {
     requestRedraw();
+    // Text of the former builder must not outlive it.
+    this->overlay_glyph_canvas.clear();
     this->overlay_builder = std::move(builder);
 }
 
@@ -1608,7 +1611,31 @@ void MapBgfxMapView::setGlobeOverlayBuilder(GlobeOverlayBuilder builder)
 {
     requestRedraw();
     this->globe_interaction_projector = GlobeProjector();
+    this->overlay_glyph_canvas.clear();
     this->globe_overlay_builder = std::move(builder);
+}
+
+MapBgfxOverlayGlyphs MapBgfxMapView::beginOverlayGlyphs()
+{
+    if (!this->overlay_glyph_atlas)
+        this->overlay_glyph_atlas = std::make_unique<MapBgfxGlyphAtlas>(1024);
+    MapBgfxOverlayGlyphs glyphs;
+    glyphs.canvas = &this->overlay_glyph_canvas;
+    glyphs.atlas = this->overlay_glyph_atlas.get();
+    glyphs.beginFrame();
+    return glyphs;
+}
+
+void MapBgfxMapView::drawOverlayGlyphs(const MapBgfxOverlayGlyphs &glyphs,
+                                       const QSizeF &logical, const QPointF &offset)
+{
+    this->overlay_glyphs_deferred = glyphs.deferred;
+    if (!this->overlay_label_gpu.ready() || this->overlay_glyph_canvas.vertices().isEmpty())
+        return;
+    this->overlay_label_gpu.uploadAtlas(this->overlay_glyph_atlas.get());
+    this->overlay_label_gpu.draw(this->map_view_id, this->overlay_glyph_canvas, logical,
+                                 MapBgfxOverlayGlyphs::HaloColor, MapBgfxOverlayGlyphs::HaloPx,
+                                 viewDevicePixelRatio(), offset);
 }
 
 void MapBgfxMapView::setLabelSettings(const MapLabelSettings &settings)
@@ -1861,10 +1888,12 @@ void MapBgfxMapView::renderOverlay(const QSizeF &logical, const MapBgfx2d::Camer
     this->overlay_text_cache.setDevicePixelRatio(ratio);
     if (overlay_screen != nullptr)
         this->overlay_text_cache.setLogicalDpi(overlay_screen->logicalDotsPerInch());
-    const QPointF offset =
-        this->overlay_builder(&this->overlay_canvas, &this->overlay_text_cache, camera, logical);
+    MapBgfxOverlayGlyphs glyphs = beginOverlayGlyphs();
+    const QPointF offset = this->overlay_builder(&this->overlay_canvas, &this->overlay_text_cache,
+                                                 &glyphs, camera, logical);
     this->overlay_gpu.uploadAtlas(&this->overlay_text_cache);
     this->overlay_gpu.draw(this->map_view_id, this->overlay_canvas, logical, offset);
+    drawOverlayGlyphs(glyphs, logical, offset);
 }
 
 void MapBgfxMapView::setPanorama(const QImage &equirectangular)
@@ -2166,7 +2195,8 @@ void MapBgfxMapView::renderGlobeOverlay(const QSizeF &logical)
     const std::uint64_t terrain_samples_before = this->globe_overlay_height_cache.samples();
     const std::uint64_t unavailable_reuses_before = this->globe_overlay_height_cache.unavailableReuses();
     const std::uint64_t evictions_before = this->globe_overlay_height_cache.evictionCount();
-    this->globe_overlay_builder(&this->overlay_canvas, &this->overlay_text_cache,
+    MapBgfxOverlayGlyphs glyphs = beginOverlayGlyphs();
+    this->globe_overlay_builder(&this->overlay_canvas, &this->overlay_text_cache, &glyphs,
                                 projector, elevated_projector, logical, frustum);
     MapRenderDiagnostics::add(MapRenderDiagnostics::Counter::GlobeTerrainHeightCacheHit,
                               quint64(this->globe_overlay_height_cache.hits() - cache_hits_before));
@@ -2180,6 +2210,7 @@ void MapBgfxMapView::renderGlobeOverlay(const QSizeF &logical)
                                       - evictions_before));
     this->overlay_gpu.uploadAtlas(&this->overlay_text_cache);
     this->overlay_gpu.draw(this->map_view_id, this->overlay_canvas, logical, QPointF());
+    drawOverlayGlyphs(glyphs, logical, QPointF());
 }
 
 void MapBgfxMapView::renderLabels(const QSizeF &logical, const MapBgfx2d::Camera &network_camera,
@@ -2784,7 +2815,8 @@ bool MapBgfxMapView::adoptInitializedDevice()
         && this->gpu_2d_scene.initialize(mapIconAtlasImage());
     const bool imagery_ready = network_ready && this->imagery_gpu.initialize();
     const bool hud_ready = imagery_ready && this->hud_gpu.initialize()
-        && this->overlay_gpu.initialize() && this->label_gpu.initialize();
+        && this->overlay_gpu.initialize() && this->label_gpu.initialize()
+        && this->overlay_label_gpu.initialize();
     // The globe is optional: without it (editor, or its GPU setup failed)
     // the 2D map works as before and the HUD offers no 3D.
     this->globe_ready = network_ready && imagery_ready && hud_ready
@@ -3015,7 +3047,9 @@ void MapBgfxMapView::renderFrameAt(double elapsed_seconds)
         || (this->host->mapViewHudEnabled() && this->hud.animating()) || this->imagery_uploads_pending
         || (globe_shown && this->globe_pending)
         || (this->distribution_network_visible && this->label_settings.anyEnabled()
-            && this->labels_dirty);
+            && this->labels_dirty)
+        // Overlay text still waiting for glyphs (creation budget per frame).
+        || this->overlay_glyphs_deferred;
     this->frame_animating = animating;
 #if defined(Q_OS_LINUX) && !defined(Q_OS_WASM)
     const bool probe_animating = (this->multi_view_probe_attached
@@ -3034,6 +3068,10 @@ void MapBgfxMapView::renderFrameAt(double elapsed_seconds)
     // Cleared before rendering: whatever asks for a frame from now on
     // (also during this one) gets the next.
     this->redraw_requested = false;
+    // Set again by this frame's overlay if its text still lacks glyphs; a
+    // frame without an overlay (layer hidden, builder removed) never keeps
+    // the map animating for it.
+    this->overlay_glyphs_deferred = false;
     // AOWIS_MAP_RENDER_DIAGNOSTICS: counts this frame and its CPU time.
     const MapRenderDiagnostics::Scope frame_timing(MapRenderDiagnostics::Counter::Frame);
     bgfx::setViewRect(this->map_view_id, 0, 0,

@@ -2,6 +2,7 @@
 #include "map/bgfx/map_bgfx_labels.h"
 #include "map/bgfx/map_bgfx_hud_canvas.h"
 #include "map/bgfx/map_bgfx_glyph_atlas.h"
+#include "map/bgfx/map_bgfx_overlay_glyphs.h"
 #include "map/bgfx/map_bgfx_hud_text_cache.h"
 #include "map/bgfx/map_bgfx_pan_reuse.h"
 #include "map/render/map_retained_network_scene.h"
@@ -749,6 +750,110 @@ void testGlyphAtlas()
     req(std::fabs(width_2x - 2.0 * width_1x) < 1e-3, "emitLine: quads scale with the zoom");
 }
 
+// Overlay text (map annotations) uses the same distance atlas as the labels:
+// one quad per glyph, a creation budget per frame, deferral instead of
+// partial lines, and a full atlas cleared only at the start of a frame.
+void testOverlayGlyphs()
+{
+    QFont font;
+    font.setPixelSize(16);
+    const quint32 tint = 0xff0c1620u;
+    MapBgfxHudCanvas canvas;
+
+    MapBgfxOverlayGlyphs missing;
+    req(!missing.valid() && !missing.line(QStringLiteral("x"), font, 0.0, 0.0, 1.0, tint)
+            && missing.generation() == 0,
+        "overlay glyphs: without canvas and atlas nothing is emitted");
+
+    MapBgfxGlyphAtlas atlas{512};
+    MapBgfxOverlayGlyphs glyphs;
+    glyphs.canvas = &canvas;
+    glyphs.atlas = &atlas;
+    glyphs.beginFrame();
+    req(glyphs.valid() && glyphs.create_budget == MapBgfxOverlayGlyphs::MaximumGlyphsPerFrame
+            && !glyphs.deferred,
+        "overlay glyphs: a frame starts with the full budget");
+    // "Pump room": eight visible glyphs, the space draws nothing.
+    req(glyphs.line(QStringLiteral("Pump room"), font, 10.0, 20.0, 1.0, tint)
+            && canvas.vertices().size() == 8 * 4 && !glyphs.deferred,
+        "overlay glyphs: one quad per visible glyph");
+    // Quads include the distance spread (SpreadPx base px, here 16/32 of it)
+    // around each glyph; the text colour is the vertex tint.
+    const double spread = MapBgfxGlyphAtlas::SpreadPx * 16.0 / MapBgfxGlyphAtlas::BasePixelSize;
+    bool placed = true;
+    for (const MapBgfxHudVertex &vertex : canvas.vertices())
+        placed = placed && vertex.x >= 10.0 - spread - 0.5 && vertex.y >= 20.0 - spread - 0.5
+            && vertex.abgr == MapBgfxHudCanvas::premultipliedAbgr(tint);
+    req(placed, "overlay glyphs: the line box starts at its top-left, tinted");
+    const int glyph_count = atlas.glyphCount();
+    const quint64 generation = glyphs.generation();
+
+    // Typing one more letter or zooming creates no new distance field for
+    // the letters already known; a new letter costs exactly one.
+    canvas.clear();
+    glyphs.beginFrame();
+    req(glyphs.line(QStringLiteral("Pump moor"), font, 10.0, 20.0, 1.0, tint)
+            && atlas.glyphCount() == glyph_count
+            && glyphs.create_budget == MapBgfxOverlayGlyphs::MaximumGlyphsPerFrame,
+        "overlay glyphs: an edited text reuses every known glyph");
+    canvas.clear();
+    req(glyphs.line(QStringLiteral("Pump room"), font, 0.0, 0.0, 1.0, tint), "overlay glyphs: 1x");
+    const double width_1x = canvas.vertices().at(1).x - canvas.vertices().at(0).x;
+    canvas.clear();
+    req(glyphs.line(QStringLiteral("Pump room"), font, 0.0, 0.0, 2.5, tint)
+            && atlas.glyphCount() == glyph_count && glyphs.generation() == generation,
+        "overlay glyphs: a zoomed text uses the same entries");
+    const double width_zoomed = canvas.vertices().at(1).x - canvas.vertices().at(0).x;
+    req(std::fabs(width_zoomed - 2.5 * width_1x) < 1e-3, "overlay glyphs: quads scale with the zoom");
+    canvas.clear();
+    glyphs.beginFrame();
+    req(glyphs.line(QStringLiteral("Pump roomX"), font, 0.0, 0.0, 1.0, tint)
+            && glyphs.create_budget == MapBgfxOverlayGlyphs::MaximumGlyphsPerFrame - 1,
+        "overlay glyphs: one new letter, one new distance field");
+
+    // Budget spent: the line is deferred whole (never half a word), and the
+    // next frames complete it.
+    MapBgfxGlyphAtlas fresh{512};
+    MapBgfxHudCanvas fresh_canvas;
+    MapBgfxOverlayGlyphs budgeted;
+    budgeted.canvas = &fresh_canvas;
+    budgeted.atlas = &fresh;
+    budgeted.beginFrame();
+    budgeted.create_budget = 3;
+    req(!budgeted.line(QStringLiteral("Valve chamber"), font, 0.0, 0.0, 1.0, tint)
+            && budgeted.deferred && fresh_canvas.vertices().isEmpty(),
+        "overlay glyphs: a line missing glyphs is deferred and emits nothing");
+    int frames = 1;
+    while (frames < 10)
+    {
+        fresh_canvas.clear();
+        budgeted.beginFrame();
+        budgeted.create_budget = 3;
+        ++frames;
+        if (budgeted.line(QStringLiteral("Valve chamber"), font, 0.0, 0.0, 1.0, tint))
+            break;
+    }
+    req(!budgeted.deferred && fresh_canvas.vertices().size() == 12 * 4 && frames > 2,
+        "overlay glyphs: deferred text appears once its glyphs exist");
+
+    // A full atlas is cleared at the start of the next frame only (quads of
+    // this frame stay valid); its generation tells kept canvases to rebuild.
+    MapBgfxGlyphAtlas tiny{64};
+    MapBgfxHudCanvas tiny_canvas;
+    MapBgfxOverlayGlyphs small;
+    small.canvas = &tiny_canvas;
+    small.atlas = &tiny;
+    small.beginFrame();
+    const quint64 tiny_generation = small.generation();
+    req(!small.line(QStringLiteral("ABCDEFGH"), font, 0.0, 0.0, 1.0, tint)
+            && small.deferred && tiny.full() && small.generation() == tiny_generation,
+        "overlay glyphs: a full atlas is not cleared mid-frame");
+    small.beginFrame();
+    req(!tiny.full() && small.generation() > tiny_generation && tiny.glyphCount() == 0
+            && !small.deferred,
+        "overlay glyphs: the next frame starts with a cleared atlas");
+}
+
 void testFadeIn()
 {
     Harness harness;
@@ -845,6 +950,7 @@ int main(int argc, char **argv)
     testPanReuse();
     testAtlasRefill();
     testGlyphAtlas();
+    testOverlayGlyphs();
     testFadeIn();
     testHaloSprite();
 

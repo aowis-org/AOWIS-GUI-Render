@@ -705,7 +705,8 @@ if(AOWIS_RENDER_BUILD_MAP_CORE)
         src/map/bgfx/map_bgfx_glyph_atlas.cpp
         src/map/bgfx/map_bgfx_glyph_atlas.h
         src/map/bgfx/map_bgfx_label_gpu.cpp
-        src/map/bgfx/map_bgfx_label_gpu.h)
+        src/map/bgfx/map_bgfx_label_gpu.h
+        src/map/bgfx/map_bgfx_overlay_glyphs.h)
     add_library(AOWIS::RenderCore ALIAS aowis-render-core)
     target_compile_features(aowis-render-core PUBLIC cxx_std_20)
     target_include_directories(aowis-render-core PUBLIC
