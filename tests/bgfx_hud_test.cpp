@@ -1260,13 +1260,18 @@ void testGlobe()
     {
         const QRectF hillshade = scan.where(MapBgfxHud::Action::ToggleHillshade);
         const double y = hillshade.center().y();
+        // scanActions() clicked "?" too, toggling the card as often as its
+        // grid hit the button: whether the card is open now depends on the
+        // font. Only a click that opens a CLOSED card is on "?"; an open
+        // card alone says nothing about the clicked position.
         double help_x = -1.0;
         for (double x = hillshade.right() + 1.0; x < hillshade.right() + 80.0 && help_x < 0.0; x += 2.0)
         {
+            const bool was_open = hud.globeHelpOpen();
             hud.mousePress(x, y);
             bool consumed = false;
             hud.mouseRelease(x, y, &consumed);
-            if (hud.globeHelpOpen())
+            if (!was_open && hud.globeHelpOpen())
                 help_x = x;
         }
         req(help_x > hillshade.right(), "\"?\" after the toggles opens the globe controls card");
