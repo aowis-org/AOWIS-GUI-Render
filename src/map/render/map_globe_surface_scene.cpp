@@ -361,7 +361,7 @@ void collectQuadtreeLeaves(
     const double subdivide_threshold_px = was_subdivided
         ? GlobeQuadtreeMergeScreenPx
         : GlobeQuadtreeSubdivideScreenPx;
-    const bool can_subdivide = zoom < MapModel::MaxZoom;
+    const bool can_subdivide = zoom < MapModel::MaxTileZoom;
 
     if (!can_subdivide || projected_size_px <= subdivide_threshold_px)
     {
@@ -531,11 +531,8 @@ QVector<MapGlobeQuadtreeLeaf> MapGlobeSurfaceScene::selectVisibleLeaves(
     {
         const int fallback_zoom = qBound(
             0,
-            int(std::lround(MapModel::viewGlobeZoomLevelForDistanceM(
-                qMax(1.0, map_model.viewGlobeDistanceM()),
-                map_model.centerLat(),
-                int(viewport_height_px)))),
-            MapModel::MaxZoom);
+            int(std::lround(map_model.viewGlobeImageryZoomLevel(viewport_size))),
+            MapModel::MaxTileZoom);
         const int fallback_tile_span = 1 << fallback_zoom;
         const int fallback_x = qBound(
             0,

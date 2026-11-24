@@ -55,7 +55,9 @@ public:
 
     static constexpr int TileSize = GeoWebMercator::TileSize;
     static constexpr int MinZoom = 1;
-    static constexpr int MaxZoom = 20;
+    static constexpr int MaxZoom = 21;
+    // Camera overzoom does not increase the native imagery/terrain LOD cap.
+    static constexpr int MaxTileZoom = 20;
     static constexpr double MinView3dNetworkGroundOffsetM = 0.0;
     static constexpr double MaxView3dNetworkGroundOffsetM = 50.0;
     static constexpr double MinView3dVerticalExaggeration = 0.5;
@@ -66,18 +68,11 @@ public:
     // opens centered on the current 2D map position -- no separate target
     // state needed. Distance is expressed directly in real meters.
     //
-    // The Min/Max/Default distances below are pinned to specific 2D-
-    // equivalent zoom levels via viewGlobeDistanceMForZoomLevel() (see
-    // that function for the exact formula, derived directly from the 2D
-    // Web Mercator ground resolution in real meters) -- using a reference viewport height of
-    // GlobeZoomReferenceViewportHeightPx and latitude 0 (equator). Actual
-    // interactive display/editing (the footer zoom control, wheel/keyboard
-    // zoom) uses the live viewport height and current latitude instead, so
-    // this reference only sets where the outer clamps sit, not the
-    // reported zoom level.
-    //   MinViewGlobeDistanceM  == viewGlobeDistanceMForZoomLevel(MaxZoom, 0, 1000)
-    //     ~360 m -- matches 2D's own maximum zoom (19), i.e. as close/
-    //     detailed as 2D ever gets.
+    // Interactive minimum orbit distance is computed from MaxZoom, the
+    // current latitude and logical viewport height (viewGlobeMinimumZoomDistanceM).
+    // MinViewGlobeDistanceM is only a physical floor for camera math and
+    // eye-preserving re-anchors; it is not the interactive zoom limit.
+    // The outer limit remains fixed at the reference viewport/equator:
     //   MaxViewGlobeDistanceM  == viewGlobeDistanceMForZoomLevel(GlobeMinZoomLevel, 0, 1000)
     //     ~11.81 Mm -- deliberately NOT 2D's own minimum zoom (1): zoom 1
     //     shows the entire planet compressed into a couple of tiles, which
@@ -87,24 +82,12 @@ public:
     static constexpr int GlobeZoomReferenceViewportHeightPx = 1000;
     static constexpr double GlobeMinZoomLevel = 4.0;
     static constexpr double GlobeFieldOfViewDeg = 45.0;
-    // The zoom<->distance formula's cos(latitude) term means its
-    // sensitivity to latitude itself grows without bound approaching a
-    // pole (d(zoom)/d(lat) is proportional to tan(lat)): near the equator,
-    // dragging a few degrees changes the implied zoom by a fraction of a
-    // level, but within a degree or two of 90 degrees the same drag can
-    // swing it by several levels. Interactively that means the globe's
-    // imagery window can end up trying to rebuild itself at a rapidly
-    // thrashing sequence of zoom levels while panning near a pole, which
-    // is what the visible tearing/mismatched-tile artifacts near the poles
-    // actually were -- not a rendering bug so much as feeding the formula
-    // a latitude where its own derivative is enormous. Clamping the
-    // latitude *input to the zoom formula only* (not the camera, and not
-    // where a person can actually pan to -- see clampCenter()) keeps the
-    // implied zoom level -- and therefore the imagery window -- stable
-    // once close to a pole, without limiting how close the camera itself
-    // can get.
+    // The camera scale uses the full Web Mercator latitude range. Keep the
+    // existing, tighter 75-degree clamp for imagery LOD estimates only:
+    // cos(latitude) becomes very sensitive near the poles, causing tile
+    // rebuild thrashing. Neither clamp restricts globe navigation itself.
     static constexpr double GlobeZoomFormulaMaxLatitudeDeg = 75.0;
-    static constexpr double MinViewGlobeDistanceM = 360.42;
+    static constexpr double MinViewGlobeDistanceM = 1.0;
     static constexpr double MaxViewGlobeDistanceM = 11810260.0;
     static constexpr double MinViewGlobeCameraGroundClearanceM = 2.0;
     static constexpr double DefaultViewGlobeDistanceM = MaxViewGlobeDistanceM;
@@ -189,6 +172,11 @@ public:
     // see viewGlobeZoomLevelForDistanceM() for the exact relationship.
     // This is what the footer zoom control displays while in Globe mode.
     double viewGlobeZoomLevel(const QSize &viewport) const;
+    double viewGlobeImageryZoomLevel(const QSize &viewport) const;
+    // Shared interactive limit for wheel, keyboard, zoom entry and distance HUD.
+    double viewGlobeMinimumZoomDistanceM() const;
+    double viewGlobeMinimumZoomDistanceM(const QSize &viewport) const;
+    void setCameraViewportSize(const QSize &viewport);
     // Imagery tile addressing for an explicit tile level (the renderers pick
     // the level they draw; the camera has none).
     QString tileCachePrefix(int zoom) const;
@@ -337,6 +325,7 @@ private:
     double view2dWorldSizePx() const;
     void clampCenter(const QSize &viewport);
     void emitCenterChanged();
+    bool enforceGlobeZoomLimitForPan();
     // Free look step: heading turned by heading_delta_rad; elevation turned
     // by elevation_delta_rad, or set to absolute_elevation_rad when finite.
     void lookViewGlobe(double heading_delta_rad, double elevation_delta_rad,
@@ -357,6 +346,7 @@ private:
     const MapImageryProviderDirectory *m_provider_directory = nullptr;
     std::function<double()> m_orbit_sensitivity_source;
 
+    int m_camera_viewport_height_px = GlobeZoomReferenceViewportHeightPx;
     double m_view_2d_continuous_zoom = 18.0;
     double m_centerLon = 18.19331;
     double m_centerLat = 11.98119;

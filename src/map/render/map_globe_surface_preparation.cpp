@@ -19,7 +19,7 @@
 
 namespace
 {
-constexpr int GlobeImageryMaxZoom = MapModel::MaxZoom;
+constexpr int GlobeImageryMaxZoom = MapModel::MaxTileZoom;
 constexpr int GlobeTerrainReliefMinimumZoom =
     MapGlobeSurfaceScene::TerrainReliefMinimumZoom;
 constexpr int GlobePolarCapSegments = 48;

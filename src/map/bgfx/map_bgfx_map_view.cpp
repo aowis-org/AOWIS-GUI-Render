@@ -312,7 +312,7 @@ MapBgfxMapView::MapBgfxMapView(MapModel *model, MapBgfxMapViewHost *view_host,
         if (this->tile_repository != nullptr)
         {
             QSet<QString> wanted_sources;
-            for (int zoom = MapModel::MinZoom; zoom <= MapModel::MaxZoom; ++zoom)
+            for (int zoom = MapModel::MinZoom; zoom <= MapModel::MaxTileZoom; ++zoom)
                 wanted_sources.insert(this->map_model->tileSourcePath(zoom));
             this->tile_repository->supersedeTileSources(wanted_sources);
         }

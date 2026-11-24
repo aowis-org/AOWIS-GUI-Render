@@ -389,8 +389,8 @@ bool MapGlobeTerrainNavigation::cameraTerrainElevationAtCoordinate(const Coordin
     // quadtree), so qRound() selects the terrain zoom belonging to the tile
     // beneath the camera. The 2D zoom (view2dContinuousZoom()) belongs to
     // the flat view and can be completely unrelated to Globe distance.
-    const int imagery_zoom = qBound(0, qRound(this->map_model->viewGlobeZoomLevel(this->viewport_size)),
-                                    MapModel::MaxZoom);
+    const int imagery_zoom = qBound(0, qRound(this->map_model->viewGlobeImageryZoomLevel(this->viewport_size)),
+                                    MapModel::MaxTileZoom);
     const MapGlobeTerrainLevels levels = mapGlobeTerrainLevels(
         this->terrain_repository,
         mapGlobeTerrainDetailReduction(this->terrain_detail_reduction_source));

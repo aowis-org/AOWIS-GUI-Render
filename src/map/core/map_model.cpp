@@ -152,8 +152,8 @@ QString MapModel::providerId() const
 int MapModel::imageryMaximumZoom() const
 {
     if (this->m_provider_directory == nullptr)
-        return MaxZoom;
-    return qBound(MinZoom, this->m_provider_directory->maximumSourceZoom(this->m_provider_id), MaxZoom);
+        return MaxTileZoom;
+    return qBound(MinZoom, this->m_provider_directory->maximumSourceZoom(this->m_provider_id), MaxTileZoom);
 }
 
 int MapModel::imageryTileZoom(int requested_zoom) const
@@ -218,7 +218,7 @@ double MapModel::viewGlobeDistanceMForZoomLevel(
     double zoom_level, double latitude_deg, int viewport_height_px)
 {
     const double latitude_clamped = qBound(
-        -GlobeZoomFormulaMaxLatitudeDeg, latitude_deg, GlobeZoomFormulaMaxLatitudeDeg);
+        -GeoWebMercator::MaximumLatitude, latitude_deg, GeoWebMercator::MaximumLatitude);
     const double circumference_m = 2.0 * M_PI * GeoWgs84Ellipsoid::EquatorialRadiusM;
     const double meters_per_pixel = circumference_m * std::cos(qDegreesToRadians(latitude_clamped))
         / (double(TileSize) * std::exp2(zoom_level));
@@ -231,7 +231,7 @@ double MapModel::viewGlobeZoomLevelForDistanceM(
     double distance_m, double latitude_deg, int viewport_height_px)
 {
     const double latitude_clamped = qBound(
-        -GlobeZoomFormulaMaxLatitudeDeg, latitude_deg, GlobeZoomFormulaMaxLatitudeDeg);
+        -GeoWebMercator::MaximumLatitude, latitude_deg, GeoWebMercator::MaximumLatitude);
     const double circumference_m = 2.0 * M_PI * GeoWgs84Ellipsoid::EquatorialRadiusM;
     const double tan_half_fov = std::tan(qDegreesToRadians(GlobeFieldOfViewDeg / 2.0));
     const double safe_viewport_height = double(qMax(1, viewport_height_px));
@@ -246,7 +246,52 @@ double MapModel::viewGlobeZoomLevel(const QSize &viewport) const
 {
     return viewGlobeZoomLevelForDistanceM(
         this->m_view_globe_distance_m, this->m_centerLat,
-        viewport.isValid() ? viewport.height() : GlobeZoomReferenceViewportHeightPx);
+        viewport.height() > 0 ? viewport.height() : this->m_camera_viewport_height_px);
+}
+
+double MapModel::viewGlobeImageryZoomLevel(const QSize &viewport) const
+{
+    return viewGlobeZoomLevelForDistanceM(
+        this->m_view_globe_distance_m,
+        qBound(-GlobeZoomFormulaMaxLatitudeDeg, this->m_centerLat, GlobeZoomFormulaMaxLatitudeDeg),
+        viewport.height() > 0 ? viewport.height() : this->m_camera_viewport_height_px);
+}
+
+bool MapModel::enforceGlobeZoomLimitForPan()
+{
+    // Preserve the eye during free look and explicit orbit re-anchors.
+    if (this->m_view_mode != MapViewMode::Globe || this->m_eye_pose
+        || this->m_view_globe_camera_mode != MapGlobeCameraMode::Orbit
+        || this->m_view_3d_navigation_state != MapView3dNavigationState::Pan)
+        return false;
+    const double minimum_m = viewGlobeMinimumZoomDistanceM();
+    if (this->m_view_globe_distance_m >= minimum_m)
+        return false;
+    this->m_view_globe_distance_m = minimum_m;
+    return true;
+}
+
+double MapModel::viewGlobeMinimumZoomDistanceM() const
+{
+    return viewGlobeMinimumZoomDistanceM(QSize());
+}
+
+double MapModel::viewGlobeMinimumZoomDistanceM(const QSize &viewport) const
+{
+    const int height_px = viewport.height() > 0
+        ? viewport.height() : this->m_camera_viewport_height_px;
+    return qBound(MinViewGlobeDistanceM,
+                  viewGlobeDistanceMForZoomLevel(MaxZoom, this->m_centerLat, height_px),
+                  MaxViewGlobeDistanceM);
+}
+
+void MapModel::setCameraViewportSize(const QSize &viewport)
+{
+    if (viewport.height() <= 0 || viewport.height() == this->m_camera_viewport_height_px)
+        return;
+    this->m_camera_viewport_height_px = viewport.height();
+    if (enforceGlobeZoomLimitForPan())
+        emit viewGlobeCameraChanged();
 }
 
 QPointF MapModel::centerMercator() const
@@ -262,7 +307,7 @@ double MapModel::view2dWorldSizePx() const
 
 QString MapModel::tileCachePrefix(int zoom) const
 {
-    const int bounded_zoom = std::clamp(zoom, MinZoom, MaxZoom);
+    const int bounded_zoom = std::clamp(zoom, MinZoom, MaxTileZoom);
     return tileSourcePath(bounded_zoom) + QLatin1Char('/') + QString::number(bounded_zoom) + QLatin1Char('/');
 }
 
@@ -299,6 +344,8 @@ QString MapModel::tileSourcePath(int zoom) const
 
 void MapModel::setView(double lon, double lat, double continuous_zoom, const QSize &viewport)
 {
+    if (viewport.height() > 0)
+        this->m_camera_viewport_height_px = viewport.height();
     const double old_lon = this->m_centerLon;
     const double old_lat = this->m_centerLat;
     const double old_zoom = this->m_view_2d_continuous_zoom;
@@ -325,6 +372,7 @@ void MapModel::setView(double lon, double lat, double continuous_zoom, const QSi
     if (viewport.isValid())
         clampCenter(viewport);
 
+    const bool globe_distance_changed = enforceGlobeZoomLimitForPan();
     if (!coordinatesEqual(this->m_view_2d_continuous_zoom, old_zoom))
     {
         MapRenderDiagnostics::add(MapRenderDiagnostics::Counter::ZoomChange);
@@ -332,6 +380,8 @@ void MapModel::setView(double lon, double lat, double continuous_zoom, const QSi
     }
     if (!coordinatesEqual(this->m_centerLon, old_lon) || !coordinatesEqual(this->m_centerLat, old_lat))
         emitCenterChanged();
+    if (globe_distance_changed)
+        emit viewGlobeCameraChanged();
 }
 
 void MapModel::fitViewToBounds(
@@ -707,10 +757,11 @@ void MapModel::rotateGlobe(const GeoWgs84Ellipsoid::EcefPositionD &axis, double 
     this->m_centerLon = next_lon_deg;
     this->m_centerLat = next_lat_deg;
     this->m_view_globe_yaw_deg = next_yaw_deg;
+    const bool distance_changed = enforceGlobeZoomLimitForPan();
 
     if (center_changed)
         emitCenterChanged();
-    if (yaw_changed)
+    if (yaw_changed || distance_changed)
         emit viewGlobeCameraChanged();
 }
 
@@ -831,9 +882,9 @@ void MapModel::setViewMode(MapViewMode view_mode, const QSize &viewport)
 
     const MapViewMode previous_view_mode = this->m_view_mode;
     const double old_latitude = this->m_centerLat;
-    const int viewport_height_px = viewport.isValid()
-        ? qMax(1, viewport.height())
-        : GlobeZoomReferenceViewportHeightPx;
+    if (viewport.height() > 0)
+        this->m_camera_viewport_height_px = viewport.height();
+    const int viewport_height_px = this->m_camera_viewport_height_px;
 
     bool globe_distance_changed = false;
     double transferred_2d_zoom = std::numeric_limits<double>::quiet_NaN();
@@ -845,7 +896,7 @@ void MapModel::setViewMode(MapViewMode view_mode, const QSize &viewport)
     if (previous_view_mode == MapViewMode::TwoD && view_mode == MapViewMode::Globe)
     {
         const double next_distance_m = qBound(
-            MinViewGlobeDistanceM,
+            viewGlobeMinimumZoomDistanceM(),
             viewGlobeDistanceMForZoomLevel(
                 view2dContinuousZoom(), this->m_centerLat, viewport_height_px),
             MaxViewGlobeDistanceM);
@@ -996,7 +1047,7 @@ void MapModel::setViewGlobeDistanceM(double distance_m)
         return;
 
     const double next_distance = qBound(
-        MinViewGlobeDistanceM, distance_m, MaxViewGlobeDistanceM);
+        viewGlobeMinimumZoomDistanceM(), distance_m, MaxViewGlobeDistanceM);
     if (coordinatesEqual(next_distance, this->m_view_globe_distance_m))
         return;
 
@@ -1040,9 +1091,11 @@ void MapModel::setViewGlobeZoomLevel(double zoom_level, const QSize &viewport)
     if (!std::isfinite(zoom_level))
         return;
 
+    if (viewport.height() > 0)
+        this->m_camera_viewport_height_px = viewport.height();
     const double distance_m = viewGlobeDistanceMForZoomLevel(
-        zoom_level, this->m_centerLat,
-        viewport.isValid() ? viewport.height() : GlobeZoomReferenceViewportHeightPx);
+        qMin(zoom_level, double(MaxZoom)), this->m_centerLat,
+        this->m_camera_viewport_height_px);
     setViewGlobeDistanceM(distance_m);
 }
 

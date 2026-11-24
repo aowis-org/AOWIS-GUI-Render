@@ -49,7 +49,7 @@ quint64 heatmapTileKey(int zoom, int virtual_x, int tile_y)
 MapBgfxGlobeSurface::MapBgfxGlobeSurface(MapModel *map_model)
     : map_model(map_model),
       surface_preparation(map_model),
-      heatmap_scene(MapModel::MaxZoom)
+      heatmap_scene(MapModel::MaxTileZoom)
 {
 }
 

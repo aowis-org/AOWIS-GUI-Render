@@ -220,7 +220,7 @@ namespace MapBgfx2dFlow
 // shorter than 18 px on screen.
 constexpr double SpacingPixels = 100.0;
 constexpr double MinimumLinkPixels = 18.0;
-// Base spacing: SpacingPixels at the deepest camera zoom (MapModel::MaxZoom).
+// Base spacing: SpacingPixels at the reference zoom (19), independent of camera overzoom.
 constexpr double FinestZoom = 19.0;
 constexpr double BaseSpacingWorld = SpacingPixels / (256.0 * 524288.0); // 2^19
 // At most 2 * MaximumPerSide + 1 chevrons per link; longer links use a

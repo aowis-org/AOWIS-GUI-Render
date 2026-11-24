@@ -609,13 +609,19 @@ Transitions (the eye never moves on any of them):
 
 Details:
 
+* Both map cameras allow zoom 21. The interactive Globe minimum distance
+  is derived from the current latitude and logical viewport height using
+  the 2D-equivalent zoom formula across the Web Mercator latitude range.
+  Imagery LOD estimates retain their separate 75-degree latitude clamp.
+  The interactive limit is separate from the physical re-anchor floor and
+  native tile LOD cap (20); terrain collision clearance is unchanged.
 * `setViewGlobeOrbitEyeAndTarget()` is the exact inverse of
   `GeoWgs84Ellipsoid::orbitCameraEyeEcefD()` (eye error ~1e-8 m). Within
   1e-6 rad of the vertical the horizontal part is rounding noise, so the
   current yaw is kept (the globe opens at pitch 90: a heading derived there
   spun the picture on the first orbit). It refuses (rig unchanged) a pitch
   or distance outside the current mode's range, e.g. a crosshair hit
-  closer than `MinViewGlobeDistanceM` (360 m): that orbit keeps the old
+  closer than the physical `MinViewGlobeDistanceM` (1 m): that orbit keeps the old
   pivot.
 * Every successful re-anchor counts `viewGlobeReanchorRevision()`; in
   FreeLook + Pan a changed revision makes the next follow step re-capture

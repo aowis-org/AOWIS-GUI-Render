@@ -115,6 +115,57 @@ void testCameraRoundTrip()
     expectTrue(model.cameraViewState().mode == MapViewMode::TwoD, "a new model starts in 2D");
 }
 
+void testMaximumZoomParity()
+{
+    expectTrue(MapModel::MaxZoom == 21, "camera maximum is one octave above zoom 20");
+    expectTrue(MapModel::MaxTileZoom == 20, "native tile cap is unchanged");
+    const QSize viewports[] = {QSize(800, 500), QSize(1280, 1000), QSize(1800, 1440)};
+    const double latitudes[] = {0.0, 12.0, 50.0, -65.0, 75.0, 84.0};
+    for (const QSize &viewport : viewports)
+    {
+        for (double latitude : latitudes)
+        {
+            MapModel model;
+            model.setView2dContinuousZoom(20.0, viewport);
+            model.setCenter(8.0, latitude, viewport);
+            const QPointF anchor(viewport.width() * 0.5, viewport.height() * 0.5);
+            model.zoomByAt(10.0, anchor, viewport);
+            expectNear(model.view2dContinuousZoom(), 21.0, 1e-10, "2D zoom clamps at 21");
+            model.setViewMode(MapViewMode::Globe, viewport);
+            const double previous_2d_distance = MapModel::viewGlobeDistanceMForZoomLevel(
+                20.0, latitude, viewport.height());
+            expectNear(model.viewGlobeDistanceM(), previous_2d_distance * 0.5, 1e-6,
+                       "globe transfer preserves twice the old 2D magnification");
+            const double globe_meters_per_pixel = model.viewGlobeDistanceM()
+                * 2.0 * std::tan(MapModel::GlobeFieldOfViewDeg * std::acos(-1.0) / 360.0)
+                / viewport.height();
+            expectNear(globe_meters_per_pixel, GeoWebMercator::metersPerPixel(latitude, 21),
+                       1e-8, "globe ground scale matches Web Mercator at maximum zoom");
+            model.setViewGlobeDistanceM(0.0);
+            expectNear(model.viewGlobeZoomLevel(viewport), 21.0, 1e-10, "distance setter clamps at zoom 21");
+            model.setViewGlobeZoomLevel(30.0, viewport);
+            expectNear(model.viewGlobeZoomLevel(viewport), 21.0, 1e-10, "zoom entry clamps at zoom 21");
+            const QSize taller(viewport.width(), viewport.height() * 2);
+            model.setCameraViewportSize(taller);
+            expectNear(model.viewGlobeZoomLevel(taller), 21.0, 1e-10, "resize respects the maximum zoom");
+            model.setViewMode(MapViewMode::TwoD, taller);
+            expectNear(model.view2dContinuousZoom(), 21.0, 1e-10, "maximum zoom transfers back to 2D");
+        }
+    }
+    MapModel model;
+    const QSize viewport(800, 600);
+    model.setCenter(8.0, 60.0, viewport);
+    model.setViewMode(MapViewMode::Globe, viewport);
+    model.setViewGlobeZoomLevel(21.0, viewport);
+    model.setCenter(8.0, 0.0, viewport);
+    expectNear(model.viewGlobeZoomLevel(viewport), 21.0, 1e-10,
+               "moving towards the equator cannot exceed the camera limit");
+    model.setCenter(8.0, 84.0, viewport);
+    model.setViewGlobeZoomLevel(21.0, viewport);
+    expectTrue(model.viewGlobeImageryZoomLevel(viewport) > model.viewGlobeZoomLevel(viewport),
+               "polar imagery retains its independent latitude clamp");
+}
+
 void testWithoutDirectory()
 {
     MapModel model;
@@ -122,7 +173,7 @@ void testWithoutDirectory()
     const QString before = model.providerId();
     model.setProviderId(QStringLiteral("builtin-osm"));
     expectTrue(model.providerId() == before, "no directory: provider selection is refused");
-    expectTrue(model.imageryMaximumZoom() == MapModel::MaxZoom, "no directory: no zoom limit");
+    expectTrue(model.imageryMaximumZoom() == MapModel::MaxTileZoom, "no directory: native tile cap");
 }
 
 void testProviderDirectory()
@@ -247,6 +298,7 @@ void testVerticalReanchorKeepsHeading()
 int main()
 {
     testCameraRoundTrip();
+    testMaximumZoomParity();
     testWithoutDirectory();
     testProviderDirectory();
     testOrbitSensitivity();
