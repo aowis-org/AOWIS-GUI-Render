@@ -52,6 +52,8 @@ public:
     // catalog arrived, or when it does not describe its default dataset:
     // then no relief is drawn rather than guessing a provider.
     const MapTerrainDatasetInfo *activeDataset() const override;
+    // Local outstanding DEM requests (GUI thread only).
+    bool hasPendingTileRequests() const { return !this->terrain_pending.isEmpty(); }
     void requestUpstreamActivity();
     void cancelUpstreamDownloads();
     // Map Editor "Terrain Cache": deletes the cached normalized tiles of

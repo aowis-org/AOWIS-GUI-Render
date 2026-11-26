@@ -74,3 +74,60 @@ Use `tools/summarize_globe_benchmark.py LOG` for the last two snapshots, or
 `tools/summarize_globe_benchmark.py LOG --intervals 4` for the last four
 snapshot intervals. Ensure those intervals are entirely within the same
 stationary scene. The script prints interval averages, not percentiles.
+
+## Stage 2: automated fixed-camera sweep (desktop native bgfx window)
+
+Rebuild the Render library and host GUI. Start the desktop GUI with:
+
+```sh
+export AOWIS_MAP_RENDER_DIAGNOSTICS=1
+export AOWIS_GLOBE_BENCHMARK=1
+unset AOWIS_BGFX_DEBUG AOWIS_GLOBE_MIN_FORESHORTENING
+/path/to/aowis-gui
+```
+
+In the 3D map choose the desired scene; wait for the initial DEM to settle.
+Use terrain detail reduction 0 and vertical exaggeration 1 for the first
+comparison. Keep imagery on and wireframe off. Focus the map and press
+**Ctrl+Shift+B**. The sweep tests 0.125, 0.25, 0.5, and 1.0, in that order.
+Press the shortcut again to cancel. No restarts or manual camera matching
+are necessary. The ordinary launch floor is restored on completion or
+cancellation. The shortcut is opt-in and only starts on a native desktop
+map with diagnostics enabled and no secondary bgfx clients/probes.
+
+The camera is retained in place, including its current terrain-follow height
+and collision lift (terrain-follow updates pause during the sweep). Actual
+camera motion, resize, changing the checked rendering settings, leaving the
+globe, or shutting down the device aborts the sweep instead of mixing poses.
+This is not a persistent camera bookmark/import feature. Do not change the
+provider catalog, network, overlays, theme or other GUI state during a run.
+
+Each case waits for local imagery/DEM requests and reported upstream activity,
+mesh work, uploads and surface revisions to settle for five seconds. It then
+measures a 20-second uninterrupted quiet interval; new work restarts that
+interval. A case times out after five minutes rather than silently measuring
+loading. A failed or unavailable tile can still be quiet, so inspect the DEM
+coverage, budget counters and screenshots. This is a warm-cache/steady-state
+comparison, not a controlled cold-cache benchmark; repeat sweeps for variance.
+
+The benchmark forces continuous frames without debug text. When bgfx supplies
+valid, distinct completed GPU timestamp pairs, their duration and sample count
+are recorded; otherwise GPU timing is unavailable. These are device frame
+queries, possibly delayed, not isolated terrain timings. Counters are sampled
+at frame boundaries; the screenshot submission is outside the measured interval.
+
+Output goes to `~/aowis-horizon-benchmark-<UTC timestamp>/` (exact directory
+printed in the log). Each case produces a JSON with the scene, counter
+snapshots and GPU statistics. The default bgfx screenshot callback is asked to
+write a TGA (`0125.tga`, etc.) of the native map framebuffer. Capture depends
+on the backend and pinned bgfx; verify the files exist. If not, the summary
+explicitly reports the missing screenshots. GUI chrome outside the map is
+not captured. The regular HUD remains enabled.
+
+```sh
+python3 tools/summarize_globe_sweep.py ~/aowis-horizon-benchmark-<timestamp>
+```
+
+Keep the output directory (four JSON files and four TGA screenshots when
+supported), and repeat from another scene, preferably flat terrain as a
+control. The script rejects mismatched scenes and reports incomplete sweeps.

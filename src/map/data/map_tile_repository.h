@@ -47,6 +47,8 @@ public:
     // Server provider URLs may change while UUIDs remain stable: the host
     // calls this when its provider catalog changed.
     void invalidateProviderCatalog();
+    // Local queued/in-flight/decode work (GUI thread only).
+    bool hasPendingTileRequests() const { return !this->tiles_pending.isEmpty(); }
     void requestUpstreamActivity();
     void cancelUpstreamDownloads();
 

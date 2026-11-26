@@ -549,7 +549,7 @@ QVector<MapGlobeQuadtreeLeaf> MapGlobeSurfaceScene::selectVisibleLeaves(
         viewport_height_px,
         tan_half_fov,
         view_cone_half_angle_rad,
-        configuredMinimumForeshortening(),
+        this->benchmark_foreshortening.value_or(configuredMinimumForeshortening()),
         this->previously_subdivided_quadtree_nodes,
         &currently_subdivided_nodes,
         &leaves,

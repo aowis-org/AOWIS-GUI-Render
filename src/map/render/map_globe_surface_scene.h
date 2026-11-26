@@ -11,6 +11,7 @@
 #include <QtGlobal>
 
 #include <cmath>
+#include <optional>
 
 class MapModel;
 class MapTerrainTileSource;
@@ -88,10 +89,17 @@ public:
         const MapGlobeTerrainLevels &terrain_levels);
 
     void clearVisibilityHistory();
+    // Developer-only override, scoped to this surface. nullopt restores the launch setting.
+    void setBenchmarkForeshortening(std::optional<double> value)
+    {
+        this->benchmark_foreshortening = value;
+        clearVisibilityHistory();
+    }
 
     static quint64 positionKey(int zoom, int tile_x, int tile_y);
 
 private:
+    std::optional<double> benchmark_foreshortening;
     QSet<quint64> previously_subdivided_quadtree_nodes;
 };
 

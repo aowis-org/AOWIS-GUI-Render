@@ -22,6 +22,12 @@
 
 #include <QByteArray>
 #include <QDebug>
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QSaveFile>
 #include <QGuiApplication>
 #include <QFocusEvent>
 #include <QFont>
@@ -788,7 +794,7 @@ QSize MapBgfxMapView::globeViewportSize() const
 
 void MapBgfxMapView::syncGlobeCameraHeight(bool request_missing_tile)
 {
-    if (!this->globe_ready)
+    if (!this->globe_ready || this->globe_benchmark.active())
         return;
     this->terrain_navigation.setViewportSize(globeViewportSize());
     this->terrain_navigation.syncCameraHeight(request_missing_tile);
@@ -1495,6 +1501,7 @@ void MapBgfxMapView::shutdownBackend()
         qWarning() << "bgfx map: cannot shut down while a secondary GPU client is active";
         return;
     }
+    finishGlobeBenchmark(QStringLiteral("device shutdown"));
     stopFrameLoop();
 #if defined(Q_OS_LINUX) && !defined(Q_OS_WASM)
     // Keep Qt's native secondary window alive until bgfx has finished
@@ -1729,6 +1736,8 @@ void MapBgfxMapView::dispatchHudCommands()
 bool MapBgfxMapView::handleHudKeyPress(QKeyEvent *event)
 {
     requestRedraw();
+    if (handleGlobeBenchmarkKey(event))
+        return true;
     if (!this->host->mapViewHudEnabled() || event == nullptr || !this->initialized || event->key() != Qt::Key_Escape)
         return false;
     return this->hud.closePopup();
@@ -2419,6 +2428,7 @@ void MapBgfxMapView::beginInitialization()
 
 void MapBgfxMapView::handleHostHidden()
 {
+    finishGlobeBenchmark(QStringLiteral("map hidden"));
     stopFrameLoop();
 #if defined(Q_OS_LINUX) && !defined(Q_OS_WASM)
     // Do not keep a visible native probe when the Maps page is hidden.
@@ -2953,6 +2963,7 @@ void MapBgfxMapView::renderFrame()
 #ifndef Q_OS_WASM
     if (this->native_window != nullptr && !this->native_window->isExposed())
     {
+        finishGlobeBenchmark(QStringLiteral("map no longer exposed"));
         this->frame_clock.invalidate();
         this->frame_pacer.reset();
         return;
@@ -2974,7 +2985,10 @@ void MapBgfxMapView::renderFrameAt(double elapsed_seconds)
     // loop that runs but skips (startupDiagnostics()).
     ++this->frame_callback_count;
     if (!this->initialized || !this->host->mapViewVisible())
+    {
+        finishGlobeBenchmark(QStringLiteral("map no longer visible"));
         return;
+    }
     synchronizeGeometry();
     // Advance navigation (keyboard/wheel zoom, keyboard pan) by exactly the
     // time this frame represents, *then* sample the camera. Each presented
@@ -3002,6 +3016,7 @@ void MapBgfxMapView::renderFrameAt(double elapsed_seconds)
     const bool size_changed = pixels != this->presented_pixels
         || logical != this->presented_logical;
     const bool globe_shown = this->globe_ready && this->camera_state.mode == MapViewMode::Globe;
+    updateGlobeBenchmark(globe_shown);
 #if defined(Q_OS_LINUX) && !defined(Q_OS_WASM)
     // The diagnostic animates to prove both swapchains present continuously.
     // In production all views will be demand-driven independently.
@@ -3044,6 +3059,7 @@ void MapBgfxMapView::renderFrameAt(double elapsed_seconds)
     }
 #endif
     const bool animating = !this->ready_reported || this->debug_overlay_enabled
+        || this->globe_benchmark.active()
         || (this->host->mapViewHudEnabled() && this->hud.animating()) || this->imagery_uploads_pending
         || (globe_shown && this->globe_pending)
         || (this->distribution_network_visible && this->label_settings.anyEnabled()
@@ -3206,8 +3222,14 @@ void MapBgfxMapView::renderFrameAt(double elapsed_seconds)
         renderHud(logical, MapBgfx2d::cameraFor(
             this->camera_state.center_lon_deg, this->camera_state.center_lat_deg,
             this->camera_state.continuous_2d_zoom, logical.width(), logical.height()));
-    if (this->debug_overlay_enabled)
+    if (this->debug_overlay_enabled && !this->globe_benchmark.active())
         renderDebugOverlay();
+    if (this->globe_benchmark_capture)
+    {
+        // Default swapchain, default bgfx callback writes <path>.tga.
+        const QByteArray path = QFile::encodeName(this->globe_benchmark_screenshot);
+        bgfx::requestScreenShot(BGFX_INVALID_HANDLE, path.constData());
+    }
     bool submitted = false;
     {
         const MapRenderDiagnostics::Scope present_timing(MapRenderDiagnostics::Counter::BgfxPresent);
@@ -3256,6 +3278,8 @@ void MapBgfxMapView::renderFrameAt(double elapsed_seconds)
     this->presented_camera = this->camera_state;
     this->presented_pixels = pixels;
     this->presented_logical = logical;
+    if (this->globe_benchmark_capture)
+        advanceGlobeBenchmark();
     if (!this->ready_reported) {
         this->ready_reported = true;
         qInfo() << "bgfx map: first frame presented";
@@ -3271,6 +3295,228 @@ void MapBgfxMapView::renderFrameAt(double elapsed_seconds)
     }
 }
 
+
+// Developer-only native-window sweep. Keep the captured pose in place, rather
+// than reconstructing it via camera setters (which clamp/re-anchor the rig).
+// Navigation remains usable: any camera/scene change invalidates the sweep.
+bool MapBgfxMapView::handleGlobeBenchmarkKey(QKeyEvent *event)
+{
+#if defined(Q_OS_WASM) || defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
+    Q_UNUSED(event)
+    return false;
+#else
+    if (!event || event->key() != Qt::Key_B
+        || event->modifiers() != (Qt::ControlModifier | Qt::ShiftModifier)
+        || qEnvironmentVariableIntValue("AOWIS_GLOBE_BENCHMARK") != 1)
+        return false;
+    if (event->isAutoRepeat())
+        return true;
+    if (this->globe_benchmark.active())
+    {
+        finishGlobeBenchmark(QStringLiteral("cancelled by user"));
+        return true;
+    }
+    if (!MapRenderDiagnostics::enabled() || !this->initialized || !this->globe_ready
+        || this->render_target != RenderTarget::NativeWindow || panoramaShown()
+        || this->map_model->viewMode() != MapViewMode::Globe
+        || !mapTilesVisible() || terrainWireframeVisible()
+        || !this->globe_surface->preparation().terrainLevels().enabled()
+        || BgfxDeviceManager::shared().secondaryClientCount() != 0
+        || qEnvironmentVariableIntValue("AOWIS_BGFX_TWO_VIEW_PROBE") != 0
+        || qEnvironmentVariableIntValue("AOWIS_BGFX_THREE_VIEW_PROBE") != 0)
+    {
+        qWarning() << "Globe benchmark: requires diagnostics, a ready native 3D map"
+                      " with DEM and imagery, wireframe off, no other bgfx clients or probes";
+        return true;
+    }
+    const QString dir = QDir::home().filePath(QStringLiteral("aowis-horizon-benchmark-%1")
+        .arg(QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyyMMdd-HHmmss-zzz"))));
+    if (QDir(dir).exists() || !QDir().mkpath(dir))
+    {
+        qWarning() << "Globe benchmark: cannot create unique directory" << dir;
+        return true;
+    }
+    if (this->navigation_cancel)
+        this->navigation_cancel();
+    this->hud.closePopup();
+    this->globe_benchmark_dir = dir;
+    this->globe_benchmark_camera = this->map_model->cameraViewState();
+    this->globe_benchmark_scene = globeBenchmarkScene();
+    this->globe_benchmark_clock.start();
+    this->globe_benchmark.start(0);
+    this->globe_benchmark_capture = false;
+    this->globe_benchmark_start = QJsonObject{};
+    this->globe_benchmark_surface_revision = this->globe_surface->surfaceRevision();
+    this->globe_benchmark_uploads = MapRenderDiagnostics::value(MapRenderDiagnostics::Counter::TileGlobeUpload);
+    this->globe_surface->setBenchmarkForeshortening(this->globe_benchmark.floor());
+    // Continuous frames are driven separately below, without drawing debug text.
+    bgfx::setDebug(BGFX_DEBUG_PROFILER);
+    qInfo().noquote() << "Globe benchmark: output" << dir
+        << "-- do not move camera or change settings; Ctrl+Shift+B cancels";
+    qInfo() << "Globe benchmark: warming floor" << this->globe_benchmark.floor();
+    requestRedraw();
+    return true;
+#endif
+}
+
+QJsonObject MapBgfxMapView::globeBenchmarkScene() const
+{
+    const auto camera = this->map_model->cameraViewState();
+    const auto &levels = this->globe_surface->preparation().terrainLevels();
+    const QSize pixels = physicalSize();
+    const QSizeF logical = logicalSize();
+    QJsonObject scene{
+        {"longitude_deg", camera.center_lon_deg}, {"latitude_deg", camera.center_lat_deg},
+        {"yaw_deg", camera.globe_yaw_deg}, {"pitch_deg", camera.globe_pitch_deg},
+        {"distance_m", camera.globe_distance_m}, {"vertical_offset_m", camera.globe_vertical_offset_m},
+        {"collision_lift_m", camera.globe_collision_lift_m},
+        {"fov_deg", this->map_model->globeFieldOfViewDeg()},
+        {"vertical_exaggeration", this->map_model->view3dVerticalExaggeration()},
+        {"network_ground_offset_m", this->map_model->view3dNetworkGroundOffsetM()},
+        {"pixel_width", pixels.width()}, {"pixel_height", pixels.height()},
+        {"logical_width", logical.width()}, {"logical_height", logical.height()},
+        {"imagery_provider", this->map_model->providerId()},
+        {"imagery_source_z14", this->map_model->tileSourcePath(14)},
+        {"terrain_dataset", levels.dataset}, {"terrain_min_zoom", levels.minimum_zoom},
+        {"terrain_max_zoom", levels.maximum_zoom}, {"terrain_reduction", levels.detail_reduction},
+        {"hillshade", terrainHillshadeVisible()}, {"map_visible", mapTilesVisible()},
+        {"wireframe", terrainWireframeVisible()},
+        {"network_visible", this->distribution_network_visible},
+        {"background_opacity", double(this->background_opacity)},
+        {"swap_chain_flags", double(this->last_swap_chain_flags)},
+        {"renderer", graphicsApiName()}
+    };
+    if (const auto &pose = this->map_model->globeEyePose(); pose)
+    {
+        scene.insert("eye_ecef", QJsonArray{pose->eye.x, pose->eye.y, pose->eye.z});
+        scene.insert("eye_orientation", QJsonArray{double(pose->orientation.scalar()),
+            double(pose->orientation.x()), double(pose->orientation.y()), double(pose->orientation.z())});
+        scene.insert("eye_magnification", pose->magnification);
+    }
+    return scene;
+}
+
+void MapBgfxMapView::updateGlobeBenchmark(bool globe_shown)
+{
+    if (!this->globe_benchmark.active())
+        return;
+    if (!globe_shown || panoramaShown()
+        || BgfxDeviceManager::shared().secondaryClientCount() != 0
+        || mapCameraUpdate(this->globe_benchmark_camera, this->camera_state, 0, 0).camera_changed
+        || globeBenchmarkScene() != this->globe_benchmark_scene)
+    {
+        finishGlobeBenchmark(QStringLiteral("camera, viewport or scene changed"));
+        return;
+    }
+    using Counter = MapRenderDiagnostics::Counter;
+    const auto revision = this->globe_surface->surfaceRevision();
+    const auto uploads = MapRenderDiagnostics::value(Counter::TileGlobeUpload);
+    // The last frame's mesh work, local outstanding requests and no recent
+    // geometry/imagery changes. Failed or permanently absent data may still
+    // be quiet: own-DEM counts remain in the report for qualification.
+    const bool quiet = !this->globe_pending && this->imagery_quad_count > 0
+        && (!this->tile_repository || !this->tile_repository->hasPendingTileRequests())
+        && (!this->terrain_repository || !this->terrain_repository->hasPendingTileRequests())
+        && std::all_of(std::begin(this->hud_download_activity), std::end(this->hud_download_activity),
+                       [](int n) { return n == 0; })
+        && revision == this->globe_benchmark_surface_revision
+        && uploads == this->globe_benchmark_uploads;
+    this->globe_benchmark_surface_revision = revision;
+    this->globe_benchmark_uploads = uploads;
+    // Stats refer to a completed bgfx frame, possibly delayed by the backend.
+    // Ignore unavailable timers and repeated timestamps; never treat wall
+    // time as GPU time. Warmup separates successive variants' query results.
+    if (quiet && this->globe_benchmark.measuring())
+    {
+        const bgfx::Stats *stats = bgfx::getStats();
+        if (stats && stats->gpuTimerFreq > 0 && stats->gpuTimeEnd > stats->gpuTimeBegin
+            && (stats->gpuTimeBegin != this->globe_benchmark_gpu_begin
+                || stats->gpuTimeEnd != this->globe_benchmark_gpu_end))
+        {
+            this->globe_benchmark_gpu_begin = stats->gpuTimeBegin;
+            this->globe_benchmark_gpu_end = stats->gpuTimeEnd;
+            this->globe_benchmark_gpu_ms += 1000.0 * double(stats->gpuTimeEnd - stats->gpuTimeBegin)
+                / double(stats->gpuTimerFreq);
+            ++this->globe_benchmark_gpu_samples;
+        }
+    }
+    const bool was_measuring = this->globe_benchmark.measuring();
+    const auto action = this->globe_benchmark.update(this->globe_benchmark_clock.elapsed(), quiet);
+    using Action = MapGlobeBenchmarkSequence::Action;
+    if (action == Action::Timeout)
+    {
+        finishGlobeBenchmark(QStringLiteral("timed out waiting for stable data"));
+        return;
+    }
+    if (was_measuring && !quiet)
+        qInfo() << "Globe benchmark: data changed; restarting quiet window";
+    if (action == Action::BeginMeasurement)
+    {
+        this->globe_benchmark_start = MapRenderDiagnostics::snapshot();
+        this->globe_benchmark_gpu_samples = 0;
+        this->globe_benchmark_gpu_ms = 0.0;
+        const bgfx::Stats *stats = bgfx::getStats();
+        this->globe_benchmark_gpu_begin = stats ? stats->gpuTimeBegin : -1;
+        this->globe_benchmark_gpu_end = stats ? stats->gpuTimeEnd : -1;
+        qInfo() << "Globe benchmark: measuring floor" << this->globe_benchmark.floor();
+    }
+    if (action != Action::FinishMeasurement)
+        return;
+    static const char *names[] = {"0125", "0250", "0500", "1000"};
+    const QString stem = QDir(this->globe_benchmark_dir).filePath(
+        QString::fromLatin1(names[this->globe_benchmark.index()]));
+    const QJsonObject result{
+        {"kind", "aowis_globe_horizon_case"}, {"floor", this->globe_benchmark.floor()},
+        {"scene", this->globe_benchmark_scene}, {"start", this->globe_benchmark_start},
+        {"end", MapRenderDiagnostics::snapshot()},
+        {"gpu_samples", double(this->globe_benchmark_gpu_samples)},
+        {"gpu_total_ms", this->globe_benchmark_gpu_ms},
+        {"screenshot", stem + QStringLiteral(".tga")}
+    };
+    QSaveFile file(stem + QStringLiteral(".json"));
+    const QByteArray data = QJsonDocument(result).toJson(QJsonDocument::Indented);
+    if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit())
+    {
+        finishGlobeBenchmark(QStringLiteral("could not save case report"));
+        return;
+    }
+    this->globe_benchmark_screenshot = stem;
+    this->globe_benchmark_capture = true;
+}
+
+void MapBgfxMapView::advanceGlobeBenchmark()
+{
+    this->globe_benchmark_capture = false;
+    qInfo() << "Globe benchmark: case saved; screenshot requested at"
+            << this->globe_benchmark_screenshot + QStringLiteral(".tga");
+    if (!this->globe_benchmark.advance(this->globe_benchmark_clock.elapsed()))
+    {
+        finishGlobeBenchmark(QStringLiteral("complete"));
+        return;
+    }
+    this->globe_surface->setBenchmarkForeshortening(this->globe_benchmark.floor());
+    qInfo() << "Globe benchmark: warming floor" << this->globe_benchmark.floor();
+    requestRedraw();
+}
+
+void MapBgfxMapView::finishGlobeBenchmark(const QString &reason)
+{
+    if (this->globe_benchmark_dir.isEmpty())
+        return;
+    this->globe_benchmark.stop();
+    this->globe_benchmark_capture = false;
+    this->globe_surface->setBenchmarkForeshortening(std::nullopt);
+    if (this->initialized)
+        bgfx::setDebug(this->debug_overlay_enabled ? BGFX_DEBUG_TEXT : BGFX_DEBUG_NONE);
+    qInfo().noquote() << "Globe benchmark:" << reason << "-- reports:" << this->globe_benchmark_dir;
+    this->globe_benchmark_dir.clear();
+    requestRedraw();
+    // Restore ordinary terrain following after the fixed-pose sweep.
+    QTimer::singleShot(0, this, [this]() {
+        if (this->initialized && !this->failed)
+            syncGlobeCameraHeight(true);
+    });
+}
 
 // AOWIS_BGFX_DEBUG=1: bgfx's text overlay with renderer statistics (it would
 // cover the HUD, so it is off by default).
@@ -3355,6 +3601,7 @@ QString MapBgfxMapView::startupDiagnostics() const
 void MapBgfxMapView::fail(const QString &reason)
 {
     this->failed = true;
+    finishGlobeBenchmark(QStringLiteral("renderer failure"));
     stopFrameLoop();
 #if defined(Q_OS_LINUX) && !defined(Q_OS_WASM)
     stopThreeViewProbe();

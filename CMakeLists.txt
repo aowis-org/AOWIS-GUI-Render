@@ -49,7 +49,7 @@ endif()
 
 if(AOWIS_RENDER_BUILD_GEOMETRY_TESTS)
     enable_testing()
-    foreach(AOWIS_GEOMETRY_TEST IN ITEMS projection globe_icon_index globe_height_cache camera globe_imagery)
+    foreach(AOWIS_GEOMETRY_TEST IN ITEMS projection globe_icon_index globe_height_cache camera globe_imagery globe_benchmark_sequence)
         add_executable(aowis-render-${AOWIS_GEOMETRY_TEST}-tests
             tests/render_${AOWIS_GEOMETRY_TEST}_test.cpp)
         target_link_libraries(aowis-render-${AOWIS_GEOMETRY_TEST}-tests PRIVATE

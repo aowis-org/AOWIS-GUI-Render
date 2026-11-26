@@ -98,6 +98,11 @@ public:
     void requestTerrainForCurrentView(const QSize &logical_viewport);
     // Entering the globe: the next frame selects the window from scratch.
     void invalidateTerrainView();
+    void setBenchmarkForeshortening(std::optional<double> value)
+    {
+        this->surface_preparation.setBenchmarkForeshortening(value);
+        requestAgain();
+    }
     // The vertical exaggeration changed: every terrain mesh is rebuilt.
     void invalidateTerrain();
     void setWireframeVisible(bool visible);

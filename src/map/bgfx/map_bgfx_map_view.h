@@ -22,6 +22,7 @@
 #include "map/bgfx/map_bgfx_panorama_gpu.h"
 #include "map/core/map_frame_pacer.h"
 #include "map/render/map_camera_view_state.h"
+#include "map/render/map_globe_benchmark_sequence.h"
 #include "map/render/map_globe_camera.h"
 #include "map/render/map_globe_terrain_navigation.h"
 #include "map/render/map_network_render_symbology.h"
@@ -35,6 +36,7 @@
 #include <QFont>
 #include <QHash>
 #include <QImage>
+#include <QJsonObject>
 #include <QObject>
 #include <QPalette>
 #include <QPoint>
@@ -475,6 +477,11 @@ private:
     void dispatchHudCommands();
     // bgfx's text statistics overlay (AOWIS_BGFX_DEBUG=1).
     void renderDebugOverlay();
+    bool handleGlobeBenchmarkKey(QKeyEvent *event);
+    QJsonObject globeBenchmarkScene() const;
+    void updateGlobeBenchmark(bool globe_shown);
+    void finishGlobeBenchmark(const QString &reason);
+    void advanceGlobeBenchmark();
     // Releases every bgfx object owned by this surface (before
     // bgfx::shutdown()) and marks all GPU state for re-creation.
     void releaseGpuResources();
@@ -712,6 +719,20 @@ private:
     QSet<QUuid> hidden_entity_uuids;
     QPointF network_screen_translation;
     bool debug_overlay_enabled = false;
+    MapGlobeBenchmarkSequence globe_benchmark;
+    QElapsedTimer globe_benchmark_clock;
+    MapCameraViewState globe_benchmark_camera;
+    QJsonObject globe_benchmark_scene;
+    QJsonObject globe_benchmark_start;
+    QString globe_benchmark_dir;
+    QString globe_benchmark_screenshot;
+    quint64 globe_benchmark_surface_revision = 0;
+    quint64 globe_benchmark_uploads = 0;
+    qint64 globe_benchmark_gpu_begin = -1;
+    qint64 globe_benchmark_gpu_end = -1;
+    quint64 globe_benchmark_gpu_samples = 0;
+    double globe_benchmark_gpu_ms = 0.0;
+    bool globe_benchmark_capture = false;
     // Desktop: one PreciseTimer slightly faster than the display; the
     // vsync-blocking bgfx::frame() then locks presentation to the refresh.
     // WASM: requestAnimationFrame (browser vsync), never a setTimeout timer.
