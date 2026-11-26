@@ -12,7 +12,7 @@ constexpr int FixedHeaderBytes = 64;
 constexpr quint32 SupportedFlags = 0;
 constexpr quint8 WebMercatorXyzProjection = 1;
 constexpr quint8 UInt16LinearEncoding = 1;
-constexpr int PayloadBytes = MapTerrainTileSampleCount * int(sizeof(quint16));
+constexpr int PayloadBytes = MapTerrainTileMetadataBytes + MapTerrainTileSampleCount * int(sizeof(quint16));
 constexpr char TerrainTileMagic[8] = {'A', 'O', 'W', 'T', 'R', 'N', '\0', '\0'};
 
 void setError(QString *error_message, const QString &message)
@@ -118,7 +118,7 @@ QString mapTerrainTileKey(const QString &dataset, const MapTerrainTileAddress &a
     if (!isValidMapTerrainDatasetId(dataset) || !isValidMapTerrainTileAddress(address))
         return QString();
 
-    // Appended directly ("terrain/v1/<dataset>/<z>/<x>/<y>"): a chain of
+    // Appended directly ("terrain/v2/<dataset>/<z>/<x>/<y>"): a chain of
     // QString::arg() parses the pattern once per argument.
     QString key;
     key.reserve(24 + dataset.size());
@@ -259,13 +259,21 @@ std::optional<MapTerrainTile> decodeMapTerrainTile(const QByteArray &data, QStri
         return std::nullopt;
     }
 
+    if (!Aowis::TerrainWire::decodeMetadata(
+            reinterpret_cast<const unsigned char *>(payload.constData()),
+            std::size_t(payload.size()), tile.source_statistics, tile.geometric_error))
+    {
+        setError(error_message, QStringLiteral("Invalid terrain LOD metadata"));
+        return std::nullopt;
+    }
+
     tile.elevations_m.resize(MapTerrainTileSampleCount);
     bool has_finite_sample = false;
     double decoded_minimum_elevation_m = std::numeric_limits<double>::infinity();
     double decoded_maximum_elevation_m = -std::numeric_limits<double>::infinity();
     for (int index = 0; index < MapTerrainTileSampleCount; ++index)
     {
-        const quint16 code = readUInt16(payload, qsizetype(index) * qsizetype(sizeof(quint16)));
+        const quint16 code = readUInt16(payload, MapTerrainTileMetadataBytes + qsizetype(index) * qsizetype(sizeof(quint16)));
         if (code == MapTerrainTileNoDataCode)
         {
             tile.elevations_m[index] = std::numeric_limits<float>::quiet_NaN();
@@ -273,6 +281,11 @@ std::optional<MapTerrainTile> decodeMapTerrainTile(const QByteArray &data, QStri
         }
 
         const float elevation_m = minimum_elevation_m + float(code) * elevation_scale_m;
+        if (!finiteFloat(elevation_m))
+        {
+            setError(error_message, QStringLiteral("Terrain tile elevation overflow"));
+            return std::nullopt;
+        }
         tile.elevations_m[index] = elevation_m;
         decoded_minimum_elevation_m = qMin(
             decoded_minimum_elevation_m, double(elevation_m));

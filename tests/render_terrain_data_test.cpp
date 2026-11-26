@@ -73,7 +73,7 @@ QByteArray syntheticTile()
 {
     const QByteArray dataset("copernicus-glo30");
     const int header_bytes = 64 + int(dataset.size());
-    const int payload_bytes = MapTerrainTileSampleCount * 2;
+    const int payload_bytes = MapTerrainTileMetadataBytes + MapTerrainTileSampleCount * 2;
 
     QByteArray payload(payload_bytes, char(0));
     for (int row = 0; row < MapTerrainTileGridSize; ++row)
@@ -84,10 +84,26 @@ QByteArray syntheticTile()
             const std::uint16_t code = index == 0
                 ? MapTerrainTileNoDataCode
                 : std::uint16_t(row * 7 + column);
-            putUInt16(payload, index * 2, code);
+            putUInt16(payload, MapTerrainTileMetadataBytes + index * 2, code);
         }
     }
 
+    // Independent fixture with explicit wire offsets and little-endian fields.
+    putUInt32(payload, 0, 3);
+    putFloat32(payload, 4, -200.0f);
+    putFloat32(payload, 8, 4500.0f);
+    putUInt32(payload, 12, 1u);
+    putUInt32(payload, 16, 2u); // source count = 2^33 + 1
+    putUInt32(payload, 20, 3u);
+    putUInt32(payload, 28, 2u);
+    // IEEE-754 binary64: 1024.0, 128.0, 16.0.
+    putUInt32(payload, 36, 0x40900000u);
+    putUInt32(payload, 44, 0x40600000u);
+    putUInt32(payload, 52, 0x40300000u);
+    putUInt32(payload, 56, 10u);
+    putUInt32(payload, 64, 4u);
+    putUInt32(payload, 72, 5u);
+    putUInt32(payload, 80, 6u);
     QByteArray data(header_bytes, char(0));
     std::memcpy(data.data(), "AOWTRN\0\0", 8);
     putUInt16(data, 8, MapTerrainTileFormatVersion);
@@ -118,7 +134,7 @@ void testTileDecoding()
     const QByteArray data = syntheticTile();
     QString error;
     const std::optional<MapTerrainTile> tile = decodeMapTerrainTile(data, &error);
-    expectTrue(tile.has_value(), "a well-formed v1 tile decodes");
+    expectTrue(tile.has_value(), "a well-formed v2 tile decodes");
     if (!tile.has_value())
     {
         std::fprintf(stderr, "  decoder: %s\n", qPrintable(error));
@@ -138,6 +154,25 @@ void testTileDecoding()
     expectNear(tile->minimum_elevation_m, -99.5, 1e-6, "minimum ignores no-data samples");
     expectNear(tile->maximum_elevation_m, 156.0, 1e-6, "maximum of the decoded samples");
 
+    expectTrue(tile->source_statistics && tile->geometric_error &&
+               tile->source_statistics->minimum_elevation_m == -200.0f &&
+               tile->source_statistics->maximum_elevation_m == 4500.0f &&
+               tile->source_statistics->valid_pixel_count == 8589934593ULL &&
+               tile->source_statistics->no_data_pixel_count == 3 &&
+               tile->source_statistics->missing_source_cells == 2 &&
+               tile->geometric_error->maximum_underestimation_m == 1024.0 &&
+               tile->geometric_error->maximum_overestimation_m == 128.0 &&
+               tile->geometric_error->rms_geometric_error_m == 16.0 &&
+               tile->geometric_error->compared_pixel_count == 10 &&
+               tile->geometric_error->no_data_pixel_count == 4 &&
+               tile->geometric_error->missing_surface_pixel_count == 5 &&
+               tile->geometric_error->missing_source_cells == 6,
+               "v2 LOD metadata decoded from independent wire fixture");
+    QByteArray invalid_metadata = data;
+    const int payload_start = 64 + tile->dataset.toUtf8().size();
+    invalid_metadata[payload_start] = char(4); // unsupported metadata flags
+    putUInt32(invalid_metadata, 60, crc32(invalid_metadata.mid(payload_start)));
+    expectTrue(!decodeMapTerrainTile(invalid_metadata), "invalid metadata flags rejected even with correct CRC");
     QByteArray corrupt = data;
     corrupt[corrupt.size() - 1] = char(corrupt.at(corrupt.size() - 1) ^ 0x01);
     expectTrue(!decodeMapTerrainTile(corrupt).has_value(), "a payload CRC mismatch is rejected");
@@ -145,7 +180,7 @@ void testTileDecoding()
     expectTrue(!decodeMapTerrainTile(data.left(data.size() - 2)).has_value(),
                "a truncated payload is rejected");
     QByteArray other_version = data;
-    putUInt16(other_version, 8, 2);
+    putUInt16(other_version, 8, 1);
     expectTrue(!decodeMapTerrainTile(other_version).has_value(), "an unknown format version is rejected");
 }
 
@@ -156,10 +191,10 @@ void testTileKeys()
     address.x = 2140u;
     address.y = 1390u;
     expectTrue(mapTerrainTileKey(QStringLiteral("copernicus-glo30"), address)
-                   == QStringLiteral("terrain/v1/copernicus-glo30/12/2140/1390"),
+                   == QStringLiteral("terrain/v2/copernicus-glo30/12/2140/1390"),
                "tile cache key");
     expectTrue(mapTerrainTileEndpoint(QStringLiteral("copernicus-glo30"), address)
-                   == QStringLiteral("/terrain/v1/copernicus-glo30/12/2140/1390.aowterrain"),
+                   == QStringLiteral("/terrain/v2/copernicus-glo30/12/2140/1390.aowterrain"),
                "tile endpoint");
     expectTrue(!isValidMapTerrainDatasetId(QStringLiteral("Copernicus"))
                    && !isValidMapTerrainDatasetId(QStringLiteral("-glo30"))

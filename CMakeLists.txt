@@ -425,7 +425,8 @@ if(AOWIS_RENDER_BUILD_TERRAIN_DATA)
         src/map/data/map_terrain_dataset.cpp
         src/map/data/map_terrain_dataset.h
         src/map/data/map_terrain_tile.cpp
-        src/map/data/map_terrain_tile.h)
+        src/map/data/map_terrain_tile.h
+        src/map/data/terrain_lod_metadata.h)
     add_library(AOWIS::RenderTerrainData ALIAS aowis-render-terrain-data)
     target_compile_features(aowis-render-terrain-data PUBLIC cxx_std_20)
     target_include_directories(aowis-render-terrain-data PUBLIC

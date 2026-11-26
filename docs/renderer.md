@@ -831,3 +831,7 @@ warns and runs on OpenGL.
 * The camera uses **logical** pixels (`logicalSize()`); the view rectangle uses
   physical pixels. Using physical pixels for the camera was one octave off at
   devicePixelRatio 2.
+
+### Terrain tile format v2
+
+Render requests `/terrain/v2/<dataset>/<z>/<x>/<y>.aowterrain`. The decoded tile retains optional native elevation statistics and sampled geometric error (84-byte CRC-covered metadata prefix). These are not certified culling bounds, and this version does not change LOD selection or horizon culling. Old v1 tiles are rejected. The catalog and cache deletion API remain at `/terrain/v1/`. MAP servers and clients must be updated together.

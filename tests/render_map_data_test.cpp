@@ -150,15 +150,15 @@ std::uint32_t crc32(const QByteArray &data)
     return ~crc;
 }
 
-// A flat v1 DEM tile (all samples 250 m) of copernicus-glo30 at z/x/y.
+// A flat v2 DEM tile (all samples 250 m) of copernicus-glo30 at z/x/y.
 QByteArray demTile(int zoom, std::uint32_t x, std::uint32_t y)
 {
     const QByteArray dataset("copernicus-glo30");
     const int header_bytes = 64 + int(dataset.size());
-    const int payload_bytes = MapTerrainTileSampleCount * 2;
+    const int payload_bytes = MapTerrainTileMetadataBytes + MapTerrainTileSampleCount * 2;
     QByteArray payload(payload_bytes, char(0));
     for (int index = 0; index < MapTerrainTileSampleCount; ++index)
-        putUInt16(payload, index * 2, 700); // -100 m + 700 * 0.5 m
+        putUInt16(payload, MapTerrainTileMetadataBytes + index * 2, 700); // -100 m + 700 * 0.5 m
 
     QByteArray data(header_bytes, char(0));
     std::memcpy(data.data(), "AOWTRN\0\0", 8);
@@ -224,7 +224,7 @@ void testTerrainRepository()
     repository.requestTile(QStringLiteral("copernicus-glo30"), 12, 2140u, 1390u);
     expectTrue(fake->terrain_endpoints.size() == 1
                    && fake->terrain_endpoints.first()
-                          == QStringLiteral("/terrain/v1/copernicus-glo30/12/2140/1390.aowterrain"),
+                          == QStringLiteral("/terrain/v2/copernicus-glo30/12/2140/1390.aowterrain"),
                "a DEM request goes to the transport with the service endpoint");
     if (fake->terrain_keys.isEmpty())
         return;

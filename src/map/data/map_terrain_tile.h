@@ -1,13 +1,16 @@
 #ifndef MAP_TERRAIN_TILE_H
 #define MAP_TERRAIN_TILE_H
 
+#include "map/data/terrain_lod_metadata.h"
+
 #include <QByteArray>
 #include <QString>
 #include <QVector>
 
 #include <optional>
 
-inline constexpr quint16 MapTerrainTileFormatVersion = 1;
+inline constexpr quint16 MapTerrainTileFormatVersion = 2;
+inline constexpr int MapTerrainTileMetadataBytes = Aowis::TerrainWire::MetadataBytes;
 inline constexpr int MapTerrainTileGridSize = 65;
 inline constexpr int MapTerrainTileCellCount = MapTerrainTileGridSize - 1;
 inline constexpr int MapTerrainTileSampleCount = MapTerrainTileGridSize * MapTerrainTileGridSize;
@@ -43,6 +46,8 @@ struct MapTerrainTile
 
     // Row-major, north-to-south then west-to-east. NaN represents no-data.
     QVector<float> elevations_m;
+    std::optional<Aowis::TerrainWire::TerrainSourceStatistics> source_statistics;
+    std::optional<Aowis::TerrainWire::TerrainGeometricError> geometric_error;
 };
 
 bool isValidMapTerrainDatasetId(const QString &dataset);
