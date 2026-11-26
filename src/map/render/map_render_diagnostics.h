@@ -75,8 +75,8 @@ enum class Counter : size_t
     GlobeTerrainErrorSplits, // extra quadtree splits accepted by vertical error
     GlobeTerrainErrorUnavailable, // eligible nodes without usable metadata
     GlobeTerrainErrorPartial, // observed residuals with incomplete coverage
-    GlobeTerrainErrorDeferred, // extra split cap reached
-    GlobeTerrainErrorBudgetFallback, // retry ordinary selection to avoid new holes
+    GlobeTerrainErrorDeferred, // eligible candidates deferred by refinement budgets
+    GlobeTerrainErrorBudgetFallback, // legacy traversal fallback (priority pass retains parents)
     Count
 };
 

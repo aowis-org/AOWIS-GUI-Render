@@ -229,6 +229,17 @@ void testTerrainErrorRefinesVisibleLeaf()
         return delta > 0 && (leaf.tile_x >> delta) == chosen->tile_x
             && (leaf.tile_y >> delta) == chosen->tile_y;
     }), "refinement retains visible descendants");
+    for (const auto &original : baseline)
+    {
+        expectTrue(std::any_of(refined.begin(), refined.end(), [&](const auto &leaf) {
+            const int delta = leaf.zoom - original.zoom;
+            return delta >= 0 && (leaf.tile_x >> delta) == original.tile_x
+                && (leaf.tile_y >> delta) == original.tile_y;
+        }), "priority refinement preserves each ordinary leaf or visible descendants");
+    }
+    expectTrue(refined.size() <= MapGlobeSurfaceScene::MaximumLeafCount,
+               "priority refinement respects the leaf budget");
+    expectTrue(source.requests == 0, "selection never initiates network requests");
     scene.setBenchmarkTerrainError(0.0);
     expectTrue(contains(scene.selectVisibleLeaves(model, viewport, &source, levels)),
                "disabling refinement restores ordinary leaf despite high error");

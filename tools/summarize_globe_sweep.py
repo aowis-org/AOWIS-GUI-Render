@@ -89,7 +89,7 @@ def main():
         if error_mode and result['error_budget_fallback']:
             warnings.append(f'{case}: error refinement fell back to imagery selection')
         if error_mode and result['error_deferred']:
-            warnings.append(f'{case}: extra terrain-error split cap reached')
+            warnings.append(f'{case}: terrain-error candidates deferred by refinement budgets')
         if error_mode and ERROR_CASES[case] and result['error_unavailable']:
             warnings.append(f'{case}: some eligible nodes lack error metadata')
         if result['own_dem'] == 0:
@@ -101,7 +101,11 @@ def main():
         parser.error('camera or scene differs between reports')
     print('Fixed scene:', json.dumps(scene, sort_keys=True))
     if error_mode:
+        policies = {r.get('terrain_error_policy', 'legacy-traversal') for r, _ in reports}
+        if len(policies) != 1:
+            parser.error('mixed terrain error policies in one directory')
         print('Terrain-error sweep (logical pixels; 0 = disabled; floor fixed at 0.125)')
+        print('Terrain error policy:', next(iter(policies)))
         print(f'{"Metric":<27}' + ''.join(f'{r["error_threshold_px"]:>12.1f}' for r, _ in reports))
     else:
         print(f'{"Metric":<27}' + ''.join(f'{r["floor"]:>12.3f}' for r, _ in reports))

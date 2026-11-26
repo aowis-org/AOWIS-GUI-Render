@@ -164,11 +164,19 @@ This stage still subdivides the shared imagery/terrain quadtree; a single
 residual maximum applies to the whole covering DEM tile, so it can overrefine
 adjacent subregions. The current DEM level must be below the native maximum.
 Separate hysteresis merges error-only splits below half the threshold. At
-most 128 additional splits are allowed per selection (in existing near-first
-traversal order, not globally error-ranked). If a refined traversal hits an
-existing global node/leaf cap, discard it and rerun ordinary imagery selection.
-The cap is a safety measure, not a guarantee of the target error or a frame
-budget. Evicted or missing metadata can return a region to ordinary selection.
-The summary reports extra splits, unknown/partial metadata, cap deferrals and
-budget fallbacks. Compare the skyline as well as workload; no claim of
+most 128 additional splits are allowed per selection. First build the ordinary
+imagery selection, then rank eligible leaves in a global priority queue. The
+ranking uses projected residuals with a distance floor of half the centre
+distance (at least one metre) and boosts summit underestimation up to 4x at
+near-grazing angles. The eligibility threshold itself is unchanged. Newly
+exposed children compete with the remaining candidates; ties use the position
+key. This is a heuristic for silhouette relevance, not a skyline test.
+A split is committed only if all visible children fit the existing global
+node/leaf budgets; otherwise the parent remains. No speculative tile requests
+are added by selection. The cap is a safety measure, not a guarantee of the
+target error or a frame budget. Evicted or missing metadata can return a region
+to ordinary selection. The summary reports extra splits, unknown/partial
+metadata and candidates deferred by any budget. The old budget-fallback
+counter remains for interpreting older reports. Reports identify the new
+policy as `priority-v1`. Compare the skyline as well as workload; no claim of
 improved accuracy is made until compared against a finer reference.

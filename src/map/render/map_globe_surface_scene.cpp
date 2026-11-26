@@ -296,9 +296,10 @@ struct ErrorRefinement
     int unavailable = 0;
     int partial = 0;
     int deferred = 0;
+    MapGlobeTerrainErrorLod::CandidateQueue candidates;
 };
 
-bool terrainErrorRequiresSplit(int zoom, int x, int y,
+void enqueueTerrainErrorCandidate(int zoom, int x, int y, std::size_t leaf_index,
     const QVector3D &center, double radius_m, const QVector3D &eye,
     TerrainTileLookup *tiles, double viewport_height_px, double tan_half_fov,
     double vertical_exaggeration, ErrorRefinement &refinement)
@@ -306,7 +307,7 @@ bool terrainErrorRequiresSplit(int zoom, int x, int y,
     using namespace MapGlobeTerrainErrorLod;
     const int dem_zoom = tiles->levels().terrainZoomForImageryZoom(zoom);
     if (dem_zoom < 0 || dem_zoom >= tiles->levels().maximum_zoom)
-        return false; // no current DEM, or already at native grid resolution
+        return; // no current DEM, or already at native grid resolution
     const int shift = zoom - dem_zoom;
     const MapTerrainTile *tile = tiles->tile(dem_zoom, quint32(x) >> shift, quint32(y) >> shift);
     const std::optional<double> error = tile && terrainDatumUsable(tile->vertical_datum)
@@ -314,7 +315,7 @@ bool terrainErrorRequiresSplit(int zoom, int x, int y,
     if (!error)
     {
         ++refinement.unavailable;
-        return false; // ordinary leaf requests this DEM; revisit after it arrives
+        return; // ordinary leaf requests this DEM; revisit after it arrives
     }
     if (partial(*tile->geometric_error))
         ++refinement.partial; // positive evidence is useful, not proof of accuracy
@@ -322,15 +323,19 @@ bool terrainErrorRequiresSplit(int zoom, int x, int y,
         viewport_height_px, tan_half_fov, vertical_exaggeration);
     const quint64 key = MapGlobeSurfaceScene::positionKey(zoom, x, y);
     if (!needsSplit(refinement.threshold_px, px, refinement.previous.contains(key)))
-        return false;
-    if (refinement.splits >= MaximumExtraSplits)
-    {
-        ++refinement.deferred;
-        return false;
-    }
-    ++refinement.splits;
-    refinement.current.insert(key);
-    return true;
+        return;
+    const QVector3D to_eye = eye - center;
+    const double distance = double(to_eye.length());
+    const double radial_length = double(center.length());
+    const double facing = distance > 1e-6 && radial_length > 1e-6
+        ? std::abs(double(QVector3D::dotProduct(to_eye, center)) / (distance * radial_length))
+        : 1.0;
+    const auto &residual = *tile->geometric_error;
+    const double priority = refinementPriorityPx(residual.maximum_underestimation_m,
+        residual.maximum_overestimation_m, distance, radius_m, viewport_height_px,
+        tan_half_fov, vertical_exaggeration, facing);
+    if (std::isfinite(priority) && priority > 0.0)
+        refinement.candidates.push({priority, key, leaf_index});
 }
 
 struct QuadtreeChild
@@ -341,6 +346,16 @@ struct QuadtreeChild
     QVector3D visibility_center;
     double visibility_radius_m = 0.0;
 };
+
+bool visibleNode(int zoom, const QVector3D &center, double radius_m,
+                 const GeoWgs84Ellipsoid::OrbitCameraBasis &camera,
+                 bool terrain_enabled, double vertical_exaggeration, double view_cone_half_angle_rad)
+{
+    return !quadtreeNodeOccludedByHorizon(center, radius_m, camera.eye,
+                                         terrain_enabled, vertical_exaggeration)
+        && (zoom < GlobeQuadtreeViewConeCullMinZoom
+            || quadtreeNodeInViewCone(center, radius_m, camera, view_cone_half_angle_rad));
+}
 
 // visibility_node_center / _radius_m: the node's
 // quadtreeNodeVisibilityBoundingSphere(), computed by the caller (the parent
@@ -373,22 +388,10 @@ void collectQuadtreeLeaves(
     }
     --(*visit_budget);
 
-    if (quadtreeNodeOccludedByHorizon(
-            visibility_node_center,
-            visibility_node_radius_m,
-            visibility_camera_basis.eye, terrain_tiles != nullptr, vertical_exaggeration))
-    {
+    if (!visibleNode(zoom, visibility_node_center, visibility_node_radius_m,
+                     visibility_camera_basis, terrain_tiles != nullptr,
+                     vertical_exaggeration, view_cone_half_angle_rad))
         return;
-    }
-    if (zoom >= GlobeQuadtreeViewConeCullMinZoom
-        && !quadtreeNodeInViewCone(
-            visibility_node_center,
-            visibility_node_radius_m,
-            visibility_camera_basis,
-            view_cone_half_angle_rad))
-    {
-        return;
-    }
 
     QVector3D lod_node_center;
     double lod_node_radius_m = 0.0;
@@ -410,12 +413,12 @@ void collectQuadtreeLeaves(
     const bool can_subdivide = zoom < MapModel::MaxTileZoom;
 
     const bool imagery_split = can_subdivide && projected_size_px > subdivide_threshold_px;
-    const bool error_split = can_subdivide && !imagery_split && terrain_tiles && error_refinement
-        && terrainErrorRequiresSplit(zoom, tile_x, tile_y, visibility_node_center,
-            visibility_node_radius_m, visibility_camera_basis.eye, terrain_tiles,
-            viewport_height_px, tan_half_fov, vertical_exaggeration, *error_refinement);
-    if (!imagery_split && !error_split)
+    if (!imagery_split)
     {
+        if (can_subdivide && terrain_tiles && error_refinement)
+            enqueueTerrainErrorCandidate(zoom, tile_x, tile_y, std::size_t(leaves->size()),
+                visibility_node_center, visibility_node_radius_m, visibility_camera_basis.eye,
+                terrain_tiles, viewport_height_px, tan_half_fov, vertical_exaggeration, *error_refinement);
         leaves->append(MapGlobeQuadtreeLeaf{zoom, tile_x, tile_y});
         return;
     }
@@ -490,6 +493,70 @@ void collectQuadtreeLeaves(
             visit_budget, error_refinement);
     }
 }
+// Start from a complete ordinary selection. Each candidate owns exactly one
+// leaf slot; replace it with the first visible child and append the others.
+// No partial replacements, and no change to ordinary imagery hysteresis.
+void refineTerrainLeaves(QVector<MapGlobeQuadtreeLeaf> &leaves, int &visit_budget,
+                         TerrainTileLookup *tiles,
+                         const GeoWgs84Ellipsoid::OrbitCameraBasis &camera,
+                         double vertical_exaggeration, double viewport_height_px,
+                         double tan_half_fov, double view_cone_half_angle_rad,
+                         ErrorRefinement &refinement)
+{
+    using namespace MapGlobeTerrainErrorLod;
+    while (!refinement.candidates.empty() && refinement.splits < MaximumExtraSplits)
+    {
+        // Every attempted split visits four children. Preserve the baseline
+        // coverage if the ordinary traversal left insufficient capacity.
+        if (visit_budget < 4 || leaves.size() >= MapGlobeSurfaceScene::MaximumLeafCount)
+            break;
+        const Candidate candidate = refinement.candidates.top();
+        refinement.candidates.pop();
+        const auto parent = leaves.at(qsizetype(candidate.leaf_index));
+        const int z = parent.zoom + 1;
+        QuadtreeChild children[4];
+        int count = 0;
+        visit_budget -= 4;
+        for (int dx = 0; dx < 2; ++dx)
+        {
+            for (int dy = 0; dy < 2; ++dy)
+            {
+                const int x = parent.tile_x * 2 + dx;
+                const int y = parent.tile_y * 2 + dy;
+                QVector3D center;
+                double radius_m = 0.0;
+                quadtreeNodeVisibilityBoundingSphere(z, x, y, tiles,
+                    vertical_exaggeration, &center, &radius_m);
+                if (visibleNode(z, center, radius_m, camera, true,
+                                vertical_exaggeration, view_cone_half_angle_rad))
+                    children[count++] = {x, y, 0.0, center, radius_m};
+            }
+        }
+        if (count == 0) continue; // retain parent if all children were culled
+        if (!replacementFits(std::size_t(leaves.size()), std::size_t(count),
+                             MapGlobeSurfaceScene::MaximumLeafCount))
+        {
+            ++refinement.deferred;
+            continue; // another candidate may fit
+        }
+        ++refinement.splits;
+        refinement.current.insert(candidate.key);
+        for (int i = 0; i < count; ++i)
+        {
+            const auto &child = children[i];
+            const MapGlobeQuadtreeLeaf leaf{z, child.x, child.y};
+            const std::size_t slot = i == 0 ? candidate.leaf_index : std::size_t(leaves.size());
+            if (i == 0) leaves[qsizetype(slot)] = leaf;
+            else leaves.append(leaf);
+            if (z < MapModel::MaxTileZoom)
+                enqueueTerrainErrorCandidate(z, child.x, child.y, slot,
+                    child.visibility_center, child.visibility_radius_m, camera.eye, tiles,
+                    viewport_height_px, tan_half_fov, vertical_exaggeration, refinement);
+        }
+    }
+    refinement.deferred += int(refinement.candidates.size());
+}
+
 }
 
 double MapGlobeSurfaceScene::configuredTerrainErrorThresholdPx()
@@ -577,7 +644,7 @@ QVector<MapGlobeQuadtreeLeaf> MapGlobeSurfaceScene::selectVisibleLeaves(
         GlobeQuadtreeRootZoom, 0, 0, terrain_tiles, map_model.view3dVerticalExaggeration(),
         &root_center, &root_radius_m);
     ErrorRefinement refinement{this->benchmark_terrain_error.value_or(configuredTerrainErrorThresholdPx()),
-                               this->previously_error_subdivided_nodes, {}, 0, 0, 0, 0};
+                               this->previously_error_subdivided_nodes, {}, 0, 0, 0, 0, {}};
     const auto collect = [&](ErrorRefinement *error) {
         collectQuadtreeLeaves(
             GlobeQuadtreeRootZoom,
@@ -599,18 +666,10 @@ QVector<MapGlobeQuadtreeLeaf> MapGlobeSurfaceScene::selectVisibleLeaves(
             &visit_budget, error);
     };
     collect(refinement.threshold_px > 0.0 && terrain_tiles ? &refinement : nullptr);
-    // Never allow the new policy to consume the global traversal budget and
-    // leave holes that ordinary imagery selection would not have produced.
-    if (refinement.splits > 0 && (visit_budget <= 0 || leaves.size() >= MaximumLeafCount))
-    {
-        MapRenderDiagnostics::add(MapRenderDiagnostics::Counter::GlobeTerrainErrorBudgetFallback);
-        leaves.clear();
-        currently_subdivided_nodes.clear();
-        visit_budget = GlobeQuadtreeMaxVisitedNodes;
-        refinement.current.clear();
-        refinement.splits = 0;
-        collect(nullptr);
-    }
+    if (refinement.threshold_px > 0.0 && terrain_tiles)
+        refineTerrainLeaves(leaves, visit_budget, terrain_tiles, visibility_camera_basis,
+                            map_model.view3dVerticalExaggeration(), viewport_height_px,
+                            tan_half_fov, view_cone_half_angle_rad, refinement);
     MapRenderDiagnostics::add(MapRenderDiagnostics::Counter::GlobeTerrainErrorSplits, quint64(refinement.splits));
     MapRenderDiagnostics::add(MapRenderDiagnostics::Counter::GlobeTerrainErrorUnavailable, quint64(refinement.unavailable));
     MapRenderDiagnostics::add(MapRenderDiagnostics::Counter::GlobeTerrainErrorPartial, quint64(refinement.partial));

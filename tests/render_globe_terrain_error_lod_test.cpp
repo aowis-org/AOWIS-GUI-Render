@@ -40,5 +40,30 @@ int main()
     check(!needsSplit(0,1000,false), "zero disables");
     check(!needsSplit(4,3,false) && needsSplit(4,3,true), "separate merge hysteresis");
     check(needsSplit(4,5,false) && !needsSplit(4,2,true), "refine and merge thresholds");
+    // Ranking is independent of the threshold and traversal order.
+    const double head_on = refinementPriorityPx(500, 100, 100000, 0, 1080, 1, 1, 1);
+    const double grazing = refinementPriorityPx(500, 100, 100000, 0, 1080, 1, 1, 0);
+    check(head_on > 0 && grazing == 4 * head_on, "grazing summit loss receives bounded priority boost");
+    check(refinementPriorityPx(0, 500, 100000, 0, 1080, 1, 1, 0) == head_on,
+          "grazing valley fill is not boosted");
+    check(refinementPriorityPx(500, 100, 100000, 200000, 1080, 1, 1, 1) == 2 * head_on,
+          "a large visibility sphere cannot create singular ranking");
+    CandidateQueue queue;
+    queue.push({head_on, 10, 0}); // visited first
+    queue.push({grazing, 20, 1}); // visited later
+    queue.push({grazing, 15, 2}); // deterministic tie
+    check(queue.top().key == 15, "highest priority first, stable key breaks ties");
+    queue.pop();
+    check(queue.top().key == 20, "later candidate outranks earlier candidate");
+    queue.pop();
+    queue.push({2 * head_on, 30, 1}); // newly exposed child, reusing parent slot
+    check(queue.top().key == 30, "new child competes globally with remaining leaves");
+    queue.pop();
+    check(queue.top().key == 10 && queue.top().leaf_index == 0, "original candidate retained");
+    check(replacementFits(297, 4, 300), "exact leaf budget fits");
+    check(!replacementFits(298, 4, 300), "partial replacement forbidden");
+    check(!replacementFits(298, 0, 300), "keep parent when no children visible");
+    check(replacementFits(300, 1, 300), "one visible child does not increase leaf count");
+    check(!replacementFits(301, 1, 300), "invalid existing budget rejected");
     std::puts("Globe terrain error LOD passed");
 }

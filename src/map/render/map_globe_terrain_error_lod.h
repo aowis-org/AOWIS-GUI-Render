@@ -5,6 +5,10 @@
 #include <algorithm>
 #include <cmath>
 #include <optional>
+#include <cstddef>
+#include <cstdint>
+#include <queue>
+#include <vector>
 
 // An estimated vertical screen-space error, not a certified bound on the
 // continuous ECEF mesh. The source residuals were sampled at DEM centres.
@@ -46,6 +50,44 @@ inline double projectedErrorPx(double error_m, double distance_m, double radius_
 inline bool needsSplit(double threshold_px, double estimated_px, bool previously_split)
 {
     return threshold_px > 0.0 && estimated_px > threshold_px * (previously_split ? MergeRatio : 1.0);
+}
+// Ranking, not an acceptance threshold or a certified skyline test. Avoid
+// the near-sphere singularity dominating the budget. A grazing sightline
+// is a proxy for silhouette relevance, not a guarantee of skyline visibility.
+inline double refinementPriorityPx(double under_m, double over_m, double distance_m,
+                                   double radius_m, double viewport_height_px,
+                                   double tan_half_fov, double exaggeration,
+                                   double absolute_radial_facing)
+{
+    if (!std::isfinite(absolute_radial_facing)) return 0.0;
+    const double grazing = std::clamp(1.0 - std::abs(absolute_radial_facing) / 0.25, 0.0, 1.0);
+    const double error = std::max(over_m, under_m * (1.0 + 3.0 * grazing));
+    return projectedErrorPx(error, distance_m, std::min(radius_m, distance_m * 0.5),
+                            viewport_height_px, tan_half_fov, exaggeration);
+}
+
+struct Candidate
+{
+    double priority_px;
+    std::uint64_t key;
+    std::size_t leaf_index;
+};
+struct LowerPriority
+{
+    bool operator()(const Candidate &a, const Candidate &b) const
+    {
+        if (a.priority_px != b.priority_px) return a.priority_px < b.priority_px;
+        return a.key > b.key; // deterministic ties, independent of traversal order
+    }
+};
+using CandidateQueue = std::priority_queue<Candidate, std::vector<Candidate>, LowerPriority>;
+
+// Leaves are replaced atomically: a failed split leaves the original leaf
+// intact. A child may enter the queue only after its parent is replaced.
+inline bool replacementFits(std::size_t leaves, std::size_t children, std::size_t max_leaves)
+{
+    return leaves > 0 && leaves <= max_leaves && children > 0
+        && children - 1 <= max_leaves - leaves;
 }
 } // namespace MapGlobeTerrainErrorLod
 #endif
