@@ -134,3 +134,41 @@ python3 tools/summarize_globe_sweep.py ~/aowis-horizon-benchmark-<timestamp>
 Keep the output directory (four JSON files and four TGA screenshots when
 supported), and repeat from another scene, preferably flat terrain as a
 control. The script rejects mismatched scenes and reports incomplete sweeps.
+
+
+## Experimental terrain geometric-error sweep
+
+With v2 MAP tiles, set `AOWIS_MAP_RENDER_DIAGNOSTICS=1`,
+`AOWIS_GLOBE_BENCHMARK=1`, and `AOWIS_GLOBE_BENCHMARK_MODE=sse` before
+launching the native desktop GUI. Press B in the 3D map. This uses the same
+fixed-pose warmup, measurement and screenshot facility, holding the imagery
+foreshortening floor at 0.125 and comparing error thresholds off, 8, 4 and 2
+logical pixels. The reports and screenshots have names `sse-off`, `sse-8`,
+`sse-4`, and `sse-2`. The existing `tools/summarize_globe_sweep.py` recognizes
+both benchmark modes. With the mode variable unset, the original floor sweep
+runs with terrain-error refinement disabled. Either sweep restores the launch
+settings at completion/cancellation.
+
+To experiment outside a sweep, `AOWIS_GLOBE_TERRAIN_ERROR_PX=4` enables the
+policy; the default is 0 (off) until measured. Values below 0.5 except zero
+are rejected. The threshold applies to estimated vertical residuals at native
+DEM pixel centres, scaled by exaggeration and projected using the actual eye,
+visibility sphere nearest distance, vertical FOV and logical viewport height.
+It is not a certified continuous mesh or pixel error bound. The projected
+error is not reduced by imagery foreshortening. Both positive and negative
+residual maxima matter. Partial metadata provides positive evidence only;
+unknown metadata falls back to normal imagery selection and normal DEM
+requests. No speculative requests for every ancestor or below-minimum tiles.
+
+This stage still subdivides the shared imagery/terrain quadtree; a single
+residual maximum applies to the whole covering DEM tile, so it can overrefine
+adjacent subregions. The current DEM level must be below the native maximum.
+Separate hysteresis merges error-only splits below half the threshold. At
+most 128 additional splits are allowed per selection (in existing near-first
+traversal order, not globally error-ranked). If a refined traversal hits an
+existing global node/leaf cap, discard it and rerun ordinary imagery selection.
+The cap is a safety measure, not a guarantee of the target error or a frame
+budget. Evicted or missing metadata can return a region to ordinary selection.
+The summary reports extra splits, unknown/partial metadata, cap deferrals and
+budget fallbacks. Compare the skyline as well as workload; no claim of
+improved accuracy is made until compared against a finer reference.

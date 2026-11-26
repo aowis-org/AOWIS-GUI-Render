@@ -55,5 +55,19 @@ int main()
     check(seq.update(now + Sequence::CaseTimeoutMs, false) == Action::Timeout);
     seq.stop();
     check(seq.update(now + Sequence::CaseTimeoutMs + 1, true) == Action::None);
+    seq.start(now, true);
+    for (std::size_t i = 0; i < Sequence::ErrorThresholds.size(); ++i)
+    {
+        check(seq.errorMode() && seq.floor() == 0.125);
+        check(seq.errorThreshold() == Sequence::ErrorThresholds[i]);
+        check(seq.update(++now, true) == Action::None);
+        now += Sequence::WarmupMs;
+        check(seq.update(now, true) == Action::BeginMeasurement);
+        now += Sequence::MeasureMs;
+        check(seq.update(now, true) == Action::FinishMeasurement);
+        check(seq.advance(++now) == (i + 1 < Sequence::ErrorThresholds.size()));
+    }
+    seq.start(now);
+    check(!seq.errorMode() && seq.errorThreshold() == 0 && seq.floor() == 0.125);
     return 0;
 }

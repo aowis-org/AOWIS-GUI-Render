@@ -103,6 +103,11 @@ public:
         this->surface_preparation.setBenchmarkForeshortening(value);
         requestAgain();
     }
+    void setBenchmarkTerrainError(std::optional<double> value)
+    {
+        this->surface_preparation.setBenchmarkTerrainError(value);
+        requestAgain();
+    }
     // The vertical exaggeration changed: every terrain mesh is rebuilt.
     void invalidateTerrain();
     void setWireframeVisible(bool visible);

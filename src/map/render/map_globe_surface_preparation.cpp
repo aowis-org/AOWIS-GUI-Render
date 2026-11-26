@@ -226,6 +226,7 @@ bool MapGlobeSurfacePreparation::setTerrainRepository(
         return false;
 
     this->terrain_repository = terrain_repository;
+    this->surface_scene.clearVisibilityHistory();
     this->reported_orthometric_datum_warning = false;
     this->reported_unusable_datum_warning = false;
     this->window_dirty = true;
@@ -291,6 +292,7 @@ bool MapGlobeSurfacePreparation::refreshTerrainLevels()
     // grids for every tile, so no geometry survives (the in-flight meshes
     // are dropped by their request ids).
     this->terrain_levels = levels;
+    this->surface_scene.clearVisibilityHistory();
     this->window_dirty = true;
     return true;
 }

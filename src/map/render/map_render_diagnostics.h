@@ -72,6 +72,11 @@ enum class Counter : size_t
     GlobeSurfaceReliefTiles, // submitted tiles with a relief mesh (including stand-ins)
     GlobeSurfaceOwnDemTiles, // submitted tiles with own DEM mesh applied, not a stand-in
     GlobeSurfacePendingFrames,
+    GlobeTerrainErrorSplits, // extra quadtree splits accepted by vertical error
+    GlobeTerrainErrorUnavailable, // eligible nodes without usable metadata
+    GlobeTerrainErrorPartial, // observed residuals with incomplete coverage
+    GlobeTerrainErrorDeferred, // extra split cap reached
+    GlobeTerrainErrorBudgetFallback, // retry ordinary selection to avoid new holes
     Count
 };
 
@@ -92,7 +97,9 @@ inline constexpr std::array<const char *, static_cast<std::size_t>(Counter::Coun
     "globe_leaf_selection", "globe_visited_nodes", "globe_selected_leaves",
     "globe_visit_budget_reached", "globe_leaf_budget_reached", "globe_surface_frame",
     "globe_surface_tiles_drawn", "globe_surface_triangles", "globe_surface_relief_tiles",
-    "globe_surface_own_dem_tiles", "globe_surface_pending_frames"
+    "globe_surface_own_dem_tiles", "globe_surface_pending_frames",
+    "globe_terrain_error_splits", "globe_terrain_error_unavailable", "globe_terrain_error_partial",
+    "globe_terrain_error_deferred", "globe_terrain_error_budget_fallback"
 }};
 
 using Clock = std::chrono::steady_clock;

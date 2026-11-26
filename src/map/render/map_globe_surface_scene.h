@@ -96,10 +96,20 @@ public:
         clearVisibilityHistory();
     }
 
+    // 0 disables the experimental terrain-error refinement. Read once per process.
+    static double configuredTerrainErrorThresholdPx();
+    void setBenchmarkTerrainError(std::optional<double> value)
+    {
+        this->benchmark_terrain_error = value;
+        clearVisibilityHistory();
+    }
+
     static quint64 positionKey(int zoom, int tile_x, int tile_y);
 
 private:
     std::optional<double> benchmark_foreshortening;
+    std::optional<double> benchmark_terrain_error;
+    QSet<quint64> previously_error_subdivided_nodes;
     QSet<quint64> previously_subdivided_quadtree_nodes;
 };
 

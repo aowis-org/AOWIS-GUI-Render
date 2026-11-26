@@ -109,6 +109,11 @@ public:
         this->surface_scene.setBenchmarkForeshortening(value);
         invalidateTerrainView();
     }
+    void setBenchmarkTerrainError(std::optional<double> value)
+    {
+        this->surface_scene.setBenchmarkTerrainError(value);
+        invalidateTerrainView();
+    }
     // Map provider switch: the window tiles' imagery keys name the provider
     // (MapModel::tileCacheKey()); they are computed when a tile enters the
     // window, so a switch would otherwise keep looking up (and uploading)

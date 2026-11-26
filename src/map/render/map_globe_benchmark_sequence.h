@@ -11,16 +11,19 @@ class MapGlobeBenchmarkSequence
 {
 public:
     static constexpr std::array<double, 4> Floors{0.125, 0.25, 0.5, 1.0};
+    static constexpr std::array<double, 4> ErrorThresholds{0.0, 8.0, 4.0, 2.0};
     static constexpr long long WarmupMs = 5000;
     static constexpr long long MeasureMs = 20000;
     static constexpr long long CaseTimeoutMs = 300000;
     enum class Action { None, BeginMeasurement, FinishMeasurement, Timeout };
 
-    void start(long long now) { index_ = 0; active_ = true; resetCase(now); }
+    void start(long long now, bool terrain_error = false) { error_mode_ = terrain_error; index_ = 0; active_ = true; resetCase(now); }
     void stop() { active_ = false; }
     bool active() const { return active_; }
     bool measuring() const { return measuring_; }
-    double floor() const { return Floors[index_]; }
+    bool errorMode() const { return error_mode_; }
+    double floor() const { return error_mode_ ? Floors[0] : Floors[index_]; }
+    double errorThreshold() const { return error_mode_ ? ErrorThresholds[index_] : 0.0; }
     std::size_t index() const { return index_; }
     bool settling() const { return active_ && !measuring_ && !finished_ && quiet_since_ >= 0; }
     // Progress of the current quiet/measurement window; -1 while waiting.
@@ -89,6 +92,7 @@ private:
         finished_ = false;
     }
     std::size_t index_ = 0;
+    bool error_mode_ = false;
     bool active_ = false;
     bool measuring_ = false;
     bool finished_ = false;

@@ -181,6 +181,59 @@ void testTerrainLevels()
     expectTrue(mapGlobeTerrainDetailReduction(zero) == 0, "the injected source is read");
 }
 
+void testTerrainErrorRefinesVisibleLeaf()
+{
+    FakeTerrainSource source;
+    MapModel model;
+    const QSize viewport(1280, 720);
+    model.setCenter(7.65, 45.9);
+    model.setViewMode(MapViewMode::Globe, viewport);
+    model.setViewGlobeDistanceM(20000.0);
+    model.setViewGlobePitchDeg(20.0);
+    const auto levels = mapGlobeTerrainLevels(&source, 1);
+    MapGlobeSurfaceScene scene;
+    scene.setBenchmarkForeshortening(0.125);
+    scene.setBenchmarkTerrainError(0.0);
+    const auto baseline = scene.selectVisibleLeaves(model, viewport, &source, levels);
+    const auto chosen = std::find_if(baseline.begin(), baseline.end(), [&](const auto &leaf) {
+        const int z = levels.terrainZoomForImageryZoom(leaf.zoom);
+        return z >= levels.minimum_zoom && z < levels.maximum_zoom;
+    });
+    expectTrue(chosen != baseline.end(), "fixture has a visible non-native DEM leaf");
+    if (chosen == baseline.end()) return;
+    const int dem_zoom = levels.terrainZoomForImageryZoom(chosen->zoom);
+    const int shift = chosen->zoom - dem_zoom;
+    source.cached_tile.address = {dem_zoom, quint32(chosen->tile_x) >> shift,
+                                  quint32(chosen->tile_y) >> shift};
+    source.cached_tile.vertical_datum = MapTerrainVerticalDatum::Egm2008;
+    source.has_cached_tile = true;
+    const auto contains = [&](const auto &leaves) {
+        return std::any_of(leaves.begin(), leaves.end(), [&](const auto &leaf) {
+            return leaf.zoom == chosen->zoom && leaf.tile_x == chosen->tile_x
+                && leaf.tile_y == chosen->tile_y;
+        });
+    };
+    scene.setBenchmarkTerrainError(4.0);
+    expectTrue(contains(scene.selectVisibleLeaves(model, viewport, &source, levels)),
+               "unknown metadata retains ordinary imagery leaf");
+    source.cached_tile.geometric_error = Aowis::TerrainWire::TerrainGeometricError{0,0,0,10,0,0,0};
+    scene.clearVisibilityHistory();
+    expectTrue(contains(scene.selectVisibleLeaves(model, viewport, &source, levels)),
+               "zero observed error retains ordinary imagery leaf");
+    source.cached_tile.geometric_error->maximum_underestimation_m = 10000;
+    scene.clearVisibilityHistory();
+    const auto refined = scene.selectVisibleLeaves(model, viewport, &source, levels);
+    expectTrue(!contains(refined), "large observed error subdivides visible leaf");
+    expectTrue(std::any_of(refined.begin(), refined.end(), [&](const auto &leaf) {
+        const int delta = leaf.zoom - chosen->zoom;
+        return delta > 0 && (leaf.tile_x >> delta) == chosen->tile_x
+            && (leaf.tile_y >> delta) == chosen->tile_y;
+    }), "refinement retains visible descendants");
+    scene.setBenchmarkTerrainError(0.0);
+    expectTrue(contains(scene.selectVisibleLeaves(model, viewport, &source, levels)),
+               "disabling refinement restores ordinary leaf despite high error");
+}
+
 void testPreparationUsesSource()
 {
     FakeTerrainSource source;
@@ -313,6 +366,7 @@ int main()
     testFixedEyeCamera();
     testTerrainLevels();
     testForeshorteningFloor();
+    testTerrainErrorRefinesVisibleLeaf();
     testPreparationUsesSource();
     testNavigationTriangleInterpolation();
     testFreeLookFollow();
