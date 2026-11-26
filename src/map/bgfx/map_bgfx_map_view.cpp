@@ -2,6 +2,7 @@
 #include <functional>
 #include "map/bgfx/map_bgfx_2d_snapshot_adapter.h"
 #include "map/core/map_input_focus_policy.h"
+#include "map/core/map_benchmark_key_filter.h"
 
 #include "map/bgfx/bgfx_antialiasing.h"
 #include "map/bgfx/bgfx_device_manager.h"
@@ -33,6 +34,7 @@
 #include <QFont>
 #include <QHideEvent>
 #include <QKeyEvent>
+#include <QInputMethodEvent>
 #include <QMouseEvent>
 #include <QPalette>
 #include <QPlatformSurfaceEvent>
@@ -370,6 +372,18 @@ void MapBgfxMapView::createNativeWindow()
     // The embedded native QWindow receives its own key and pointer events;
     // they are routed here (eventFilter()).
     this->native_window->installEventFilter(this);
+#if !defined(Q_OS_ANDROID) && !defined(Q_OS_IOS)
+    if (qEnvironmentVariableIntValue("AOWIS_GLOBE_BENCHMARK") == 1)
+    {
+        // The embedded QWindow and the host widget can exchange keyboard
+        // focus. Reserve B at application level before host shortcuts run,
+        // but only for the visible globe in its own focused window.
+        this->benchmark_key_filter = new MapBenchmarkKeyFilter(
+            [this](QObject *receiver) { return globeBenchmarkInputScope(receiver); },
+            [this](QKeyEvent *key) { return handleGlobeBenchmarkKey(key); }, this);
+        QCoreApplication::instance()->installEventFilter(this->benchmark_key_filter);
+    }
+#endif
     // The surface type only decides what Qt prepares for the native view.
     // macOS: bgfx selects Metal there, which needs a CAMetalLayer-backed
     // NSView. Elsewhere one HWND / X11 window / wl_surface serves OpenGL,
@@ -424,6 +438,11 @@ bool MapBgfxMapView::focusLossIsInternalPointerRouting() const
 
 MapBgfxMapView::~MapBgfxMapView()
 {
+    if (this->benchmark_key_filter != nullptr)
+    {
+        delete this->benchmark_key_filter;
+        this->benchmark_key_filter = nullptr;
+    }
     if (MapRenderDiagnostics::enabled())
         qInfo() << "AOWIS map shutdown: bgfx surface destructor starting";
     stopFrameLoop();
@@ -619,6 +638,12 @@ bool MapBgfxMapView::eventFilter(QObject *watched, QEvent *event)
     }
     if (watched == this->native_window && this->initialized)
     {
+        if (event->type() == QEvent::ShortcutOverride
+            && isGlobeBenchmarkKey(static_cast<QKeyEvent *>(event)))
+        {
+            event->accept();
+            return true;
+        }
         if (event->type() == QEvent::KeyPress && handleHudKeyPress(static_cast<QKeyEvent *>(event)))
             return true;
         if (event->type() == QEvent::KeyPress && this->navigation_key_press)
@@ -3339,6 +3364,43 @@ void MapBgfxMapView::renderFrameAt(double elapsed_seconds)
 // Developer-only native-window sweep. Keep the captured pose in place, rather
 // than reconstructing it via camera setters (which clamp/re-anchor the rig).
 // Navigation remains usable: any camera/scene change invalidates the sweep.
+bool MapBgfxMapView::globeBenchmarkInputScope(QObject *receiver) const
+{
+#if defined(Q_OS_WASM) || defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
+    Q_UNUSED(receiver)
+    return false;
+#else
+    if (!this->initialized || !this->globe_ready || !this->host->mapViewVisible()
+        || this->map_model->viewMode() != MapViewMode::Globe
+        || this->native_window == nullptr
+        || qEnvironmentVariableIntValue("AOWIS_GLOBE_BENCHMARK") != 1
+        || QGuiApplication::applicationState() != Qt::ApplicationActive)
+        return false;
+    QWindow *focus = QGuiApplication::focusWindow();
+    if (focus == nullptr)
+        return false;
+    auto topLevel = [](QWindow *window) {
+        while (window->parent() != nullptr)
+            window = window->parent();
+        return window;
+    };
+    if (topLevel(focus) != topLevel(this->native_window))
+        return false;
+    if (receiver == this->native_window)
+        return true;
+    // Don't take the letter B from a text field, including a Qt Quick
+    // input item. Query through Qt Gui, not a dependency on Qt Widgets.
+    if (QObject *object = QGuiApplication::focusObject())
+    {
+        QInputMethodQueryEvent query(Qt::ImEnabled);
+        QCoreApplication::sendEvent(object, &query);
+        if (query.value(Qt::ImEnabled).toBool())
+            return false;
+    }
+    return true;
+#endif
+}
+
 bool MapBgfxMapView::isGlobeBenchmarkKey(const QKeyEvent *event) const
 {
 #if defined(Q_OS_WASM) || defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
@@ -3363,6 +3425,8 @@ bool MapBgfxMapView::handleGlobeBenchmarkKey(QKeyEvent *event)
         return false;
     if (event->isAutoRepeat())
         return true;
+    qInfo() << "Globe benchmark: B pressed;"
+            << (this->globe_benchmark.active() ? "cancel" : "start");
     if (this->globe_benchmark.active())
     {
         finishGlobeBenchmark(QStringLiteral("cancelled by user"));
@@ -3589,7 +3653,7 @@ void MapBgfxMapView::finishGlobeBenchmark(const QString &reason)
     requestRedraw();
     // Restore ordinary terrain following after the fixed-pose sweep.
     QTimer::singleShot(0, this, [this]() {
-        if (this->initialized && !this->failed)
+        if (this->initialized && !this->failed && !this->globe_benchmark.active())
             syncGlobeCameraHeight(true);
     });
 }

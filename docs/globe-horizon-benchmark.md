@@ -90,7 +90,11 @@ In the 3D map choose the desired scene; wait for the initial DEM to settle.
 Use terrain detail reduction 0 and vertical exaggeration 1 for the first
 comparison. Keep imagery on and wireframe off. Focus the map and press
 **B** (no modifiers). The sweep tests 0.125, 0.25, 0.5, and 1.0, in that order.
-Press **B** again to cancel. The benchmark-only HUD shows readiness, the
+Press **B** again to cancel, or after completion/cancellation to restart.
+The shortcut is reserved in the focused window of the visible globe, including
+when keyboard focus moves from the embedded map to its host. Text inputs and
+other windows retain their ordinary keys. The log records each accepted B press.
+The benchmark-only HUD shows readiness, the
 current case and phase, quiet-window/measurement progress, and the final
 completion or stop reason. The result remains visible until another run.
 The notice is omitted from benchmark screenshots. No restarts or manual camera matching

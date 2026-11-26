@@ -477,6 +477,7 @@ private:
     void dispatchHudCommands();
     // bgfx's text statistics overlay (AOWIS_BGFX_DEBUG=1).
     void renderDebugOverlay();
+    bool globeBenchmarkInputScope(QObject *receiver) const;
     bool isGlobeBenchmarkKey(const QKeyEvent *event) const;
     bool handleGlobeBenchmarkKey(QKeyEvent *event);
     QJsonObject globeBenchmarkScene() const;
@@ -720,6 +721,7 @@ private:
     QSet<QUuid> hidden_entity_uuids;
     QPointF network_screen_translation;
     bool debug_overlay_enabled = false;
+    QObject *benchmark_key_filter = nullptr;
     MapGlobeBenchmarkSequence globe_benchmark;
     QElapsedTimer globe_benchmark_clock;
     MapCameraViewState globe_benchmark_camera;

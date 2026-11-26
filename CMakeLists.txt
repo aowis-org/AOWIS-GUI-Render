@@ -841,7 +841,8 @@ if(AOWIS_RENDER_BUILD_MAP)
         src/map/bgfx/map_bgfx_map_view.h
         src/map/bgfx/map_bgfx_map_view.cpp
         src/map/core/map_frame_pacer.h
-        src/map/core/map_input_focus_policy.h)
+        src/map/core/map_input_focus_policy.h
+        src/map/core/map_benchmark_key_filter.h)
     add_library(AOWIS::RenderMap ALIAS aowis-render-map)
     set_target_properties(aowis-render-map PROPERTIES AUTOMOC ON)
     target_compile_features(aowis-render-map PUBLIC cxx_std_20)
@@ -862,7 +863,7 @@ if(AOWIS_RENDER_BUILD_MAP)
         # the native-window focus policy.
         foreach(aowis_render_map_test IN ITEMS
                 bgfx_entity_style bgfx_2d_picking map_bgfx_layer_visibility bgfx_hud bgfx_labels
-                map_bgfx_map_view map_input_focus_policy bgfx_frame_coordinator_flush)
+                map_bgfx_map_view map_input_focus_policy map_benchmark_key_filter bgfx_frame_coordinator_flush)
             string(REPLACE "_" "-" aowis_render_map_test_name "${aowis_render_map_test}")
             add_executable(aowis-render-${aowis_render_map_test_name}-tests
                 tests/${aowis_render_map_test}_test.cpp)
