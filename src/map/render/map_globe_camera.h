@@ -58,6 +58,7 @@ private:
     double distance_m = 0.0;
     double vertical_offset_m = 0.0;
     double camera_collision_lift_m = 0.0;
+    double vertical_exaggeration = 1.0;
 
     GeoWgs84Ellipsoid::EcefPositionD render_origin_ecef;
     bool render_origin_valid = false;

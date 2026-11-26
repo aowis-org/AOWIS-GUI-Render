@@ -1,6 +1,8 @@
 #include "map/render/map_globe_camera.h"
 
 #include "map/core/map_model.h"
+#include "map/render/map_globe_vertical_transform.h"
+#include "map/render/map_globe_visibility_bounds.h"
 
 #include <QtMath>
 
@@ -25,33 +27,18 @@ constexpr double Float32FractionScale = 8388608.0; // 2^23
 constexpr double GlobeHorizonMarginM = 50000.0;
 
 void globeNearFarPlanesM(
-    double distance_m, double pitch_deg, double target_height_m,
-    double camera_collision_lift_m,
-    double *near_plane_m, double *far_plane_m)
+    double distance_m, const GeoWgs84Ellipsoid::EcefPositionD &eye,
+    double vertical_exaggeration, double *near_plane_m, double *far_plane_m)
 {
-    // The eye's height above the sphere through sea level: the target lies
-    // target_height_m above it, the eye distance_m from the target at pitch
-    // above the target's horizon, so its distance from the centre is
-    // |target + distance * direction| (law of cosines). The flat
-    // approximation target_height + distance * sin(pitch) left out the
-    // curvature: zoomed out and tilted (5000 km at 10 deg: 868 instead of
-    // 2369 km) the far plane fell short of the horizon and cut off the far
-    // side of the globe.
-    const double pitch_rad = qDegreesToRadians(pitch_deg);
-    const double radius_m = GeoWgs84Ellipsoid::EquatorialRadiusM;
-    const double target_radius_m = radius_m + target_height_m;
-    const double eye_radius_m = std::sqrt(target_radius_m * target_radius_m + distance_m * distance_m
-                                          + 2.0 * target_radius_m * distance_m * std::sin(pitch_rad));
-    const double eye_altitude_m = qMax(
-        1.0, eye_radius_m - radius_m + qMax(0.0, camera_collision_lift_m));
-    const double horizon_distance_m = std::sqrt(
-        eye_altitude_m
-        * (2.0 * GeoWgs84Ellipsoid::EquatorialRadiusM + eye_altitude_m));
-
+    const MapGlobeVerticalTransform transform(vertical_exaggeration);
+    const double visible_distance_m = MapGlobeVisibility::farVisibleDistanceM(
+        {eye.x,eye.y,eye.z}, GeoWgs84Ellipsoid::EquatorialRadiusM,
+        GeoWgs84Ellipsoid::PolarRadiusM,
+        transform.terrainHeightM(MapGlobeVisibility::MinimumLandElevationM),
+        transform.terrainHeightM(MapGlobeVisibility::MaximumLandElevationM));
     *near_plane_m = qMax(0.1, distance_m * 0.001);
-    *far_plane_m = qMax(
-        *near_plane_m * 10.0,
-        qMax(horizon_distance_m, distance_m) + GlobeHorizonMarginM);
+    *far_plane_m = qMax(*near_plane_m * 10.0,
+        qMax(visible_distance_m, distance_m) + GlobeHorizonMarginM);
 }
 }
 
@@ -74,6 +61,7 @@ void MapGlobeCamera::syncFromMapModel(const MapModel &map_model)
     this->distance_m = view.globe_distance_m;
     this->vertical_offset_m = view.globe_vertical_offset_m;
     this->camera_collision_lift_m = view.globe_collision_lift_m;
+    this->vertical_exaggeration = map_model.view3dVerticalExaggeration();
 }
 
 void MapGlobeCamera::updateRenderOrigin()
@@ -142,10 +130,13 @@ QMatrix4x4 MapGlobeCamera::viewProjectionMatrixForOrigin(
 
     double near_plane_m = 0.0;
     double far_plane_m = 0.0;
-    globeNearFarPlanesM(
-        bounded_distance_m, bounded_pitch_deg, this->vertical_offset_m,
-        this->camera_collision_lift_m,
-        &near_plane_m, &far_plane_m);
+    const GeoWgs84Ellipsoid::EcefPositionD eye_ecef = this->eye_pose
+        ? this->eye_pose->eye
+        : GeoWgs84Ellipsoid::orbitCameraEyeEcefD(this->target_lon_deg, this->target_lat_deg,
+            this->yaw_deg, bounded_pitch_deg, bounded_distance_m,
+            this->vertical_offset_m, this->camera_collision_lift_m);
+    globeNearFarPlanesM(bounded_distance_m, eye_ecef, this->vertical_exaggeration,
+                       &near_plane_m, &far_plane_m);
 
     QMatrix4x4 projection;
     projection.perspective(

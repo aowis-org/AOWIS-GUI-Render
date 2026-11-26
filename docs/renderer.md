@@ -834,4 +834,28 @@ warns and runs on OpenGL.
 
 ### Terrain tile format v2
 
-Render requests `/terrain/v2/<dataset>/<z>/<x>/<y>.aowterrain`. The decoded tile retains optional native elevation statistics and sampled geometric error (84-byte CRC-covered metadata prefix). These are not certified culling bounds, and this version does not change LOD selection or horizon culling. Old v1 tiles are rejected. The catalog and cache deletion API remain at `/terrain/v1/`. MAP servers and clients must be updated together.
+Render requests `/terrain/v2/<dataset>/<z>/<x>/<y>.aowterrain`. The decoded tile retains optional native elevation statistics and sampled geometric error (84-byte CRC-covered metadata prefix). These are observations, not certified bounds on all descendants. Old v1 tiles are rejected. The catalog and cache deletion API remain at `/terrain/v1/`. MAP servers and clients must be updated together.
+
+### Globe horizon visibility bounds
+
+Visibility and LOD remain separate. Visibility now encloses the geographic
+patch and potential terrain, including descendants of nodes below the minimum
+DEM zoom. Until the selected DEM is the native grid shared by every finer
+imagery node, use the conservative land elevation envelope (-1000 to +10000 m
+for the current Copernicus land DEM), expanded by any observed source or grid
+extrema. Missing metadata and averaged ancestor ranges cannot shrink it. The
+shared native grid can tighten the bound, including the ellipsoid/no-data
+fallback and observed extrema. These are dataset assumptions, not a certificate
+for arbitrary future elevation datasets.
+
+Horizon culling transforms the bounding sphere to ellipsoid-scaled space and
+requires the entire sphere to lie behind the tangent plane and inside the
+inner ellipsoid's shadow cone. The inner ellipsoid leaves room for negative
+land elevations and is not a terrain occlusion query. The far clip plane uses
+the actual ECEF eye and the tangent distances to the inner occluder and outer
+relief envelope, including vertical exaggeration. This avoids clipping visible
+summits simply because their bases are beyond the sea-level horizon.
+
+The imagery LOD thresholds, foreshortening, terrain detail reduction and
+quadtree budgets remain unchanged. The wider visibility bounds may increase
+leaf counts; compare fixed-camera benchmark reports and check budget hits.

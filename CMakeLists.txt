@@ -49,7 +49,7 @@ endif()
 
 if(AOWIS_RENDER_BUILD_GEOMETRY_TESTS)
     enable_testing()
-    foreach(AOWIS_GEOMETRY_TEST IN ITEMS projection globe_icon_index globe_height_cache camera globe_imagery globe_benchmark_sequence)
+    foreach(AOWIS_GEOMETRY_TEST IN ITEMS projection globe_icon_index globe_height_cache camera globe_imagery globe_benchmark_sequence globe_visibility_bounds)
         add_executable(aowis-render-${AOWIS_GEOMETRY_TEST}-tests
             tests/render_${AOWIS_GEOMETRY_TEST}_test.cpp)
         target_link_libraries(aowis-render-${AOWIS_GEOMETRY_TEST}-tests PRIVATE
@@ -560,6 +560,7 @@ if(AOWIS_RENDER_BUILD_GLOBE_TERRAIN)
         src/map/render/map_globe_camera.cpp
         src/map/render/map_globe_heatmap_scene.h
         src/map/render/map_globe_heatmap_scene.cpp
+        src/map/render/map_globe_visibility_bounds.h
         src/map/render/map_globe_surface_scene.h
         src/map/render/map_globe_surface_scene.cpp
         src/map/render/map_globe_surface_preparation.h

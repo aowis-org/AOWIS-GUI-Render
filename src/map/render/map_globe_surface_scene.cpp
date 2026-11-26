@@ -5,6 +5,7 @@
 #include "map/data/map_terrain_tile_source.h"
 #include "map/data/map_terrain_tile.h"
 #include "map/render/map_globe_vertical_transform.h"
+#include "map/render/map_globe_visibility_bounds.h"
 #include "map/render/map_render_diagnostics.h"
 
 #include <QByteArray>
@@ -53,11 +54,7 @@ constexpr int GlobeQuadtreeMaxVisitedNodes = 20000;
 // rotate into view. It was 0.5 while the cone ignored the aspect ratio;
 // every extra leaf costs a mesh, imagery and atlas space.
 constexpr double GlobeQuadtreeViewConeMarginRad = 0.1;
-constexpr double GlobeQuadtreeHorizonOcclusionMarginFactor = 3.0;
 constexpr int GlobeQuadtreeViewConeCullMinZoom = 2;
-// Relief assumed where no DEM covering a node is cached yet: from the
-// ellipsoid to above the highest summit (raw DEM metres).
-constexpr double UnknownTerrainMaximumElevationM = 9000.0;
 
 bool terrainDatumUsable(MapTerrainVerticalDatum datum)
 {
@@ -169,106 +166,76 @@ private:
     QHash<quint64, const MapTerrainTile *> tiles;
 };
 
-// Elevation range (raw DEM metres) of the finest cached DEM tile covering a
-// node: its own terrain tile, else the nearest cached ancestor, whose range
-// contains that of every descendant. False when none is cached.
-bool cachedTerrainElevationRange(
-    int zoom,
-    int tile_x,
-    int tile_y,
-    TerrainTileLookup *terrain_tiles,
-    double *minimum_elevation_m,
-    double *maximum_elevation_m)
+// Include relief even above the minimum DEM zoom: an ancestor may contain
+// descendants with mountains. Cached averaged elevations cannot bound finer
+// terrain; only the native grid reused by every descendant can tighten the
+// physical envelope. Missing or partial metadata must never shrink it.
+MapGlobeVisibility::ElevationRange cachedTerrainElevationRange(
+    int zoom, int tile_x, int tile_y, TerrainTileLookup *terrain_tiles)
 {
+    using namespace MapGlobeVisibility;
     const int terrain_zoom = terrain_tiles->levels().terrainZoomForImageryZoom(zoom);
     for (int candidate_zoom = terrain_zoom;
          candidate_zoom >= terrain_tiles->levels().minimum_zoom;
          --candidate_zoom)
     {
         const int shift = zoom - candidate_zoom;
-        const MapTerrainTile *terrain_tile = terrain_tiles->tile(
+        const MapTerrainTile *tile = terrain_tiles->tile(
             candidate_zoom, quint32(tile_x) >> shift, quint32(tile_y) >> shift);
-        if (terrain_tile != nullptr
-            && terrainDatumUsable(terrain_tile->vertical_datum)
-            && std::isfinite(terrain_tile->minimum_elevation_m)
-            && std::isfinite(terrain_tile->maximum_elevation_m))
-        {
-            *minimum_elevation_m = terrain_tile->minimum_elevation_m;
-            *maximum_elevation_m = terrain_tile->maximum_elevation_m;
-            return true;
-        }
+        if (tile != nullptr && terrainDatumUsable(tile->vertical_datum))
+            return terrainRange(candidate_zoom == terrain_tiles->levels().maximum_zoom,
+                                tile->minimum_elevation_m, tile->maximum_elevation_m,
+                                tile->source_statistics);
     }
-    return false;
+    return terrainRange(false, 0.0, 0.0, std::nullopt);
 }
 
-// Bounding sphere for horizon and view-cone culling: the node's surface
-// patch between the lowest and highest relief that can be drawn there.
-//
-// The relief range must hold before the node's own DEM tile is cached. A
-// node bounded on the ellipsoid under high terrain lies kilometres below
-// the drawn surface; close to the camera it then left the view cone, was
-// never refined into leaves, so its DEM was never requested either: a
-// permanent hole next to the camera. Hence the nearest cached ancestor's
-// range, and without any cached DEM the whole possible range.
-// terrain_tiles: nullptr without a terrain repository or terrain dataset (no
-// relief drawn).
+// A visibility sphere must contain the full geographic patch, not just its
+// five sampled points. For z>=2, bound its geodetic angular radius and use
+// the largest WGS84 principal radius of curvature (a*a/b). The additional
+// half height range covers all elevations along the surface normals. Unlike
+// the visibility sphere, the LOD sphere deliberately retains the old formula.
 void quadtreeNodeVisibilityBoundingSphere(
-    int zoom,
-    int tile_x,
-    int tile_y,
-    TerrainTileLookup *terrain_tiles,
-    double vertical_exaggeration,
-    QVector3D *center,
-    double *radius_m)
+    int zoom, int tile_x, int tile_y, TerrainTileLookup *terrain_tiles,
+    double vertical_exaggeration, QVector3D *center, double *radius_m)
 {
-    const MapGlobeVerticalTransform vertical_transform(vertical_exaggeration);
-    double minimum_elevation_m = 0.0;
-    double maximum_elevation_m = 0.0;
-
-    if (terrain_tiles != nullptr
-        && terrain_tiles->levels().reliefAtImageryZoom(zoom))
+    using namespace MapGlobeVisibility;
+    const MapGlobeVerticalTransform transform(vertical_exaggeration);
+    const ElevationRange range = terrain_tiles
+        ? cachedTerrainElevationRange(zoom, tile_x, tile_y, terrain_tiles)
+        : ElevationRange{};
+    const double low = transform.terrainHeightM(range.minimum);
+    const double high = transform.terrainHeightM(range.maximum);
+    constexpr double a = GeoWgs84Ellipsoid::EquatorialRadiusM;
+    constexpr double b = GeoWgs84Ellipsoid::PolarRadiusM;
+    if (zoom <= 1)
     {
-        double dem_minimum_m = 0.0;
-        double dem_maximum_m = UnknownTerrainMaximumElevationM;
-        cachedTerrainElevationRange(
-            zoom, tile_x, tile_y, terrain_tiles, &dem_minimum_m, &dem_maximum_m);
-        const double first_elevation_m = vertical_transform.terrainHeightM(dem_minimum_m);
-        const double second_elevation_m = vertical_transform.terrainHeightM(dem_maximum_m);
-        // The flat ellipsoid stays inside: drawn where relief is not
-        // available at all (no DEM anywhere above the node).
-        minimum_elevation_m = qMin(
-            0.0, qMin(first_elevation_m, second_elevation_m));
-        maximum_elevation_m = qMax(
-            0.0, qMax(first_elevation_m, second_elevation_m));
+        *center = QVector3D{};
+        *radius_m = a + std::max(0.0,high) + EcefPaddingM;
+        return;
     }
-
-    const double reference_elevation_m =
-        0.5 * (minimum_elevation_m + maximum_elevation_m);
-    quadtreeNodeBoundingSphere(
-        zoom, tile_x, tile_y, reference_elevation_m, center, radius_m);
-    *radius_m += 0.5 * (maximum_elevation_m - minimum_elevation_m);
+    const double lon0 = GeoWebMercator::tileXToLon(double(tile_x), zoom);
+    const double lon1 = GeoWebMercator::tileXToLon(double(tile_x+1), zoom);
+    const double lat0 = GeoWebMercator::tileYToLat(double(tile_y), zoom);
+    const double lat1 = GeoWebMercator::tileYToLat(double(tile_y+1), zoom);
+    const double mid = (low+high)*0.5;
+    *center = boundsEcef((lon0+lon1)*0.5, (lat0+lat1)*0.5, mid);
+    *radius_m = (a*a/b + std::abs(mid)) * patchAngularRadius(
+        qDegreesToRadians(lat0), qDegreesToRadians(lat1), qDegreesToRadians((lon1-lon0)*0.5))
+        + (high-low)*0.5 + EcefPaddingM;
 }
 
 bool quadtreeNodeOccludedByHorizon(
-    const QVector3D &node_center,
-    double node_radius_m,
-    const QVector3D &eye)
+    const QVector3D &node_center, double node_radius_m,
+    const QVector3D &eye, bool terrain_enabled, double vertical_exaggeration)
 {
-    const QVector3D to_node = node_center - eye;
-    const double distance_to_node = double(to_node.length());
-    if (distance_to_node <= qMax(1.0, node_radius_m))
-        return false;
-
-    QVector3D direction = to_node;
-    direction.normalize();
-    QVector3D intersection;
-    if (!GeoWgs84Ellipsoid::rayIntersection(eye, direction, &intersection))
-        return false;
-
-    const double distance_to_surface = double((intersection - eye).length());
-    return distance_to_surface
-        < distance_to_node
-            - qMax(1.0, node_radius_m * GlobeQuadtreeHorizonOcclusionMarginFactor);
+    const MapGlobeVerticalTransform transform(vertical_exaggeration);
+    const double depth = terrain_enabled
+        ? -transform.terrainHeightM(MapGlobeVisibility::MinimumLandElevationM) : 0.0;
+    return MapGlobeVisibility::sphereOccluded(
+        {eye.x(),eye.y(),eye.z()}, {node_center.x(),node_center.y(),node_center.z()},
+        node_radius_m, GeoWgs84Ellipsoid::EquatorialRadiusM,
+        GeoWgs84Ellipsoid::PolarRadiusM, depth);
 }
 
 // view_cone_half_angle_rad: the frustum's half-angle around the view axis
@@ -358,7 +325,7 @@ void collectQuadtreeLeaves(
     if (quadtreeNodeOccludedByHorizon(
             visibility_node_center,
             visibility_node_radius_m,
-            visibility_camera_basis.eye))
+            visibility_camera_basis.eye, terrain_tiles != nullptr, vertical_exaggeration))
     {
         return;
     }
