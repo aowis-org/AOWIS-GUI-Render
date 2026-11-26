@@ -39,6 +39,19 @@ inline constexpr int MapGlobeTileMaximumCellCount = 64;
 // empty for a count outside 1..MapGlobeTileMaximumCellCount. Thread-safe.
 const QVector<quint16> &mapGlobeTileIndices(int cells);
 
+// Interpolate a cell's four finite vertex heights at local (u,v) in [0,1].
+// The grid indices use (NW,SW,NE) and (NE,SW,SE), sharing the NE-SW
+// diagonal. This is the heightfield approximation of the rendered mesh,
+// not a bilinear quad or an ECEF ray intersection.
+inline double mapGlobeTileCellElevation(double nw, double ne, double sw, double se,
+                                        double u, double v)
+{
+    if (u + v <= 1.0)
+        return nw * (1.0 - u - v) + ne * u + sw * v;
+    return ne * (1.0 - v) + sw * (1.0 - u) + se * (u + v - 1.0);
+}
+
+
 // Skirt depth of a tile: the elevation range of its DEM plus one grid
 // cell's ground length (at least 20 m), times the vertical exaggeration.
 // Both neighbours' edges interpolate heights from within that range, so the

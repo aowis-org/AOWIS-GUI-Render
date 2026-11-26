@@ -4,6 +4,7 @@
 // Checks do not depend on assert(), so they also run in Release builds.
 
 #include "geo/geo_wgs84_ellipsoid.h"
+#include "geo/geo_web_mercator.h"
 #include "map/core/map_model.h"
 #include "map/render/map_globe_camera.h"
 #include "map/data/map_terrain_tile_source.h"
@@ -39,6 +40,8 @@ public:
     MapTerrainDatasetInfo dataset;
     bool catalog_known = true;
     int requests = 0;
+    MapTerrainTile cached_tile;
+    bool has_cached_tile = false;
 
     FakeTerrainSource()
     {
@@ -56,9 +59,11 @@ public:
         return nullptr;
     }
 
-    const MapTerrainTile *tile(const QString &, int, quint32, quint32) const override
+    const MapTerrainTile *tile(const QString &dataset_id, int zoom, quint32 x, quint32 y) const override
     {
-        return nullptr;
+        return has_cached_tile && dataset_id == dataset.dataset
+            && zoom == cached_tile.address.zoom && x == cached_tile.address.x
+            && y == cached_tile.address.y ? &cached_tile : nullptr;
     }
 
     void requestTile(const QString &, int, quint32, quint32) override
@@ -206,6 +211,40 @@ void testPreparationUsesSource()
     expectTrue(true, "navigation accepts the same source and reduction");
 }
 
+// The actual mesh joins NE and SW. Sampling a non-planar quad must use
+// those triangles rather than the opposite diagonal or a bilinear blend.
+void testNavigationTriangleInterpolation()
+{
+    FakeTerrainSource source;
+    source.has_cached_tile = true;
+    source.cached_tile.address = {14, 8192, 8192};
+    source.cached_tile.dataset = source.dataset.dataset;
+    source.cached_tile.nominal_resolution_m = 30.0;
+    source.cached_tile.elevations_m.fill(100.0f, MapTerrainTileSampleCount);
+    source.cached_tile.elevations_m[1] = 300.0f;
+    source.cached_tile.elevations_m[MapTerrainTileGridSize] = 500.0f;
+    source.cached_tile.elevations_m[MapTerrainTileGridSize + 1] = 1200.0f;
+    MapModel model;
+    MapGlobeTerrainNavigation navigation(&model);
+    navigation.setTerrainRepository(&source);
+    const auto check = [&](double u, double v, double expected)
+    {
+        CoordinateWGS84 coordinate;
+        coordinate.longitude_deg = GeoWebMercator::tileXToLon(8192.0 + u / MapTerrainTileCellCount, 14);
+        coordinate.latitude_deg = GeoWebMercator::tileYToLat(8192.0 + v / MapTerrainTileCellCount, 14);
+        double elevation = 0.0, cell_size = 0.0;
+        expectTrue(navigation.terrainElevationAtCoordinate(coordinate, &elevation, &cell_size)
+                       && std::abs(elevation - expected) < 1e-5 && cell_size > 0.0,
+                   "navigation samples the mesh's NE-SW triangles");
+    };
+    check(0.25, 0.25, 250.0);
+    check(0.5, 0.5, 400.0);
+    check(0.75, 0.75, 800.0);
+    check(0.75, 0.25, 350.0);
+    check(0.25, 0.75, 450.0);
+    check(1.0, 1.0, 1200.0);
+}
+
 // The rig's eye height above the ellipsoid (as the renderer builds it).
 double eyeHeightM(const MapModel &model)
 {
@@ -275,6 +314,7 @@ int main()
     testTerrainLevels();
     testForeshorteningFloor();
     testPreparationUsesSource();
+    testNavigationTriangleInterpolation();
     testFreeLookFollow();
     if (g_failures != 0)
     {

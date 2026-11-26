@@ -8,6 +8,7 @@
 #include "map/render/map_globe_camera.h"
 #include "map/render/map_globe_picking.h"
 #include "map/render/map_globe_surface_preparation.h"
+#include "map/render/map_globe_tile_topology.h"
 #include "map/render/map_globe_vertical_transform.h"
 #include "map/render/map_render_diagnostics.h"
 
@@ -134,11 +135,9 @@ double bilinearTerrainElevation(const MapTerrainTile &terrain_tile, double u, do
 }
 
 // Given a terrain tile and a normalized (0..1) position within it, samples
-// elevation using the same z00->z11 triangle split the terrain mesh
-// renderer actually builds (see buildTerrainMeshResult()), rather than a
-// plain bilinear blend across the untriangulated quad -- the two disagree
-// slightly inside each cell, which previously let an otherwise-correct pick
-// ray appear to land inside a steep slope.
+// elevation using the NE-SW triangle split of mapGlobeTileIndices(),
+// rather than a bilinear blend across the untriangulated quad. This is a
+// heightfield approximation; exact retained mesh hits use ECEF triangles.
 bool sampleTerrainTileElevationAt(const MapTerrainTile &terrain_tile, double local_u, double local_v,
                                   double *elevation_m)
 {
@@ -159,11 +158,7 @@ bool sampleTerrainTileElevationAt(const MapTerrainTile &terrain_tile, double loc
     if (!std::isfinite(z00) || !std::isfinite(z10) || !std::isfinite(z11) || !std::isfinite(z01))
         return false;
 
-    double sampled_elevation_m = 0.0;
-    if (ty <= tx)
-        sampled_elevation_m = z00 * (1.0 - tx) + z10 * (tx - ty) + z11 * ty;
-    else
-        sampled_elevation_m = z00 * (1.0 - ty) + z11 * tx + z01 * (ty - tx);
+    const double sampled_elevation_m = mapGlobeTileCellElevation(z00, z10, z01, z11, tx, ty);
 
     if (!std::isfinite(sampled_elevation_m))
         return false;

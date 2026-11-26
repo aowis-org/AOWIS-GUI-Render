@@ -50,6 +50,40 @@ int main()
         CHECK(int(indices.size()) - first == 4 * cells * 6);
     }
 
+    // Asymmetric heights distinguish the actual NE-SW diagonal from the
+    // opposite split and from bilinear interpolation. Compare interpolation
+    // to barycentric evaluation of the real index list, including all edges.
+    const double heights[] = {100.0, 300.0, 500.0, 1200.0};
+    const QVector<quint16> &cell_indices = mapGlobeTileIndices(1);
+    for (int y = 0; y <= 16; ++y)
+    {
+        for (int x = 0; x <= 16; ++x)
+        {
+            const double u = x / 16.0;
+            const double v = y / 16.0;
+            bool found = false;
+            for (int t = 0; t < 6; t += 3)
+            {
+                const int a = cell_indices[t], b = cell_indices[t + 1], c = cell_indices[t + 2];
+                const double ax = a % 2, ay = a / 2;
+                const double bx = b % 2, by = b / 2;
+                const double cx = c % 2, cy = c / 2;
+                const double determinant = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy);
+                const double wa = ((by - cy) * (u - cx) + (cx - bx) * (v - cy)) / determinant;
+                const double wb = ((cy - ay) * (u - cx) + (ax - cx) * (v - cy)) / determinant;
+                const double wc = 1.0 - wa - wb;
+                if (wa < 0.0 || wb < 0.0 || wc < 0.0)
+                    continue;
+                found = true;
+                const double expected = wa * heights[a] + wb * heights[b] + wc * heights[c];
+                CHECK(std::fabs(mapGlobeTileCellElevation(heights[0], heights[1], heights[2],
+                                                          heights[3], u, v) - expected) < 1e-9);
+            }
+            CHECK(found);
+        }
+    }
+    CHECK(mapGlobeTileCellElevation(100, 300, 500, 1200, 0.5, 0.5) == 400.0);
+
     QVector<TileVertex> vertices;
     vertices.resize(4);
     vertices[0] = {100.0f, 0.0f, 0.0f, 0.0f, 0.0f};
