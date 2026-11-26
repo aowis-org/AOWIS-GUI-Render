@@ -396,6 +396,9 @@ uniforms, the missing-imagery and polar-cap textures and the draw submission;
   10 km at 10 deg 1.30 M -> 0.72 M / 0.37 M -> 0.24 M, 201 km at 34 deg
   0.71 M -> 0.44 M / 0.36 M -> 0.18 M; leaves -15..40 %; top-down views
   unchanged.
+* Horizon-quality benchmarking: see [Globe horizon benchmark](globe-horizon-benchmark.md)
+  for the process-local override and repeatable measurements. The default
+  remains 0.125; neither culling nor the traversal budgets are changed.
 * Terrain level of detail is the DEM pyramid, never thinning inside a DEM
   tile (`map_globe_terrain_levels.h`). The terrain service's dataset catalog
   (`GET /terrain/v1/datasets`, `MapTerrainRepository::activeDataset()`) gives

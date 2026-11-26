@@ -44,7 +44,8 @@ inline constexpr double MapGlobeQuadtreeMinimumForeshortening = 0.125;
 inline double mapGlobeQuadtreeNodeForeshortening(
     const QVector3D &node_center,
     double node_radius_m,
-    const QVector3D &eye)
+    const QVector3D &eye,
+    double minimum_foreshortening = MapGlobeQuadtreeMinimumForeshortening)
 {
     const QVector3D to_eye = eye - node_center;
     const double distance_m = double(to_eye.length());
@@ -54,7 +55,7 @@ inline double mapGlobeQuadtreeNodeForeshortening(
 
     const double facing = qBound(
         0.0, double(QVector3D::dotProduct(to_eye, node_center)) / (distance_m * center_length_m), 1.0);
-    const double weight = qMax(MapGlobeQuadtreeMinimumForeshortening, std::sqrt(facing));
+    const double weight = qMax(minimum_foreshortening, std::sqrt(facing));
     const double angle_validity = qBound(0.0, (distance_m / node_radius_m - 2.0) * 0.5, 1.0);
     return 1.0 + (weight - 1.0) * angle_validity;
 }

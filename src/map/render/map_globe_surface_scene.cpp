@@ -5,6 +5,9 @@
 #include "map/data/map_terrain_tile_source.h"
 #include "map/data/map_terrain_tile.h"
 #include "map/render/map_globe_vertical_transform.h"
+#include "map/render/map_render_diagnostics.h"
+
+#include <QByteArray>
 
 #include <QHash>
 #include <QString>
@@ -18,6 +21,29 @@
 
 namespace
 {
+// Process-local benchmark override, read once. Normal rendering keeps the
+// existing floor. No changes to the visibility tests or tile budgets.
+double configuredMinimumForeshortening()
+{
+    static const double minimum = [] {
+        const QByteArray raw = qgetenv("AOWIS_GLOBE_MIN_FORESHORTENING");
+        if (raw.isEmpty())
+            return MapGlobeQuadtreeMinimumForeshortening;
+        bool ok = false;
+        const double value = raw.toDouble(&ok);
+        if (!ok || !std::isfinite(value)
+            || value < MapGlobeQuadtreeMinimumForeshortening || value > 1.0)
+        {
+            qWarning() << "Invalid AOWIS_GLOBE_MIN_FORESHORTENING; using"
+                       << MapGlobeQuadtreeMinimumForeshortening;
+            return MapGlobeQuadtreeMinimumForeshortening;
+        }
+        qInfo() << "Globe benchmark minimum foreshortening:" << value;
+        return value;
+    }();
+    return minimum;
+}
+
 constexpr int GlobeQuadtreeRootZoom = 0;
 constexpr double GlobeQuadtreeSubdivideScreenPx = 512.0;
 constexpr double GlobeQuadtreeMergeScreenPx = 256.0;
@@ -315,6 +341,7 @@ void collectQuadtreeLeaves(
     double viewport_height_px,
     double tan_half_fov,
     double view_cone_half_angle_rad,
+    double minimum_foreshortening,
     const QSet<quint64> &previously_subdivided_nodes,
     QSet<quint64> *currently_subdivided_nodes,
     QVector<MapGlobeQuadtreeLeaf> *leaves,
@@ -355,7 +382,8 @@ void collectQuadtreeLeaves(
         lod_camera_basis,
         viewport_height_px,
         tan_half_fov)
-        * mapGlobeQuadtreeNodeForeshortening(lod_node_center, lod_node_radius_m, lod_camera_basis.eye);
+        * mapGlobeQuadtreeNodeForeshortening(lod_node_center, lod_node_radius_m,
+                                               lod_camera_basis.eye, minimum_foreshortening);
     const bool was_subdivided = previously_subdivided_nodes.contains(
         MapGlobeSurfaceScene::positionKey(zoom, tile_x, tile_y));
     const double subdivide_threshold_px = was_subdivided
@@ -432,6 +460,7 @@ void collectQuadtreeLeaves(
             viewport_height_px,
             tan_half_fov,
             view_cone_half_angle_rad,
+            minimum_foreshortening,
             previously_subdivided_nodes,
             currently_subdivided_nodes,
             leaves,
@@ -450,6 +479,7 @@ QVector<MapGlobeQuadtreeLeaf> MapGlobeSurfaceScene::selectVisibleLeaves(
     if (!viewport_size.isValid())
         return leaves;
 
+    const MapRenderDiagnostics::Scope timing(MapRenderDiagnostics::Counter::GlobeLeafSelection);
     const double pitch_deg = qBound(
         MapModel::MinViewGlobeFreeLookPitchDeg,
         map_model.viewGlobePitchDeg(),
@@ -519,10 +549,18 @@ QVector<MapGlobeQuadtreeLeaf> MapGlobeSurfaceScene::selectVisibleLeaves(
         viewport_height_px,
         tan_half_fov,
         view_cone_half_angle_rad,
+        configuredMinimumForeshortening(),
         this->previously_subdivided_quadtree_nodes,
         &currently_subdivided_nodes,
         &leaves,
         &visit_budget);
+
+    MapRenderDiagnostics::add(MapRenderDiagnostics::Counter::GlobeVisitedNodes,
+                              GlobeQuadtreeMaxVisitedNodes - visit_budget);
+    if (visit_budget <= 0)
+        MapRenderDiagnostics::add(MapRenderDiagnostics::Counter::GlobeVisitBudgetReached);
+    if (leaves.size() >= MaximumLeafCount)
+        MapRenderDiagnostics::add(MapRenderDiagnostics::Counter::GlobeLeafBudgetReached);
 
     this->previously_subdivided_quadtree_nodes =
         std::move(currently_subdivided_nodes);
@@ -549,6 +587,7 @@ QVector<MapGlobeQuadtreeLeaf> MapGlobeSurfaceScene::selectVisibleLeaves(
             fallback_zoom, fallback_x, fallback_y});
     }
 
+    MapRenderDiagnostics::add(MapRenderDiagnostics::Counter::GlobeSelectedLeaves, quint64(leaves.size()));
     return leaves;
 }
 

@@ -61,6 +61,17 @@ enum class Counter : size_t
     TileDecodeCompletion,  // GUI thread cache insertion and tile-ready signal
     Tile2dUpload,          // bgfx tile upload calls accepted by the 2D atlas
     TileGlobeUpload,       // bgfx tile upload calls accepted by the globe atlas
+    GlobeLeafSelection,   // CPU time of a complete quadtree selection
+    GlobeVisitedNodes,
+    GlobeSelectedLeaves,
+    GlobeVisitBudgetReached,
+    GlobeLeafBudgetReached,
+    GlobeSurfaceFrame,    // CPU preparation and draw submission, not GPU execution
+    GlobeSurfaceTilesDrawn,
+    GlobeSurfaceTriangles, // submitted window triangles, including skirts, excluding caps
+    GlobeSurfaceReliefTiles, // submitted tiles with a relief mesh (including stand-ins)
+    GlobeSurfaceOwnDemTiles, // submitted tiles with own DEM mesh applied, not a stand-in
+    GlobeSurfacePendingFrames,
     Count
 };
 
@@ -77,7 +88,11 @@ inline constexpr std::array<const char *, static_cast<std::size_t>(Counter::Coun
     "globe_terrain_height_eviction",
     "bgfx_2d_imagery", "bgfx_2d_mesh_sync", "bgfx_2d_style_sync",
     "bgfx_2d_network_draw", "bgfx_2d_labels", "bgfx_hud",
-    "bgfx_present", "tile_decode_completion", "tile_2d_upload", "tile_globe_upload"
+    "bgfx_present", "tile_decode_completion", "tile_2d_upload", "tile_globe_upload",
+    "globe_leaf_selection", "globe_visited_nodes", "globe_selected_leaves",
+    "globe_visit_budget_reached", "globe_leaf_budget_reached", "globe_surface_frame",
+    "globe_surface_tiles_drawn", "globe_surface_triangles", "globe_surface_relief_tiles",
+    "globe_surface_own_dem_tiles", "globe_surface_pending_frames"
 }};
 
 using Clock = std::chrono::steady_clock;

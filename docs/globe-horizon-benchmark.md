@@ -1,0 +1,76 @@
+# Globe horizon benchmark (stage 1)
+
+Compare the existing foreshortening floor with less aggressive refinement
+reduction before changing the terrain representation. This benchmark does not
+change MAP, terrain tile averaging, culling, or the default floor.
+
+## Run
+
+Build the Render tests (`./compile_linux_tests.sh`) and rebuild the host GUI
+against the patched Render library. Launch the GUI from a shell, replacing
+`/path/to/aowis-gui` with the real executable:
+
+```sh
+AOWIS_MAP_RENDER_DIAGNOSTICS=1 AOWIS_GLOBE_MIN_FORESHORTENING=0.125 \
+  AOWIS_BGFX_DEBUG=1 /path/to/aowis-gui 2>&1 | tee horizon-0125.log
+```
+
+Repeat in a fresh process with `0.25`, `0.5`, and `1.0` and separate log
+files. `1.0` disables angle-related LOD reduction only. Ordinary distance
+LOD, horizon and view-cone culling, and both quadtree budgets remain active.
+The override is read once per process. Invalid values outside [0.125, 1.0]
+fall back to the default with a warning. Unset the override for normal use.
+
+`AOWIS_BGFX_DEBUG=1` forces continuous redraw and shows a text overlay. Use
+it consistently for fixed-camera throughput comparisons, not to measure
+normal idle power or frame pacing. Capture clean screenshots in separate
+runs without the debug overlay. Keep wireframe off for the main benchmark.
+
+## Cases and controls
+
+Use the same actual camera pose (target longitude/latitude, yaw, pitch,
+distance, vertical offset/lift or eye pose), viewport size, FOV, terrain
+reduction, vertical exaggeration, imagery provider, and renderer backend.
+Start with terrain reduction 0, exaggeration 1, and then repeat the normal
+user setting. Suggested scenes: a recognizable Alpine peak (Matterhorn),
+an isolated volcano, an extended mountain skyline, flat terrain, and a
+straight-down control. Include a low grazing view and a zoomed-out view.
+
+Warm the cache for each variant; wait for terrain and imagery to settle.
+For each fixed camera use at least 20 seconds of steady-state counters and
+repeat three times. Retain screenshots with the same pose; do not treat
+`1.0` as ground truth (the DEM can still be coarse). Compare skyline pixel
+positions and landmark silhouette against a finer DEM reference when one is
+available. Record cold-cache load time separately from steady-state work.
+
+## Counters
+
+`AOWIS_MAP_RENDER_DIAGNOSTICS=1` emits cumulative JSON snapshots, at most
+every five seconds when frames are presented. Subtract two snapshots from
+the same stable-camera interval (never across process launches).
+
+- `globe_leaf_selection`: number and CPU duration of quadtree selections;
+  divide `globe_visited_nodes` and `globe_selected_leaves` deltas by this.
+- `globe_visit_budget_reached` / `globe_leaf_budget_reached`: selections
+  reaching the existing 20,000-node / 3,000-leaf limits. Nonzero deltas
+  flag possible coverage truncation; inspect screenshots for missing areas.
+- `globe_surface_frame`: number and CPU duration of surface preparation and
+  draw submission; divide the following surface count deltas by this.
+- `globe_surface_tiles_drawn`, `globe_surface_triangles`: successfully
+  submitted window draws and triangles, including skirts but excluding caps,
+  sky, wireframe and network. Counts are not GPU rasterized primitives.
+- `globe_surface_relief_tiles`, `globe_surface_own_dem_tiles`: successfully
+  drawn tiles with any DEM mesh or with their own DEM mesh, respectively.
+  Tiles without a DEM by design (e.g. below minimum zoom) are not counted.
+- `globe_surface_pending_frames`: frames with pending surface work. Zero is
+  not proof that every requested tile is available; inspect DEM counts.
+- Existing `frames`, `bgfx_present`, `tile_globe_upload` counters supply
+  overall frame wall time, present wall time, and imagery upload counts.
+  Frame timing can include vsync; none of these counters is GPU execution
+  time. GPU timing, memory, network bytes, and numerical skyline error
+  require separate profiling/reference data.
+
+Use `tools/summarize_globe_benchmark.py LOG` for the last two snapshots, or
+`tools/summarize_globe_benchmark.py LOG --intervals 4` for the last four
+snapshot intervals. Ensure those intervals are entirely within the same
+stationary scene. The script prints interval averages, not percentiles.

@@ -419,6 +419,12 @@ MapBgfxGlobeSurface::FrameResult MapBgfxGlobeSurface::render(
     if (!ready() || this->map_model == nullptr || !inputs.logical_viewport.isValid())
         return result;
 
+    const MapRenderDiagnostics::Scope timing(MapRenderDiagnostics::Counter::GlobeSurfaceFrame);
+    const bool diagnostics = MapRenderDiagnostics::enabled();
+    quint64 submitted_triangles = 0;
+    quint64 relief_tiles = 0;
+    quint64 own_dem_tiles = 0;
+
     // --- Preparation (backend-neutral, shared with the QRhi globe) ---------
     // The surface follows the camera's sticky origin; a rebase rebuilds the
     // window and the caps relative to it.
@@ -573,7 +579,18 @@ MapBgfxGlobeSurface::FrameResult MapBgfxGlobeSurface::render(
                                                std::uint32_t(tile.vertex_count),
                                                tile_indices, state.texture,
                                                state.uniform, gpu_frame, overlay))
+                {
                     ++result.tiles_drawn;
+                    if (diagnostics)
+                    {
+                        submitted_triangles += quint64(tile.index_count / 3);
+                        if (tile.terrain_mesh_has_relief)
+                            ++relief_tiles;
+                        if (tile.terrain_mesh_has_relief && tile.terrain_mesh_applied
+                            && tile.terrain_stand_in_zoom < 0)
+                            ++own_dem_tiles;
+                    }
+                }
             }
         }
     }
@@ -585,6 +602,16 @@ MapBgfxGlobeSurface::FrameResult MapBgfxGlobeSurface::render(
                                         std::uint32_t(wireframe.size()), gpu_frame);
 
     result.pending = result.pending || this->surface_preparation.hasPendingTerrainMeshes();
+    if (diagnostics)
+    {
+        using Counter = MapRenderDiagnostics::Counter;
+        MapRenderDiagnostics::add(Counter::GlobeSurfaceTilesDrawn, quint64(result.tiles_drawn));
+        MapRenderDiagnostics::add(Counter::GlobeSurfaceTriangles, submitted_triangles);
+        MapRenderDiagnostics::add(Counter::GlobeSurfaceReliefTiles, relief_tiles);
+        MapRenderDiagnostics::add(Counter::GlobeSurfaceOwnDemTiles, own_dem_tiles);
+        if (result.pending)
+            MapRenderDiagnostics::add(Counter::GlobeSurfacePendingFrames);
+    }
     return result;
 }
 

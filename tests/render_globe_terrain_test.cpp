@@ -130,6 +130,26 @@ void testFixedEyeCamera()
     expectTrue((restored.direction - original.direction).length() < 0.0001f, "exit restores orbit");
 }
 
+void testForeshorteningFloor()
+{
+    const QVector3D center(6371000.0f, 0.0f, 0.0f);
+    const QVector3D grazing_eye(6371000.0f, 100000.0f, 0.0f);
+    const QVector3D head_on_eye(6471000.0f, 0.0f, 0.0f);
+    const QVector3D near_eye(6371000.0f, 1000.0f, 0.0f);
+    constexpr double radius = 1000.0;
+    expectTrue(std::abs(mapGlobeQuadtreeNodeForeshortening(center, radius, grazing_eye) - 0.125) < 1e-9,
+               "default grazing floor is unchanged");
+    for (const double floor : {0.125, 0.25, 0.5, 1.0})
+    {
+        expectTrue(std::abs(mapGlobeQuadtreeNodeForeshortening(center, radius, grazing_eye, floor) - floor) < 1e-9,
+                   "benchmark floor controls grazing refinement");
+        expectTrue(std::abs(mapGlobeQuadtreeNodeForeshortening(center, radius, head_on_eye, floor) - 1.0) < 1e-6,
+                   "head-on refinement is independent of the benchmark floor");
+        expectTrue(mapGlobeQuadtreeNodeForeshortening(center, radius, near_eye, floor) == 1.0,
+                   "near-camera refinement is independent of the benchmark floor");
+    }
+}
+
 void testTerrainLevels()
 {
     FakeTerrainSource source;
@@ -253,6 +273,7 @@ int main()
 {
     testFixedEyeCamera();
     testTerrainLevels();
+    testForeshorteningFloor();
     testPreparationUsesSource();
     testFreeLookFollow();
     if (g_failures != 0)
