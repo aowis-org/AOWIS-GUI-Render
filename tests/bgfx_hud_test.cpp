@@ -1566,6 +1566,42 @@ void testRuntimeLanguageRefresh()
         "Qt text atlas accepts a UTF-8 Arabic run without a GPU");
 }
 
+void testBenchmarkNotice()
+{
+    MapBgfxHud hud;
+    QFont font;
+    font.setPixelSize(13);
+    QFont bold_font = font;
+    bold_font.setBold(true);
+    hud.setFont(font);
+    MapBgfxHudTextCache cache(2048);
+    MapBgfxHudCanvas canvas;
+    const MapBgfxHud::Palette palette;
+    auto inputs = frameInputs(false);
+    hud.build(&canvas, &cache, inputs, palette);
+    const auto normal_vertices = canvas.vertices().size();
+    inputs.benchmark_title = QStringLiteral("Terrain benchmark 2 / 4");
+    inputs.benchmark_detail = QStringLiteral("Measuring (20 s) · B: cancel");
+    inputs.benchmark_progress = 0.5;
+    hud.build(&canvas, &cache, inputs, palette);
+    req(cache.containsText(inputs.benchmark_title, bold_font)
+            && cache.containsText(inputs.benchmark_detail, font)
+            && canvas.vertices().size() > normal_vertices && !canvas.overflowed(),
+        "benchmark status and progress are drawn in the HUD");
+    req(!hud.blocksInput(ViewportWidth / 2.0, 65.0),
+        "benchmark status does not block map navigation");
+    inputs.benchmark_title = QStringLiteral("Terrain benchmark complete · 4 / 4");
+    inputs.benchmark_detail = QStringLiteral("Reports saved · B: run again");
+    inputs.benchmark_progress = -1.0;
+    hud.build(&canvas, &cache, inputs, palette);
+    req(cache.containsText(inputs.benchmark_title, bold_font)
+            && cache.containsText(inputs.benchmark_detail, font),
+        "benchmark completion message is drawn without a progress bar");
+    hud.build(&canvas, &cache, frameInputs(false), palette);
+    req(canvas.vertices().size() == normal_vertices,
+        "omitting benchmark status restores the regular HUD for screenshots");
+}
+
 int main(int argc, char **argv)
 {
     // Fonts need a GUI application; no window is ever shown.
@@ -1591,6 +1627,7 @@ int main(int argc, char **argv)
         {"gradient", testGradient},
         {"legend/palette", testLegend},
         {"globe controls", testGlobe},
+        {"benchmark notice", testBenchmarkNotice},
         {"runtime translations", testRuntimeLanguageRefresh}
     };
     for (const TimedTest &test : tests)

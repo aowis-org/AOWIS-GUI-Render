@@ -16,21 +16,28 @@ int main()
     using Sequence = MapGlobeBenchmarkSequence;
     using Action = Sequence::Action;
     Sequence seq;
-    check(!seq.active());
+    check(!seq.active() && seq.phaseProgress(0) < 0.0);
     seq.start(0);
     check(seq.active() && seq.floor() == 0.125);
+    check(!seq.settling() && seq.phaseProgress(0) < 0.0);
     check(seq.update(1, true) == Action::None);
+    check(seq.settling() && seq.phaseProgress(2501) == 0.5);
     check(seq.update(5000, true) == Action::None);
     check(seq.update(5001, true) == Action::BeginMeasurement);
-    check(seq.measuring());
+    check(seq.measuring() && !seq.settling());
+    check(seq.phaseProgress(5001) == 0.0);
+    check(seq.phaseProgress(15001) == 0.5);
     check(!seq.advance(6000));
     check(seq.update(10000, false) == Action::None && !seq.measuring());
+    check(!seq.settling() && seq.phaseProgress(10000) < 0.0);
     check(seq.update(10001, true) == Action::None);
     check(seq.update(15001, true) == Action::BeginMeasurement);
     check(seq.update(35000, true) == Action::None);
     check(seq.update(35001, true) == Action::FinishMeasurement);
+    check(seq.phaseProgress(35001) == 1.0 && !seq.settling());
     check(seq.update(35002, true) == Action::None);
     check(seq.advance(35002) && seq.floor() == 0.25);
+    check(seq.phaseProgress(35002) < 0.0);
     long long now = 35002;
     for (std::size_t i = 1; i < Sequence::Floors.size(); ++i)
     {

@@ -623,8 +623,8 @@ bool MapBgfxMapView::eventFilter(QObject *watched, QEvent *event)
             return true;
         if (event->type() == QEvent::KeyPress && this->navigation_key_press)
             return this->navigation_key_press(static_cast<QKeyEvent *>(event));
-        if (event->type() == QEvent::KeyRelease && this->navigation_key_release)
-            return this->navigation_key_release(static_cast<QKeyEvent *>(event));
+        if (event->type() == QEvent::KeyRelease)
+            return handleKeyRelease(static_cast<QKeyEvent *>(event));
         // The native window fills this surface, which has the same geometry
         // as MapWidget in the stack, so the position is a valid anchor as-is.
         // The HUD sees the wheel first: over a HUD panel it scrolls a list
@@ -677,6 +677,8 @@ bool MapBgfxMapView::handleKeyPress(QKeyEvent *event)
 
 bool MapBgfxMapView::handleKeyRelease(QKeyEvent *event)
 {
+    if (isGlobeBenchmarkKey(event))
+        return true;
     return this->initialized && this->navigation_key_release
         && this->navigation_key_release(event);
 }
@@ -2350,6 +2352,39 @@ void MapBgfxMapView::renderHud(const QSizeF &logical, const MapBgfx2d::Camera &c
     inputs.two_d = this->camera_state.mode == MapViewMode::TwoD;
     inputs.camera = camera;
     inputs.time_s = double(this->hud_clock.elapsed()) / 1000.0;
+    // Keep benchmark notifications out of comparison screenshots. Text is
+    // stable during each phase; only the small progress bar changes per frame.
+    if (!this->globe_benchmark_capture)
+    {
+        if (this->globe_benchmark.active())
+        {
+            inputs.benchmark_title = tr("Terrain benchmark %1 / %2 · LOD floor %3")
+                .arg(int(this->globe_benchmark.index()) + 1)
+                .arg(int(MapGlobeBenchmarkSequence::Floors.size()))
+                .arg(this->globe_benchmark.floor(), 0, 'f', 3);
+            inputs.benchmark_detail = this->globe_benchmark.measuring()
+                ? tr("Measuring (20 s) · B: cancel")
+                : this->globe_benchmark.settling()
+                    ? tr("Stabilizing (5 s) · B: cancel")
+                    : tr("Waiting for terrain and imagery · B: cancel");
+            inputs.benchmark_progress = this->globe_benchmark.phaseProgress(
+                this->globe_benchmark_clock.elapsed());
+        }
+        else
+        {
+            inputs.benchmark_title = this->globe_benchmark_notice_title;
+            inputs.benchmark_detail = this->globe_benchmark_notice_detail;
+#if !defined(Q_OS_WASM) && !defined(Q_OS_ANDROID) && !defined(Q_OS_IOS)
+            if (inputs.benchmark_title.isEmpty() && !inputs.two_d
+                && this->render_target == RenderTarget::NativeWindow
+                && qEnvironmentVariableIntValue("AOWIS_GLOBE_BENCHMARK") == 1)
+            {
+                inputs.benchmark_title = tr("Terrain benchmark ready");
+                inputs.benchmark_detail = tr("B: start fixed-camera sweep");
+            }
+#endif
+        }
+    }
     // Globe controls (slice 5): camera state from the model, the toggles,
     // underground mode and terrain-mesh progress from this surface.
     MapBgfxHud::Globe globe;
@@ -3299,15 +3334,27 @@ void MapBgfxMapView::renderFrameAt(double elapsed_seconds)
 // Developer-only native-window sweep. Keep the captured pose in place, rather
 // than reconstructing it via camera setters (which clamp/re-anchor the rig).
 // Navigation remains usable: any camera/scene change invalidates the sweep.
+bool MapBgfxMapView::isGlobeBenchmarkKey(const QKeyEvent *event) const
+{
+#if defined(Q_OS_WASM) || defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
+    Q_UNUSED(event)
+    return false;
+#else
+    // No modifier: Ctrl and other modifiers can themselves activate camera
+    // navigation before the shortcut's letter reaches this handler.
+    return event && event->key() == Qt::Key_B && event->modifiers() == Qt::NoModifier
+        && this->initialized && this->render_target == RenderTarget::NativeWindow
+        && qEnvironmentVariableIntValue("AOWIS_GLOBE_BENCHMARK") == 1;
+#endif
+}
+
 bool MapBgfxMapView::handleGlobeBenchmarkKey(QKeyEvent *event)
 {
 #if defined(Q_OS_WASM) || defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
     Q_UNUSED(event)
     return false;
 #else
-    if (!event || event->key() != Qt::Key_B
-        || event->modifiers() != (Qt::ControlModifier | Qt::ShiftModifier)
-        || qEnvironmentVariableIntValue("AOWIS_GLOBE_BENCHMARK") != 1)
+    if (!isGlobeBenchmarkKey(event))
         return false;
     if (event->isAutoRepeat())
         return true;
@@ -3327,6 +3374,9 @@ bool MapBgfxMapView::handleGlobeBenchmarkKey(QKeyEvent *event)
     {
         qWarning() << "Globe benchmark: requires diagnostics, a ready native 3D map"
                       " with DEM and imagery, wireframe off, no other bgfx clients or probes";
+        this->globe_benchmark_notice_title = tr("Terrain benchmark not started");
+        this->globe_benchmark_notice_detail = tr("Requires native 3D, diagnostics, DEM and imagery; see log");
+        requestRedraw();
         return true;
     }
     const QString dir = QDir::home().filePath(QStringLiteral("aowis-horizon-benchmark-%1")
@@ -3334,12 +3384,17 @@ bool MapBgfxMapView::handleGlobeBenchmarkKey(QKeyEvent *event)
     if (QDir(dir).exists() || !QDir().mkpath(dir))
     {
         qWarning() << "Globe benchmark: cannot create unique directory" << dir;
+        this->globe_benchmark_notice_title = tr("Terrain benchmark not started");
+        this->globe_benchmark_notice_detail = tr("Could not create report directory; see log");
+        requestRedraw();
         return true;
     }
     if (this->navigation_cancel)
         this->navigation_cancel();
     this->hud.closePopup();
     this->globe_benchmark_dir = dir;
+    this->globe_benchmark_notice_title.clear();
+    this->globe_benchmark_notice_detail.clear();
     this->globe_benchmark_camera = this->map_model->cameraViewState();
     this->globe_benchmark_scene = globeBenchmarkScene();
     this->globe_benchmark_clock.start();
@@ -3352,7 +3407,7 @@ bool MapBgfxMapView::handleGlobeBenchmarkKey(QKeyEvent *event)
     // Continuous frames are driven separately below, without drawing debug text.
     bgfx::setDebug(BGFX_DEBUG_PROFILER);
     qInfo().noquote() << "Globe benchmark: output" << dir
-        << "-- do not move camera or change settings; Ctrl+Shift+B cancels";
+        << "-- do not move camera or change settings; B cancels";
     qInfo() << "Globe benchmark: warming floor" << this->globe_benchmark.floor();
     requestRedraw();
     return true;
@@ -3503,6 +3558,11 @@ void MapBgfxMapView::finishGlobeBenchmark(const QString &reason)
 {
     if (this->globe_benchmark_dir.isEmpty())
         return;
+    const bool complete = reason == QStringLiteral("complete");
+    this->globe_benchmark_notice_title = complete
+        ? tr("Terrain benchmark complete · 4 / 4") : tr("Terrain benchmark stopped");
+    this->globe_benchmark_notice_detail = complete
+        ? tr("Reports saved · B: run again") : tr("%1 · B: run again").arg(reason);
     this->globe_benchmark.stop();
     this->globe_benchmark_capture = false;
     this->globe_surface->setBenchmarkForeshortening(std::nullopt);

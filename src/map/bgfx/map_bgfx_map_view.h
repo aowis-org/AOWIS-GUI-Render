@@ -477,6 +477,7 @@ private:
     void dispatchHudCommands();
     // bgfx's text statistics overlay (AOWIS_BGFX_DEBUG=1).
     void renderDebugOverlay();
+    bool isGlobeBenchmarkKey(const QKeyEvent *event) const;
     bool handleGlobeBenchmarkKey(QKeyEvent *event);
     QJsonObject globeBenchmarkScene() const;
     void updateGlobeBenchmark(bool globe_shown);
@@ -726,6 +727,8 @@ private:
     QJsonObject globe_benchmark_start;
     QString globe_benchmark_dir;
     QString globe_benchmark_screenshot;
+    QString globe_benchmark_notice_title;
+    QString globe_benchmark_notice_detail;
     quint64 globe_benchmark_surface_revision = 0;
     quint64 globe_benchmark_uploads = 0;
     qint64 globe_benchmark_gpu_begin = -1;

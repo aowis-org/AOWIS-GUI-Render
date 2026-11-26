@@ -258,6 +258,10 @@ public:
         MapBgfx2d::Camera camera;
         // Monotonic seconds, for the busy indicators and the tooltip delay.
         double time_s = 0.0;
+        // Developer benchmark notice, empty in normal operation and on capture frames.
+        QString benchmark_title;
+        QString benchmark_detail;
+        double benchmark_progress = -1.0;
     };
 
     // --- State ----------------------------------------------------------------
@@ -489,6 +493,8 @@ private:
 
     void buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
                    const FrameInputs &inputs, const Palette &palette);
+    void benchmarkNotice(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
+                         const FrameInputs &inputs, const Palette &palette);
     void drawPanel(MapBgfxHudCanvas *canvas, const MapBgfxHudRect &rect, const Palette &palette);
     void drawButton(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
                     const MapBgfxHudRect &rect, const QString &label, const Target &target,

@@ -1,6 +1,7 @@
 #ifndef MAP_GLOBE_BENCHMARK_SEQUENCE_H
 #define MAP_GLOBE_BENCHMARK_SEQUENCE_H
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 
@@ -21,6 +22,18 @@ public:
     bool measuring() const { return measuring_; }
     double floor() const { return Floors[index_]; }
     std::size_t index() const { return index_; }
+    bool settling() const { return active_ && !measuring_ && !finished_ && quiet_since_ >= 0; }
+    // Progress of the current quiet/measurement window; -1 while waiting.
+    double phaseProgress(long long now) const
+    {
+        if (!active_) return -1.0;
+        if (finished_) return 1.0;
+        if (measuring_)
+            return std::clamp(double(now - measurement_started_) / MeasureMs, 0.0, 1.0);
+        if (quiet_since_ >= 0)
+            return std::clamp(double(now - quiet_since_) / WarmupMs, 0.0, 1.0);
+        return -1.0;
+    }
 
     Action update(long long now, bool quiet)
     {

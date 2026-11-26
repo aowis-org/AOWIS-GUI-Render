@@ -752,7 +752,60 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
     legendPanel(canvas, cache, inputs, palette);
     comboPopup(canvas, cache, inputs, palette);
     paletteMenu(canvas, cache, inputs, palette);
+    benchmarkNotice(canvas, cache, inputs, palette);
     tooltipBox(canvas, cache, inputs, palette);
+}
+
+void MapBgfxHud::benchmarkNotice(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
+                                 const FrameInputs &inputs, const Palette &palette)
+{
+    if (inputs.benchmark_title.isEmpty())
+        return;
+    const double available = inputs.viewport.width() - 2.0 * MarginPx - 2.0 * FramePaddingPx;
+    if (available < 1.0)
+        return;
+    const int max_text_width = int(std::floor(available));
+    const QString title = QFontMetricsF(this->bold_font).elidedText(
+        inputs.benchmark_title, Qt::ElideRight, max_text_width);
+    const QString detail = QFontMetricsF(this->font).elidedText(
+        inputs.benchmark_detail, Qt::ElideRight, max_text_width);
+    const QSizeF title_size = cache->measure(title, this->bold_font);
+    const QSizeF detail_size = cache->measure(detail, this->font);
+    const bool has_progress = inputs.benchmark_progress >= 0.0;
+    const double content_width = std::min(available,
+        std::max({title_size.width(), detail_size.width(), has_progress ? 220.0 : 0.0}));
+    const double width = std::ceil(content_width + 2.0 * FramePaddingPx);
+    const double height = std::ceil(2.0 * FramePaddingPx + title_size.height()
+        + (detail.isEmpty() ? 0.0 : detail_size.height() + 3.0)
+        + (has_progress ? BusyBarHeightPx + 5.0 : 0.0));
+    // Reserve the existing top row for map controls and download activity.
+    const double top = MarginPx + buttonHeight(cache)
+        + 2.0 * std::max(FramePaddingPx, DownloadMarginVerticalPx) + PanelSpacingPx;
+    const MapBgfxHudRect panel{std::floor((inputs.viewport.width() - width) * 0.5),
+                               top, width, height};
+    // Informational only; do not create hit boxes or steal navigation input.
+    canvas->fillRoundedRect(panel, PanelRadiusPx, palette.panel);
+    canvas->strokeRoundedRect(panel, PanelRadiusPx, 1.0, palette.border);
+    double y = panel.y + FramePaddingPx;
+    drawText(canvas, cache, panel.x + (width - title_size.width()) * 0.5, y,
+             title, this->bold_font, palette.text);
+    y += title_size.height();
+    if (!detail.isEmpty())
+    {
+        y += 3.0;
+        drawText(canvas, cache, panel.x + (width - detail_size.width()) * 0.5, y,
+                 detail, this->font, palette.text);
+        y += detail_size.height();
+    }
+    if (has_progress)
+    {
+        const MapBgfxHudRect track{panel.x + FramePaddingPx, y + 5.0,
+                                   content_width, BusyBarHeightPx};
+        canvas->fillRoundedRect(track, 2.0, withAlpha(palette.border, 110));
+        const double fill = track.width * std::clamp(inputs.benchmark_progress, 0.0, 1.0);
+        if (fill > 0.0)
+            canvas->fillRoundedRect({track.x, track.y, fill, track.height}, 2.0, palette.highlight);
+    }
 }
 
 void MapBgfxHud::showGlobeHelpFor(double seconds)
