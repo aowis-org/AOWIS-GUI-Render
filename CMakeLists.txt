@@ -23,7 +23,8 @@ target_sources(aowis-render-geometry INTERFACE
     "${CMAKE_CURRENT_SOURCE_DIR}/src/map/bgfx/map_bgfx_globe_height_cache.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/map/bgfx/map_bgfx_globe_imagery.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/map/bgfx/map_bgfx_globe_draw_plan.h"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/map/bgfx/map_bgfx_2d_imagery_layout.h")
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/map/bgfx/map_bgfx_2d_imagery_layout.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/map/render/map_globe_adaptive_mesh.h")
 
 option(AOWIS_RENDER_BUILD_DEVICE "Build the bgfx-dependent renderer device" ON)
 option(AOWIS_RENDER_BUILD_MAP_CORE
@@ -57,6 +58,10 @@ if(AOWIS_RENDER_BUILD_GEOMETRY_TESTS)
         add_test(NAME aowis-render-${AOWIS_GEOMETRY_TEST}
             COMMAND aowis-render-${AOWIS_GEOMETRY_TEST}-tests)
     endforeach()
+    add_executable(aowis-render-globe-adaptive-mesh-tests tests/render_globe_adaptive_mesh_test.cpp)
+    target_link_libraries(aowis-render-globe-adaptive-mesh-tests PRIVATE AOWIS::RenderGeometry)
+    add_test(NAME aowis-render-globe-adaptive-mesh COMMAND aowis-render-globe-adaptive-mesh-tests)
+    set_tests_properties(aowis-render-globe-adaptive-mesh PROPERTIES LABELS "aowis;geometry")
     # Keep the GPU style-binding ABI testable without Qt, bgfx, or a GPU.
     add_executable(aowis-render-2d-style-binding-tests
         tests/render_2d_style_binding_test.cpp)
@@ -577,6 +582,11 @@ if(AOWIS_RENDER_BUILD_GLOBE_TERRAIN)
     target_link_libraries(aowis-render-globe-terrain PUBLIC
         Qt6::Core Qt6::Gui AOWIS::RenderView AOWIS::RenderTerrainData AOWIS::RenderGlobe)
 
+    if(AOWIS_RENDER_BUILD_GEOMETRY_TESTS AND NOT CMAKE_CROSSCOMPILING)
+        add_executable(aowis-render-benchmark-adaptive-terrain tools/benchmark_adaptive_terrain.cpp)
+        target_link_libraries(aowis-render-benchmark-adaptive-terrain PRIVATE
+            AOWIS::RenderGlobeTerrain AOWIS::RenderGeometry)
+    endif()
     if(AOWIS_RENDER_BUILD_GEOMETRY_TESTS)
         add_executable(aowis-render-globe-terrain-tests tests/render_globe_terrain_test.cpp)
         target_link_libraries(aowis-render-globe-terrain-tests PRIVATE AOWIS::RenderGlobeTerrain)
