@@ -727,6 +727,7 @@ private:
     MapCameraViewState globe_benchmark_camera;
     QJsonObject globe_benchmark_scene;
     QJsonObject globe_benchmark_start;
+    QJsonObject globe_benchmark_case_start;
     QString globe_benchmark_dir;
     QString globe_benchmark_screenshot;
     QString globe_benchmark_notice_title;

@@ -108,6 +108,10 @@ public:
         this->surface_preparation.setBenchmarkTerrainError(value);
         requestAgain();
     }
+    void setBenchmarkAdaptiveCap(std::optional<double> value)
+    {
+        this->surface_preparation.setBenchmarkAdaptiveCap(value);
+    }
     // The vertical exaggeration changed: every terrain mesh is rebuilt.
     void invalidateTerrain();
     void setWireframeVisible(bool visible);

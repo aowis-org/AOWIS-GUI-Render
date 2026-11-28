@@ -1048,13 +1048,28 @@ void MapGlobeSurfacePreparation::requestMissingTerrainTiles()
     }
 }
 
+void MapGlobeSurfacePreparation::setBenchmarkAdaptiveCap(std::optional<double> value)
+{
+    if (!value && !this->benchmark_adaptive_cap)
+        return;
+    this->benchmark_adaptive_cap = value;
+    // Re-evaluate hysteresis from a regular starting policy in each case.
+    // The next draw restores any over-budget indices before worker results
+    // are applied; existing vertex buffers remain intact.
+    for (MapGlobeSurfaceTile &tile : this->window_tiles)
+        tile.adaptive_desired_m = 0.0;
+}
+
 bool MapGlobeSurfacePreparation::updateAdaptiveTerrainPolicy(
     const QVector3D &eye, const QVector3D &forward,
     double viewport_height_px, double tan_half_fov)
 {
-    const double cap_m = mapGlobeAdaptiveTerrainToleranceM();
-    if (cap_m <= 0.0)
+    const double cap_m = this->benchmark_adaptive_cap.value_or(mapGlobeAdaptiveTerrainToleranceM());
+    // Do not early-return for zero: a benchmark can turn off adaptation
+    // while retained adaptive indices or worker requests still exist.
+    if (cap_m <= 0.0 && !this->adaptive_policy_was_enabled)
         return false;
+    this->adaptive_policy_was_enabled = cap_m > 0.0;
 
     bool topology_changed = false;
     for (MapGlobeSurfaceTile &tile : this->window_tiles)

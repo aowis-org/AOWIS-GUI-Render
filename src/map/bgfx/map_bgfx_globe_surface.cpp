@@ -1,5 +1,6 @@
 #include "map/bgfx/map_bgfx_globe_surface.h"
 #include "map/render/map_render_diagnostics.h"
+#include "map/render/map_globe_tile_topology.h"
 
 #include "map/bgfx/map_bgfx_backend.h"
 #include "map/bgfx/map_bgfx_globe_imagery.h"
@@ -436,6 +437,8 @@ MapBgfxGlobeSurface::FrameResult MapBgfxGlobeSurface::render(
     quint64 submitted_triangles = 0;
     quint64 relief_tiles = 0;
     quint64 own_dem_tiles = 0;
+    quint64 adaptive_tiles = 0;
+    quint64 adaptive_triangles_saved = 0;
 
     // --- Preparation (backend-neutral, shared with the QRhi globe) ---------
     // The surface follows the camera's sticky origin; a rebase rebuilds the
@@ -639,6 +642,13 @@ MapBgfxGlobeSurface::FrameResult MapBgfxGlobeSurface::render(
                     if (diagnostics)
                     {
                         submitted_triangles += quint64(tile.index_count / 3);
+                        if (!tile.adaptive_indices.isEmpty())
+                        {
+                            ++adaptive_tiles;
+                            const int regular_count = mapGlobeTileIndexCount(tile.grid_cell_count);
+                            if (regular_count > tile.index_count)
+                                adaptive_triangles_saved += quint64((regular_count - tile.index_count) / 3);
+                        }
                         if (tile.terrain_mesh_has_relief)
                             ++relief_tiles;
                         if (tile.terrain_mesh_has_relief && tile.terrain_mesh_applied
@@ -664,6 +674,8 @@ MapBgfxGlobeSurface::FrameResult MapBgfxGlobeSurface::render(
         MapRenderDiagnostics::add(Counter::GlobeSurfaceTriangles, submitted_triangles);
         MapRenderDiagnostics::add(Counter::GlobeSurfaceReliefTiles, relief_tiles);
         MapRenderDiagnostics::add(Counter::GlobeSurfaceOwnDemTiles, own_dem_tiles);
+        MapRenderDiagnostics::add(Counter::GlobeSurfaceAdaptiveTiles, adaptive_tiles);
+        MapRenderDiagnostics::add(Counter::GlobeSurfaceAdaptiveTrianglesSaved, adaptive_triangles_saved);
         if (result.pending)
             MapRenderDiagnostics::add(Counter::GlobeSurfacePendingFrames);
     }

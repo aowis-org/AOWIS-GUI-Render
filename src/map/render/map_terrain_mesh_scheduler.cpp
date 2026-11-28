@@ -5,6 +5,7 @@
 #include "map/render/map_globe_vertical_transform.h"
 #include "map/render/map_globe_adaptive_mesh.h"
 #include "map/render/map_globe_adaptive_policy.h"
+#include "map/render/map_render_diagnostics.h"
 #include <QByteArray>
 
 #include <QMutexLocker>
@@ -408,6 +409,7 @@ MapTerrainMeshResult buildTerrainMeshResult(const MapTerrainMeshRequest &request
     if (result.terrain_available && request.stand_in_zoom < 0
         && request.adaptive_tolerance_m > 0.0 && cell_count >= 4)
     {
+        const MapRenderDiagnostics::Scope timing(MapRenderDiagnostics::Counter::GlobeAdaptiveMeshBuild);
         const int grid_vertices = mapGlobeTileGridVertexCount(cell_count);
         std::vector<MapGlobeAdaptiveMesh::Point> points;
         points.reserve(std::size_t(grid_vertices));
@@ -532,7 +534,11 @@ void MapTerrainMeshScheduler::run()
             this->pending_requests.pop_front();
         }
 
-        MapTerrainMeshResult result = buildTerrainMeshResult(request);
+        MapTerrainMeshResult result;
+        {
+            const MapRenderDiagnostics::Scope timing(MapRenderDiagnostics::Counter::GlobeTerrainMeshWorker);
+            result = buildTerrainMeshResult(request);
+        }
 
         {
             QMutexLocker locker(&this->mutex);

@@ -79,6 +79,10 @@ enum class Counter : size_t
     GlobeTerrainErrorBudgetFallback, // legacy traversal fallback (priority pass retains parents)
     GlobeImageryTargets, // unique ordinary imagery addresses per geometry selection (before provider clamp)
     GlobeTerrainOnlyLeaves, // geometry leaves finer than their imagery target
+    GlobeSurfaceAdaptiveTiles, // successfully drawn adaptive tiles
+    GlobeSurfaceAdaptiveTrianglesSaved, // compared with same regular topology, skirts included
+    GlobeTerrainMeshWorker, // elapsed build time, including discarded results
+    GlobeAdaptiveMeshBuild, // elapsed adaptive generation time (including unsuccessful simplifications)
     Count
 };
 
@@ -102,7 +106,9 @@ inline constexpr std::array<const char *, static_cast<std::size_t>(Counter::Coun
     "globe_surface_own_dem_tiles", "globe_surface_pending_frames",
     "globe_terrain_error_splits", "globe_terrain_error_unavailable", "globe_terrain_error_partial",
     "globe_terrain_error_deferred", "globe_terrain_error_budget_fallback",
-    "globe_imagery_targets", "globe_terrain_only_leaves"
+    "globe_imagery_targets", "globe_terrain_only_leaves",
+    "globe_surface_adaptive_tiles", "globe_surface_adaptive_triangles_saved",
+    "globe_terrain_mesh_worker", "globe_adaptive_mesh_build"
 }};
 
 using Clock = std::chrono::steady_clock;

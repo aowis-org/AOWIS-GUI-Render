@@ -7,6 +7,8 @@ from pathlib import Path
 
 CASES = ('0125', '0250', '0500', '1000')
 ERROR_CASES = {'sse-off': 0, 'sse-8': 8, 'sse-4': 4, 'sse-2': 2}
+COMBINED_CASES = {'baseline': (0, 0), 'sse': (4, 0),
+                  'adaptive': (0, 32), 'combined': (4, 32)}
 
 
 def metrics(report):
@@ -24,8 +26,39 @@ def metrics(report):
     gpu_samples = report['gpu_samples']
     if gpu_samples < 0 or report['gpu_total_ms'] < 0:
         raise ValueError('invalid GPU timing')
+    def optional_delta(key, section='counts'):
+        if key not in a['counts'] or key not in b['counts']:
+            return None
+        return delta(key, section)
+    def per_surface(key):
+        value = optional_delta(key)
+        return value / surface_frames if value is not None else None
+    def warmup_delta(key, section='counts'):
+        c = report.get('case_start', {})
+        if key not in c.get('counts', {}) or key not in a['counts']:
+            return None
+        value = a.get(section, {}).get(key, 0) - c.get(section, {}).get(key, 0)
+        if value < 0:
+            raise ValueError('counters reset during warmup')
+        return value
+    saved = per_surface('globe_surface_adaptive_triangles_saved')
+    triangles = delta('globe_surface_triangles') / surface_frames
     return {
         'seconds': seconds,
+        'warmup_seconds': (a['elapsed_ms'] - report['case_start']['elapsed_ms']) / 1000
+                          if 'case_start' in report else None,
+        'adaptive_tiles': per_surface('globe_surface_adaptive_tiles'),
+        'adaptive_saved': saved,
+        'adaptive_saved_pct': 100 * saved / (triangles + saved)
+                              if saved is not None and triangles + saved > 0 else None,
+        'warmup_meshes': warmup_delta('globe_terrain_mesh_worker'),
+        'warmup_mesh_ms': warmup_delta('globe_terrain_mesh_worker', 'total_duration_ms'),
+        'warmup_adaptive_builds': warmup_delta('globe_adaptive_mesh_build'),
+        'warmup_adaptive_ms': warmup_delta('globe_adaptive_mesh_build', 'total_duration_ms'),
+        'steady_meshes': optional_delta('globe_terrain_mesh_worker'),
+        'steady_mesh_ms': optional_delta('globe_terrain_mesh_worker', 'total_duration_ms'),
+        'steady_adaptive_builds': optional_delta('globe_adaptive_mesh_build'),
+        'steady_adaptive_ms': optional_delta('globe_adaptive_mesh_build', 'total_duration_ms'),
         'fps': frames / seconds,
         'frame_wall_ms': delta('frames', 'total_duration_ms') / frames,
         'present_ms': delta('bgfx_present', 'total_duration_ms') / frames,
@@ -60,9 +93,11 @@ def main():
     reports = []
     warnings = []
     error_mode = any((args.directory / f'{case}.json').is_file() for case in ERROR_CASES)
-    if error_mode and any((args.directory / f'{case}.json').is_file() for case in CASES):
+    combined_mode = any((args.directory / f'{case}.json').is_file() for case in COMBINED_CASES)
+    floor_mode = any((args.directory / f'{case}.json').is_file() for case in CASES)
+    if sum((error_mode, combined_mode, floor_mode)) > 1:
         parser.error('mixed benchmark modes in one directory')
-    cases = tuple(ERROR_CASES) if error_mode else CASES
+    cases = tuple(COMBINED_CASES) if combined_mode else tuple(ERROR_CASES) if error_mode else CASES
     for case in cases:
         path = args.directory / f'{case}.json'
         if not path.is_file():
@@ -70,7 +105,13 @@ def main():
             continue
         try:
             report = json.loads(path.read_text(encoding='utf-8'))
-            if error_mode:
+            if combined_mode:
+                threshold, cap = COMBINED_CASES[case]
+                if (report['kind'] != 'aowis_globe_combined_case' or report['floor'] != 0.125
+                        or report['case'] != case or report['error_threshold_px'] != threshold
+                        or report['adaptive_cap_m'] != cap):
+                    raise ValueError('wrong combined case configuration')
+            elif error_mode:
                 if (report['kind'] != 'aowis_globe_terrain_error_case' or report['floor'] != 0.125
                         or report['error_threshold_px'] != ERROR_CASES[case]):
                     raise ValueError('wrong report kind, floor or error threshold')
@@ -90,12 +131,21 @@ def main():
             warnings.append(f'{case}: relief includes fallback DEM; inspect coverage')
         if result['relief'] < result['tiles']:
             warnings.append(f'{case}: some drawn tiles have no relief (possibly below minimum DEM zoom)')
-        if error_mode and result['error_budget_fallback']:
+        if (error_mode or combined_mode) and result['error_budget_fallback']:
             warnings.append(f'{case}: error refinement fell back to imagery selection')
-        if error_mode and result['error_deferred']:
+        if (error_mode or combined_mode) and result['error_deferred']:
             warnings.append(f'{case}: terrain-error candidates deferred by refinement budgets')
-        if error_mode and ERROR_CASES[case] and result['error_unavailable']:
+        if (error_mode or combined_mode) and report['error_threshold_px'] and result['error_unavailable']:
             warnings.append(f'{case}: some eligible nodes lack error metadata')
+        if combined_mode:
+            if result['adaptive_tiles'] is None or result['adaptive_saved'] is None:
+                parser.error(f'{case}: missing adaptive draw counters')
+            if cap == 0 and (result['adaptive_tiles'] or result['adaptive_saved']):
+                parser.error(f'{case}: adaptive triangles submitted while adaptation disabled')
+            if cap > 0 and not result['adaptive_tiles']:
+                warnings.append(f'{case}: no adaptive tiles drawn; scene may be too close or too complex')
+            if result['steady_meshes'] or result['steady_adaptive_builds']:
+                warnings.append(f'{case}: mesh worker active during steady measurement; inspect work counts')
         if result['own_dem'] == 0:
             warnings.append(f'{case}: no own DEM tiles; not a valid relief comparison')
     if not reports:
@@ -104,15 +154,19 @@ def main():
     if any(report['scene'] != scene for report, _ in reports):
         parser.error('camera or scene differs between reports')
     print('Fixed scene:', json.dumps(scene, sort_keys=True))
-    if error_mode:
+    if error_mode or combined_mode:
         policies = {r.get('terrain_error_policy', 'legacy-traversal') for r, _ in reports}
         if len(policies) != 1:
             parser.error('mixed terrain error policies in one directory')
-        print('Terrain-error sweep (logical pixels; 0 = disabled; floor fixed at 0.125)')
+        print('Combined SSE/adaptive sweep' if combined_mode else
+              'Terrain-error sweep (logical pixels; 0 = disabled; floor fixed at 0.125)')
         print('Terrain error policy:', next(iter(policies)))
-        print(f'{"Metric":<27}' + ''.join(f'{r["error_threshold_px"]:>12.1f}' for r, _ in reports))
+        if combined_mode:
+            print(f'{"Metric":<33}' + ''.join(f'{r["case"]:>13}' for r, _ in reports))
+        else:
+            print(f'{"Metric":<33}' + ''.join(f'{r["error_threshold_px"]:>13.1f}' for r, _ in reports))
     else:
-        print(f'{"Metric":<27}' + ''.join(f'{r["floor"]:>12.3f}' for r, _ in reports))
+        print(f'{"Metric":<33}' + ''.join(f'{r["floor"]:>13.3f}' for r, _ in reports))
     rows = [('Seconds', 'seconds'), ('FPS (wall-clock)', 'fps'),
             ('Frame wall ms', 'frame_wall_ms'), ('Present wall ms', 'present_ms'),
             ('Surface CPU ms', 'surface_ms'), ('Quadtree CPU ms', 'quadtree_ms'),
@@ -124,16 +178,37 @@ def main():
     if any(m['imagery_targets'] is not None for _, m in reports):
         rows += [('Imagery targets/selection', 'imagery_targets'),
                  ('Terrain-only leaves/selection', 'terrain_only_leaves')]
-    if error_mode:
+    if error_mode or combined_mode:
         rows += [('Error splits/selection', 'error_splits'),
                  ('Unknown error/selection', 'error_unavailable'),
                  ('Partial error/selection', 'error_partial'),
                  ('Deferred splits/selection', 'error_deferred'),
                  ('Error budget fallbacks', 'error_budget_fallback')]
+    if combined_mode:
+        rows += [('Adaptive tiles/frame', 'adaptive_tiles'),
+                 ('Triangles saved/frame', 'adaptive_saved'),
+                 ('Same-topology savings (%)', 'adaptive_saved_pct'),
+                 ('Warmup elapsed s', 'warmup_seconds'),
+                 ('Warmup worker builds', 'warmup_meshes'),
+                 ('Warmup worker elapsed ms', 'warmup_mesh_ms'),
+                 ('Warmup adaptive builds', 'warmup_adaptive_builds'),
+                 ('Warmup adaptive elapsed ms', 'warmup_adaptive_ms'),
+                 ('Steady worker builds', 'steady_meshes'),
+                 ('Steady worker elapsed ms', 'steady_mesh_ms'),
+                 ('Steady adaptive builds', 'steady_adaptive_builds'),
+                 ('Steady adaptive elapsed ms', 'steady_adaptive_ms')]
     for label, key in rows:
         def fmt(value):
-            return f'{value:>12,.2f}' if value is not None else f'{"n/a":>12}'
-        print(f'{label:<27}' + ''.join(fmt(m[key]) for _, m in reports))
+            return f'{value:>13,.2f}' if value is not None else f'{"n/a":>13}'
+        print(f'{label:<33}' + ''.join(fmt(m[key]) for _, m in reports))
+    if combined_mode:
+        by_case = {r['case']: m for r, m in reports}
+        for before, after in [('baseline', 'adaptive'), ('sse', 'combined'), ('baseline', 'combined')]:
+            if before in by_case and after in by_case and by_case[before]['triangles'] > 0:
+                change = 100 * (by_case[after]['triangles'] / by_case[before]['triangles'] - 1)
+                print(f'{before} -> {after}: submitted triangles {change:+.2f}%')
+        print('Screenshots support relative silhouette comparison; absolute DEM accuracy needs an independent reference.')
+        print('Worker elapsed time includes discarded results and is not main-thread frame time.')
     for warning in warnings:
         print('WARNING:', warning)
     print('GPU values are backend-reported whole-frame timing, not isolated terrain time.')

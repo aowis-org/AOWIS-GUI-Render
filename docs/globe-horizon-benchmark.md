@@ -203,3 +203,57 @@ should remain equal to the SSE-off case even as the latter grows. These
 counts are not network transfers or cache misses; the warm-cache benchmark
 cannot measure cold-cache third-party bandwidth. Geometry triangle counts
 are not expected to fall from imagery decoupling alone.
+
+## Combined SSE/adaptive terrain sweep
+
+Launch the rebuilt native GUI from the same shell:
+
+```sh
+export AOWIS_MAP_RENDER_DIAGNOSTICS=1
+export AOWIS_GLOBE_BENCHMARK=1
+export AOWIS_GLOBE_BENCHMARK_MODE=combined
+```
+
+The B shortcut runs the following four cases in one fixed camera pose:
+
+| Case | DEM error refinement (logical px) | Adaptive tolerance cap (m) |
+| --- | ---: | ---: |
+| baseline | 0 | 0 |
+| sse | 4 | 0 |
+| adaptive | 0 | 32 |
+| combined | 4 | 32 |
+
+The foreshortening floor is always 0.125. The adaptation cap is not a fixed
+error tolerance: the existing physical-pixel 0.5 px budget, near-field guard
+and hysteresis remain in force. The cases override the launch settings only
+on the benchmark surface, including explicitly disabling retained adaptive
+indices for the first two cases. The ordinary launch settings are restored
+on completion or cancellation. Existing floor and `sse` modes remain intact.
+
+Disable wireframe, choose a low-angle mountain scene and wait for the initial
+terrain to load. Press B once; do not move the camera. The existing quiet
+windows and timeouts apply. Reports are named `baseline.json`, `sse.json`,
+`adaptive.json`, `combined.json` and matching `.tga` screenshots. The existing
+summary tool accepts the new directory without additional Python packages:
+
+```sh
+python3 tools/summarize_globe_sweep.py ~/aowis-horizon-benchmark-<timestamp>
+```
+
+New counters record actually submitted adaptive tiles and triangles saved
+relative to regular topology for the **same** submitted leaves, including
+skirts. The report includes separate pre-measurement and steady-state
+mesh-worker build counts and elapsed durations. Worker duration includes
+stale/discarded work, is not main-thread CPU time, and the adaptive timing is
+a subset of the whole mesh-worker timing. The pre-measurement interval can
+include loading/retries and the fixed quiet warmup, so it is not a cold-cache
+benchmark. If worker activity persists into measurement, the summary warns.
+The summary rejects nonzero adaptive draw counts in an explicitly disabled
+case and warns if adaptation never occurred in an enabled case.
+
+The screenshots allow relative skyline comparisons between regular and
+adaptive variants at the same DEM selection policy. Absolute skyline error
+requires an independent finer reference; no accuracy is inferred solely from
+triangle savings. A repeat run on the warm cache helps check order effects.
+No caches are cleared by the benchmark; normal requests for missing DEMs
+remain enabled according to the server's existing settings.

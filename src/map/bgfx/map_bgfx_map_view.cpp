@@ -2385,7 +2385,11 @@ void MapBgfxMapView::renderHud(const QSizeF &logical, const MapBgfx2d::Camera &c
     {
         if (this->globe_benchmark.active())
         {
-            inputs.benchmark_title = this->globe_benchmark.errorMode()
+            inputs.benchmark_title = this->globe_benchmark.combinedMode()
+                ? tr("Terrain benchmark %1 / 4 · %2")
+                    .arg(int(this->globe_benchmark.index()) + 1)
+                    .arg(QString::fromLatin1(this->globe_benchmark.combinedName()))
+                : this->globe_benchmark.errorMode()
                 ? tr("Terrain benchmark %1 / %2 · Error %3 px (0 = off)")
                     .arg(int(this->globe_benchmark.index()) + 1)
                     .arg(int(MapGlobeBenchmarkSequence::ErrorThresholds.size()))
@@ -3469,13 +3473,19 @@ bool MapBgfxMapView::handleGlobeBenchmarkKey(QKeyEvent *event)
     this->globe_benchmark_camera = this->map_model->cameraViewState();
     this->globe_benchmark_scene = globeBenchmarkScene();
     this->globe_benchmark_clock.start();
-    this->globe_benchmark.start(0, qgetenv("AOWIS_GLOBE_BENCHMARK_MODE") == "sse");
+    const QByteArray mode = qgetenv("AOWIS_GLOBE_BENCHMARK_MODE");
+    using Mode = MapGlobeBenchmarkSequence::Mode;
+    this->globe_benchmark.start(0, mode == "combined" ? Mode::Combined
+        : mode == "sse" ? Mode::TerrainError : Mode::Floor);
     this->globe_benchmark_capture = false;
     this->globe_benchmark_start = QJsonObject{};
     this->globe_benchmark_surface_revision = this->globe_surface->surfaceRevision();
     this->globe_benchmark_uploads = MapRenderDiagnostics::value(MapRenderDiagnostics::Counter::TileGlobeUpload);
+    this->globe_benchmark_case_start = MapRenderDiagnostics::snapshot();
     this->globe_surface->setBenchmarkForeshortening(this->globe_benchmark.floor());
     this->globe_surface->setBenchmarkTerrainError(this->globe_benchmark.errorThreshold());
+    if (this->globe_benchmark.combinedMode())
+        this->globe_surface->setBenchmarkAdaptiveCap(this->globe_benchmark.adaptiveCap());
     // Continuous frames are driven separately below, without drawing debug text.
     bgfx::setDebug(BGFX_DEBUG_PROFILER);
     qInfo().noquote() << "Globe benchmark: output" << dir
@@ -3597,10 +3607,17 @@ void MapBgfxMapView::updateGlobeBenchmark(bool globe_shown)
     static const char *names[] = {"0125", "0250", "0500", "1000"};
     static const char *error_names[] = {"sse-off", "sse-8", "sse-4", "sse-2"};
     const bool error_mode = this->globe_benchmark.errorMode();
-    const QString stem = QDir(this->globe_benchmark_dir).filePath(
-        QString::fromLatin1((error_mode ? error_names : names)[this->globe_benchmark.index()]));
+    const bool combined_mode = this->globe_benchmark.combinedMode();
+    const char *case_name = combined_mode ? this->globe_benchmark.combinedName()
+        : (error_mode ? error_names : names)[this->globe_benchmark.index()];
+    const QString stem = QDir(this->globe_benchmark_dir).filePath(QString::fromLatin1(case_name));
     const QJsonObject result{
-        {"kind", error_mode ? "aowis_globe_terrain_error_case" : "aowis_globe_horizon_case"},
+        {"kind", combined_mode ? "aowis_globe_combined_case"
+            : error_mode ? "aowis_globe_terrain_error_case" : "aowis_globe_horizon_case"},
+        {"case", QString::fromLatin1(case_name)},
+        {"adaptive_cap_m", combined_mode ? this->globe_benchmark.adaptiveCap()
+                                        : mapGlobeAdaptiveTerrainToleranceM()},
+        {"case_start", this->globe_benchmark_case_start},
         {"floor", this->globe_benchmark.floor()},
         {"error_threshold_px", this->globe_benchmark.errorThreshold()},
         {"terrain_error_policy", QStringLiteral("priority-v2-independent-imagery")},
@@ -3631,8 +3648,11 @@ void MapBgfxMapView::advanceGlobeBenchmark()
         finishGlobeBenchmark(QStringLiteral("complete"));
         return;
     }
+    this->globe_benchmark_case_start = MapRenderDiagnostics::snapshot();
     this->globe_surface->setBenchmarkForeshortening(this->globe_benchmark.floor());
     this->globe_surface->setBenchmarkTerrainError(this->globe_benchmark.errorThreshold());
+    if (this->globe_benchmark.combinedMode())
+        this->globe_surface->setBenchmarkAdaptiveCap(this->globe_benchmark.adaptiveCap());
     qInfo() << "Globe benchmark: warming floor" << this->globe_benchmark.floor()
             << "terrain error threshold px" << this->globe_benchmark.errorThreshold();
     requestRedraw();
@@ -3651,6 +3671,7 @@ void MapBgfxMapView::finishGlobeBenchmark(const QString &reason)
     this->globe_benchmark_capture = false;
     this->globe_surface->setBenchmarkForeshortening(std::nullopt);
     this->globe_surface->setBenchmarkTerrainError(std::nullopt);
+    this->globe_surface->setBenchmarkAdaptiveCap(std::nullopt);
     if (this->initialized)
         bgfx::setDebug(this->debug_overlay_enabled ? BGFX_DEBUG_TEXT : BGFX_DEBUG_NONE);
     qInfo().noquote() << "Globe benchmark:" << reason << "-- reports:" << this->globe_benchmark_dir;

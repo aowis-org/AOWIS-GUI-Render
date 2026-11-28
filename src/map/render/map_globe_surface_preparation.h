@@ -17,6 +17,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 
 class MapModel;
 class MapTerrainTileSource;
@@ -128,6 +129,9 @@ public:
         this->surface_scene.setBenchmarkTerrainError(value);
         invalidateTerrainView();
     }
+    // Per-surface benchmark override. Zero explicitly disables adaptation.
+    // nullopt restores the process's launch configuration.
+    void setBenchmarkAdaptiveCap(std::optional<double> value);
     // Map provider switch: the window tiles' imagery keys name the provider
     // (MapModel::tileCacheKey()); they are computed when a tile enters the
     // window, so a switch would otherwise keep looking up (and uploading)
@@ -259,6 +263,8 @@ private:
     QHash<quint64, qsizetype> window_tile_indices_by_position;
     bool window_dirty = true;
     MapGlobeSurfaceScene surface_scene;
+    std::optional<double> benchmark_adaptive_cap;
+    bool adaptive_policy_was_enabled = false;
 
     QVector<MapGlobeSurfaceWireframeVertex> wireframe_vertices;
     bool wireframe_visible = false;

@@ -1,6 +1,7 @@
 #include "map/render/map_globe_benchmark_sequence.h"
 #include <cstdlib>
 #include <iostream>
+#include <string>
 
 static void check(bool condition)
 {
@@ -69,5 +70,25 @@ int main()
     }
     seq.start(now);
     check(!seq.errorMode() && seq.errorThreshold() == 0 && seq.floor() == 0.125);
+    seq.start(now, Sequence::Mode::Combined);
+    constexpr double errors[] = {0, 4, 0, 4};
+    constexpr double caps[] = {0, 0, 32, 32};
+    const std::string names[] = {"baseline", "sse", "adaptive", "combined"};
+    for (std::size_t i = 0; i < Sequence::CombinedNames.size(); ++i)
+    {
+        check(seq.combinedMode() && !seq.errorMode() && seq.floor() == 0.125);
+        check(seq.errorThreshold() == errors[i] && seq.adaptiveCap() == caps[i]);
+        check(seq.combinedName() == names[i]);
+        check(seq.update(++now, true) == Action::None);
+        now += Sequence::WarmupMs;
+        check(seq.update(now, true) == Action::BeginMeasurement);
+        now += Sequence::MeasureMs;
+        check(seq.update(now, true) == Action::FinishMeasurement);
+        check(seq.advance(++now) == (i + 1 < Sequence::CombinedNames.size()));
+    }
+    check(!seq.active());
+    seq.start(now, Sequence::Mode::Floor);
+    check(!seq.combinedMode() && seq.adaptiveCap() == 0);
+    seq.stop();
     return 0;
 }
