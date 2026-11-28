@@ -3,6 +3,8 @@
 #include "geo/geo_web_mercator.h"
 #include "geo/geo_wgs84_ellipsoid.h"
 #include "map/render/map_globe_vertical_transform.h"
+#include "map/render/map_globe_adaptive_mesh.h"
+#include <QByteArray>
 
 #include <QMutexLocker>
 #include <QtMath>
@@ -209,6 +211,16 @@ MapTerrainMeshVertex gridVertex(const GridColumn &column, const GridRow &row, do
 
 }
 
+double mapGlobeAdaptiveTerrainToleranceM()
+{
+    static const double tolerance = []() -> double {
+        bool ok = false;
+        const double value = qgetenv("AOWIS_GLOBE_ADAPTIVE_TERRAIN_M").toDouble(&ok);
+        return ok && std::isfinite(value) && value > 0.0 && value <= 10000.0 ? value : 0.0;
+    }();
+    return tolerance;
+}
+
 MapTerrainMeshResult buildTerrainMeshResult(const MapTerrainMeshRequest &request)
 {
     // A stand-in carries its coarser ancestor DEM tile: resampled at the
@@ -390,6 +402,34 @@ MapTerrainMeshResult buildTerrainMeshResult(const MapTerrainMeshRequest &request
                             request.globe_render_origin_x, request.globe_render_origin_y,
                             request.globe_render_origin_z);
 
+    // Only simplify the own DEM, not temporary or flat stand-ins.
+    if (result.terrain_available && request.stand_in_zoom < 0
+        && request.adaptive_tolerance_m > 0.0 && cell_count >= 4)
+    {
+        const int grid_vertices = mapGlobeTileGridVertexCount(cell_count);
+        std::vector<MapGlobeAdaptiveMesh::Point> points;
+        points.reserve(std::size_t(grid_vertices));
+        for (int i = 0; i < grid_vertices; ++i)
+        {
+            const MapTerrainMeshVertex &vertex = result.vertices.at(i);
+            points.push_back({vertex.x, vertex.y, vertex.z});
+        }
+        const MapGlobeAdaptiveMesh::Result adaptive = MapGlobeAdaptiveMesh::build(
+            cell_count, points, request.adaptive_tolerance_m);
+        const int regular_surface_count = mapGlobeTileGridIndexCount(cell_count);
+        if (adaptive.valid && !adaptive.indices.empty()
+            && adaptive.indices.size() < std::size_t(regular_surface_count))
+        {
+            const QVector<quint16> &regular = mapGlobeTileIndices(cell_count);
+            result.adaptive_surface_index_count = int(adaptive.indices.size());
+            result.adaptive_indices.reserve(result.adaptive_surface_index_count
+                                            + regular.size() - regular_surface_count);
+            for (std::uint16_t index : adaptive.indices)
+                result.adaptive_indices.append(index);
+            for (qsizetype i = regular_surface_count; i < regular.size(); ++i)
+                result.adaptive_indices.append(regular.at(i));
+        }
+    }
     return result;
 }
 

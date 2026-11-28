@@ -20,8 +20,8 @@ static_assert(MapTerrainTileCellCount == MapGlobeTileMaximumCellCount,
 
 // One Globe terrain-mesh vertex. Results contain one row-major
 // (cell_count + 1)^2 ECEF-relative vertex grid; the Globe renderer owns the
-// shared deterministic index topology, so terrain updates only transfer the
-// positions/UVs that can actually change.
+// shared deterministic regular topology or a worker-built adaptive index
+// list. Vertex layout is identical in both modes.
 struct MapTerrainMeshVertex
 {
     float x = 0.0f;
@@ -79,6 +79,8 @@ struct MapTerrainMeshRequest
     // Generate geodetic WGS84/ECEF positions relative to the same sticky ECEF
     // render origin used by the Globe camera/network. The subtraction happens
     // in double precision before narrowing into float vertices.
+    // Zero retains the shared regular topology. Worker requests only.
+    double adaptive_tolerance_m = 0.0;
     double globe_vertical_exaggeration = 1.0;
     double globe_render_origin_x = 0.0;
     double globe_render_origin_y = 0.0;
@@ -103,7 +105,13 @@ struct MapTerrainMeshResult
     // again when one of them arrives.
     int missing_neighbor_mask = 0;
     QVector<MapTerrainMeshVertex> vertices;
+    // Empty means regular. Otherwise surface indices followed by unchanged skirts.
+    QVector<quint16> adaptive_indices;
+    int adaptive_surface_index_count = 0;
 };
+
+// Process-wide experimental tolerance, read once from the launch environment.
+double mapGlobeAdaptiveTerrainToleranceM();
 
 // Builds one Globe terrain vertex grid and its skirt. Pure and thread-safe.
 MapTerrainMeshResult buildTerrainMeshResult(const MapTerrainMeshRequest &request);

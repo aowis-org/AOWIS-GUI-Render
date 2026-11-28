@@ -10,6 +10,7 @@
 #include "map/data/map_terrain_tile_source.h"
 #include "map/render/map_globe_surface_preparation.h"
 #include "map/render/map_globe_terrain_navigation.h"
+#include "map/render/map_terrain_mesh_scheduler.h"
 
 #include <QSize>
 #include <QSet>
@@ -482,6 +483,59 @@ double eyeHeightM(const MapModel &model)
 // terrain following that keeps the eye's height above the ground (flat
 // ground here: the eye must neither sink nor rise, also after a look up that
 // put the target high above the eye).
+void testAdaptiveTerrainWorkerTopology()
+{
+    MapTerrainMeshRequest request;
+    request.terrain_available = true;
+    request.terrain_zoom = 14;
+    request.imagery_zoom = 14;
+    request.tile_x = request.virtual_x = 8538;
+    request.y = 5851;
+    request.terrain_tile.address = MapTerrainTileAddress{14, 8538, 5851};
+    request.terrain_tile.elevations_m.fill(1000.0f, MapTerrainTileSampleCount);
+    request.terrain_tile.minimum_elevation_m = 1000.0f;
+    request.terrain_tile.maximum_elevation_m = 1000.0f;
+    const GeoWgs84Ellipsoid::EcefPositionD origin = GeoWgs84Ellipsoid::geodeticToEcefD(
+        GeoWebMercator::tileXToLon(8538.5, 14), GeoWebMercator::tileYToLat(5851.5, 14), 0.0);
+    request.globe_render_origin_x = origin.x;
+    request.globe_render_origin_y = origin.y;
+    request.globe_render_origin_z = origin.z;
+    const MapTerrainMeshResult regular = buildTerrainMeshResult(request);
+    expectTrue(regular.adaptive_indices.isEmpty(), "default worker retains regular topology");
+    request.adaptive_tolerance_m = 8.0;
+    const MapTerrainMeshResult adaptive = buildTerrainMeshResult(request);
+    expectTrue(adaptive.vertices.size() == regular.vertices.size(), "adaptive topology keeps vertex ABI");
+    expectTrue(adaptive.adaptive_surface_index_count > 0
+        && adaptive.adaptive_surface_index_count < mapGlobeTileGridIndexCount(64),
+        "adaptive worker reduces surface indices");
+    const QVector<quint16> &reference = mapGlobeTileIndices(64);
+    const int skirt_count = mapGlobeTileIndexCount(64) - mapGlobeTileGridIndexCount(64);
+    const bool size_ok = adaptive.adaptive_indices.size() == adaptive.adaptive_surface_index_count + skirt_count;
+    expectTrue(size_ok, "adaptive worker retains skirt index count");
+    if (size_ok)
+    {
+        bool same = true;
+        for (int i = 0; i < skirt_count; ++i)
+            same = same && adaptive.adaptive_indices.at(adaptive.adaptive_surface_index_count + i)
+                == reference.at(mapGlobeTileGridIndexCount(64) + i);
+        expectTrue(same, "adaptive worker keeps exact regular skirt indices");
+    }
+    MapGlobeSurfaceTile tile;
+    tile.grid_cell_count = 64;
+    tile.adaptive_indices = adaptive.adaptive_indices;
+    tile.adaptive_surface_index_count = adaptive.adaptive_surface_index_count;
+    tile.adaptive_index_revision = 123;
+    tile.index_count = int(tile.adaptive_indices.size());
+    expectTrue(tile.surfaceIndexCount() == adaptive.adaptive_surface_index_count,
+        "retained tile exposes adaptive surface range");
+    MapGlobeSurfacePreparation preparation(nullptr);
+    preparation.restoreRegularTopology(&tile);
+    expectTrue(tile.adaptive_indices.isEmpty() && tile.adaptive_index_revision == 0
+        && tile.index_count == mapGlobeTileIndexCount(64)
+        && tile.surfaceIndexCount() == mapGlobeTileGridIndexCount(64),
+        "allocation fallback restores regular CPU topology");
+}
+
 void testFreeLookFollow()
 {
     FakeTerrainSource source;
@@ -535,6 +589,7 @@ int main()
     testOverviewFallbackRequests();
     testNavigationTriangleInterpolation();
     testFreeLookFollow();
+    testAdaptiveTerrainWorkerTopology();
     if (g_failures != 0)
     {
         std::fprintf(stderr, "%d of %d globe terrain checks failed\n", g_failures, g_checks);

@@ -46,14 +46,21 @@ struct MapGlobeSurfaceTile
 
     int first_vertex = 0;
     int vertex_count = 0;
-    // Caps: the range in capIndices(). Window tiles share their topology
-    // (mapGlobeTileIndices(grid_cell_count), relative to first_vertex):
-    // first_index is 0 and index_count that list's size.
+    // Caps: the range in capIndices(). Window tiles use indices relative
+    // to first_vertex (shared regular or retained adaptive): first_index
+    // is 0 and index_count is the selected list's size.
     int first_index = 0;
     int index_count = 0;
     // Cells per side of the tile's grid; vertex_count and index_count
     // include the skirt below its edges (mapGlobeTileVertexCount()).
     int grid_cell_count = 0;
+    // Immutable topology for the applied mesh, relative to first_vertex.
+    // A zero revision identifies the ordinary shared regular grid.
+    quint64 adaptive_index_revision = 0;
+    QVector<quint16> adaptive_indices;
+    int adaptive_surface_index_count = 0;
+    int surfaceIndexCount() const;
+    const QVector<quint16> &meshIndices() const;
     // Target imagery can cover several geometry patches. Address it at the
     // original imagery zoom, not the geometry zoom used by DEM and picking.
     int imagery_zoom = 0;
@@ -141,6 +148,10 @@ public:
         QVector<MapGlobeSurfaceVertexPatch> *patches, bool *full_upload);
     void requestMissingTerrainTiles();
     void scheduleReadyTerrainMeshes();
+
+    // GPU allocation failure: restore the same regular topology on CPU and GPU.
+    void restoreRegularTopology(MapGlobeSurfaceTile *tile);
+    void refreshWireframeTopology();
 
     bool hasPendingTerrainMeshes() const;
     void terrainMeshProgress(int *completed, int *total, bool *active) const;

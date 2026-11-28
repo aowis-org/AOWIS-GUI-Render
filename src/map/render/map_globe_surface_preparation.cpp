@@ -212,6 +212,32 @@ void sortByRequestPriority(QVector<Tile *> *tiles, double center_lon_deg, double
 }
 }
 
+int MapGlobeSurfaceTile::surfaceIndexCount() const
+{
+    return this->adaptive_indices.isEmpty() ? mapGlobeTileGridIndexCount(this->grid_cell_count)
+                                            : this->adaptive_surface_index_count;
+}
+
+const QVector<quint16> &MapGlobeSurfaceTile::meshIndices() const
+{
+    return this->adaptive_indices.isEmpty() ? mapGlobeTileIndices(this->grid_cell_count)
+                                            : this->adaptive_indices;
+}
+
+void MapGlobeSurfacePreparation::restoreRegularTopology(MapGlobeSurfaceTile *tile)
+{
+    tile->adaptive_indices.clear();
+    tile->adaptive_index_revision = 0;
+    tile->adaptive_surface_index_count = 0;
+    tile->index_count = mapGlobeTileIndexCount(tile->grid_cell_count);
+}
+
+void MapGlobeSurfacePreparation::refreshWireframeTopology()
+{
+    if (this->wireframe_visible)
+        this->rebuildWireframeVertices();
+}
+
 MapGlobeSurfacePreparation::MapGlobeSurfacePreparation(MapModel *map_model)
     : map_model(map_model),
       terrain_mesh_scheduler(std::make_unique<MapTerrainMeshScheduler>())
@@ -644,7 +670,10 @@ void MapGlobeSurfacePreparation::buildWindowTileVertices(MapGlobeSurfaceTile *ti
                 *target++ = MapGlobeSurfaceVertex{vertex.x, vertex.y, vertex.z, vertex.u, vertex.v, vertex.normal};
             // A stand-in is not the tile's own mesh: that one is still
             // scheduled once its DEM arrives (scheduleReadyTerrainMeshes()).
-            tile->terrain_mesh_applied = !stand_in;
+            // Keep the synchronous path cheap. If requested, the worker
+            // replaces this regular mesh with adaptive topology afterwards.
+            tile->terrain_mesh_applied = !stand_in
+                && (mapGlobeAdaptiveTerrainToleranceM() == 0.0 || subdivisions < 4);
             tile->terrain_missing_neighbor_mask = stand_in ? 0 : result.missing_neighbor_mask;
             tile->terrain_mesh_has_relief = true;
             tile->terrain_stand_in_zoom = stand_in ? terrain_tile->address.zoom : -1;
@@ -1083,6 +1112,7 @@ void MapGlobeSurfacePreparation::scheduleReadyTerrainMeshes()
         }
 
         MapTerrainMeshRequest request = terrainMeshRequest(*tile, *terrain_tile);
+        request.adaptive_tolerance_m = mapGlobeAdaptiveTerrainToleranceM();
         request.request_id = this->next_terrain_mesh_request_id++;
         tile->terrain_mesh_request_id = request.request_id;
         this->terrain_mesh_scheduler->submit(request);
@@ -1292,6 +1322,14 @@ bool MapGlobeSurfacePreparation::applyReadyTerrainMeshes(
             tile.terrain_missing_neighbor_mask = result.stand_in_zoom < 0 ? result.missing_neighbor_mask : 0;
             tile.terrain_mesh_has_relief = true;
             tile.terrain_stand_in_zoom = result.stand_in_zoom;
+            this->restoreRegularTopology(&tile);
+            if (!result.adaptive_indices.isEmpty())
+            {
+                tile.adaptive_indices = result.adaptive_indices;
+                tile.adaptive_surface_index_count = result.adaptive_surface_index_count;
+                tile.adaptive_index_revision = result.request_id;
+                tile.index_count = int(tile.adaptive_indices.size());
+            }
             this->updateTerrainRayBounds(&tile);
             geometry_changed = true;
             if (vertex_patches != nullptr)
@@ -1397,16 +1435,15 @@ bool MapGlobeSurfacePreparation::visibleTerrainRayIntersection(
         // The grid's triangles only: the skirt below its edges is no
         // surface (mapGlobeTileIndices(): grid first, row by row).
         const int cell_count = tile.grid_cell_count;
-        const QVector<quint16> &tile_indices = mapGlobeTileIndices(cell_count);
-        if (cell_count < 1 || tile.index_count != mapGlobeTileIndexCount(cell_count)
-            || tile_indices.size() != tile.index_count
+        const QVector<quint16> &tile_indices = tile.meshIndices();
+        if (cell_count < 1 || tile_indices.size() != tile.index_count
             || tile.first_vertex < 0
             || qsizetype(tile.first_vertex) + tile.vertex_count > this->window_vertices.size())
         {
             continue;
         }
         const qsizetype index_begin = 0;
-        const qsizetype index_end = mapGlobeTileGridIndexCount(cell_count);
+        const qsizetype index_end = tile.surfaceIndexCount();
         const qsizetype base_vertex = qsizetype(tile.first_vertex);
 
         const std::function<void(qsizetype, qsizetype)> test_index_range =
@@ -1449,7 +1486,7 @@ bool MapGlobeSurfacePreparation::visibleTerrainRayIntersection(
             };
 
         const qsizetype row_index_count = qsizetype(cell_count) * 6;
-        if (tile.terrain_ray_row_bounds.size() != cell_count)
+        if (!tile.adaptive_indices.isEmpty() || tile.terrain_ray_row_bounds.size() != cell_count)
         {
             test_index_range(index_begin, index_end);
             continue;
@@ -1546,6 +1583,29 @@ MapGlobeSurfacePreparation::DrawnSurfaceHeight MapGlobeSurfacePreparation::drawn
                 this->window_vertices.at(tile.first_vertex + vertex_row * grid_width + vertex_column);
             return QVector3D(entry.x, entry.y, entry.z);
         };
+        // Adaptive triangles are not arranged by regular grid cell. Test
+        // the retained surface indices (never skirts), not the hidden DEM
+        // grid. A spatial acceleration structure can optimize this later.
+        if (!tile.adaptive_indices.isEmpty())
+        {
+            double nearest = std::numeric_limits<double>::infinity();
+            for (int i = 0; i < tile.adaptive_surface_index_count; i += 3)
+            {
+                const int a = tile.adaptive_indices.at(i);
+                const int b = tile.adaptive_indices.at(i + 1);
+                const int c = tile.adaptive_indices.at(i + 2);
+                double hit = 0.0;
+                if (mapGlobeRayTriangleIntersectionDistance(origin, down,
+                        vertex(a / grid_width, a % grid_width),
+                        vertex(b / grid_width, b % grid_width),
+                        vertex(c / grid_width, c % grid_width), &hit) && hit > 0.0)
+                    nearest = std::min(nearest, hit);
+            }
+            if (!std::isfinite(nearest))
+                return DrawnSurfaceHeight::Unknown;
+            *height_m = start_height_m - nearest;
+            return DrawnSurfaceHeight::Relief;
+        }
         // The cell first; at a cell or tile edge (where float rounding can
         // let the ray slip between the triangles) its neighbours.
         double nearest_distance_m = std::numeric_limits<double>::infinity();
@@ -1665,17 +1725,17 @@ void MapGlobeSurfacePreparation::rebuildWireframeVertices()
     this->wireframe_vertices.clear();
     qsizetype grid_index_count = this->cap_indices.size();
     for (const MapGlobeSurfaceTile &tile : this->window_tiles)
-        grid_index_count += mapGlobeTileGridIndexCount(qMax(0, tile.grid_cell_count));
+        grid_index_count += tile.surfaceIndexCount();
     this->wireframe_vertices.reserve(grid_index_count * 2);
     // Each tile's grid; its skirt is a hidden crack filler, not mesh
     // structure worth showing.
     for (const MapGlobeSurfaceTile &tile : this->window_tiles)
     {
-        const QVector<quint16> &tile_indices = mapGlobeTileIndices(tile.grid_cell_count);
+        const QVector<quint16> &tile_indices = tile.meshIndices();
         if (tile.grid_cell_count >= 1 && tile.index_count == tile_indices.size())
         {
             appendWireframeEdges(&this->wireframe_vertices, this->window_vertices, tile.first_vertex,
-                                 tile_indices.constData(), mapGlobeTileGridIndexCount(tile.grid_cell_count));
+                                 tile_indices.constData(), tile.surfaceIndexCount());
         }
     }
     appendWireframeEdges(&this->wireframe_vertices, this->cap_vertices, 0,

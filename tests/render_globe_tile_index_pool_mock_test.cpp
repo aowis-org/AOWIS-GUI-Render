@@ -41,6 +41,31 @@ int main()
     CHECK(bgfx::mock::created_static_index_buffers == 3);
     pool.release();
     CHECK(bgfx::mock::destroyed_static_index_buffers == 3);
+    const quint16 indices[] = {0, 5, 1, 1, 5, 6};
+    pool.beginAdaptiveFrame();
+    CHECK(!bgfx::isValid(pool.getAdaptive(0, indices)));
+    CHECK(!bgfx::isValid(pool.getAdaptive(1, {})));
+    const bgfx::IndexBufferHandle adaptive = pool.getAdaptive(1, indices);
+    CHECK(bgfx::isValid(adaptive));
+    CHECK(bgfx::mock::created_static_index_buffers == 4);
+    CHECK(bgfx::mock::last_static_indices.size() == sizeof(indices));
+    CHECK(std::memcmp(bgfx::mock::last_static_indices.data(), indices, sizeof(indices)) == 0);
+    pool.endAdaptiveFrame();
+    pool.beginAdaptiveFrame();
+    CHECK(pool.getAdaptive(1, indices).idx == adaptive.idx);
+    CHECK(bgfx::mock::created_static_index_buffers == 4);
+    const bgfx::IndexBufferHandle replacement = pool.getAdaptive(2, indices);
+    CHECK(bgfx::isValid(replacement) && replacement.idx != adaptive.idx);
+    pool.endAdaptiveFrame();
+    CHECK(bgfx::mock::destroyed_static_index_buffers == 3);
+    pool.beginAdaptiveFrame();
+    CHECK(pool.getAdaptive(2, indices).idx == replacement.idx);
+    pool.endAdaptiveFrame();
+    CHECK(bgfx::mock::destroyed_static_index_buffers == 4);
+    pool.release();
+    CHECK(bgfx::mock::destroyed_static_index_buffers == 5);
+    pool.release();
+    CHECK(bgfx::mock::destroyed_static_index_buffers == 5);
     return 0;
 }
 #undef CHECK

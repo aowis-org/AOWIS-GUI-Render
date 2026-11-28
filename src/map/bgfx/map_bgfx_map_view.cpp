@@ -14,6 +14,7 @@
 #include "map/bgfx/map_bgfx_2d_picking.h"
 #include "map/bgfx/map_bgfx_layer_visibility.h"
 #include "map/render/map_globe_vertical_transform.h"
+#include "map/render/map_terrain_mesh_scheduler.h"
 #include "map/render/map_render_diagnostics.h"
 #include "map/render/map_tile_streaming_policy.h"
 #include "map/bgfx/map_bgfx_2d_symbology.h"
@@ -3506,6 +3507,7 @@ QJsonObject MapBgfxMapView::globeBenchmarkScene() const
         {"terrain_dataset", levels.dataset}, {"terrain_min_zoom", levels.minimum_zoom},
         {"terrain_max_zoom", levels.maximum_zoom}, {"terrain_reduction", levels.detail_reduction},
         {"terrain_native_min_zoom", levels.native_minimum_zoom},
+        {"adaptive_terrain_tolerance_m", mapGlobeAdaptiveTerrainToleranceM()},
         {"hillshade", terrainHillshadeVisible()}, {"map_visible", mapTilesVisible()},
         {"wireframe", terrainWireframeVisible()},
         {"network_visible", this->distribution_network_visible},

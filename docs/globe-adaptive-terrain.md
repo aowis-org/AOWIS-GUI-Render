@@ -1,9 +1,9 @@
 # Adaptive terrain triangulation — CPU qualification
 
-This stage deliberately does not change the live globe, its GPU buffers,
-wireframe, picking, navigation or SSE defaults. It qualifies an adaptive
-index generator before introducing tile-specific topology into those paths.
-No MAP, terrain wire format, external cache or provider changes are needed.
+The adaptive generator has been qualified on real terrain and is now
+integrated into the live BGFX globe as an opt-in feature. The production
+regular-grid and SSE defaults remain unchanged. No MAP, terrain wire format,
+external cache or provider changes are needed.
 
 ## Design
 
@@ -75,3 +75,32 @@ reduced by this implementation.
 4. Add camera-dependent tolerance and hysteresis, plus fixed-camera
    comparisons of FPS, triangle counts, silhouette, draping and transitions.
    No default change until those measurements justify it.
+
+## Live experimental integration
+
+Launch the rebuilt GUI with `AOWIS_GLOBE_ADAPTIVE_TERRAIN_M=8` to enable
+a fixed 8-metre ECEF approximation tolerance. Unset the variable (or use
+0) to retain the regular surface. The value is read once per process.
+
+Own-DEM meshes are simplified on the existing mesh worker. Newly visible
+cached meshes can be drawn immediately using regular indices until the
+worker completes; flat and ancestor stand-in meshes stay regular. The
+vertex pool and original skirt indices are unchanged. Each simplified
+topology is retained in one immutable BGFX index buffer until its mesh
+is replaced or leaves the retained window. If allocation fails the CPU
+and GPU both revert to the regular topology. The reported triangle
+count uses the submitted topology.
+
+The wireframe and drawn-surface ray intersections use the same retained
+indices as the GPU, excluding skirts. Adaptive draping currently scans
+the covering tile's surface triangles, rather than using the regular
+cell-only shortcut; this may be expensive for large networks and needs
+acceleration before production activation. DEM sampling and camera
+terrain-follow estimates remain based on the unsimplified DEM.
+
+Existing fixed-camera SSE sweeps can be run with this option enabled.
+Their scene metadata includes `adaptive_terrain_tolerance_m`. The
+option stays fixed throughout each sweep; for a controlled comparison
+between tolerances, reproduce the camera state across launches.
+Camera-dependent tolerances, hysteresis, accelerated adaptive surface
+queries and live GPU qualification are subsequent work.

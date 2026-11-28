@@ -497,6 +497,30 @@ MapBgfxGlobeSurface::FrameResult MapBgfxGlobeSurface::render(
         uploadWindowGeometry();
     if (this->cap_upload_pending)
         uploadCapGeometry();
+    // Resolve the adaptive GPU topology before drawing or publishing its
+    // wireframe. If allocation fails, restore the regular CPU topology too,
+    // so picking and draping never refer to a different triangle list.
+    this->tile_index_pool.beginAdaptiveFrame();
+    bool topology_fallback = false;
+    for (MapGlobeSurfaceTile &tile : this->surface_preparation.windowTiles())
+    {
+        if (tile.adaptive_indices.isEmpty())
+            continue;
+        if (!bgfx::isValid(this->tile_index_pool.getAdaptive(tile.adaptive_index_revision,
+                {tile.adaptive_indices.constData(), std::size_t(tile.adaptive_indices.size())})))
+        {
+            this->surface_preparation.restoreRegularTopology(&tile);
+            topology_fallback = true;
+        }
+    }
+    this->tile_index_pool.endAdaptiveFrame();
+    if (topology_fallback)
+    {
+        qWarning() << "Globe adaptive index allocation failed; using regular terrain topology";
+        this->surface_preparation.refreshWireframeTopology();
+        this->wireframe_upload_pending = true;
+        ++this->surface_revision;
+    }
     if (this->surface_preparation.wireframeVisible() && this->wireframe_upload_pending)
         uploadWireframe();
     if (this->map_visible)
@@ -573,7 +597,10 @@ MapBgfxGlobeSurface::FrameResult MapBgfxGlobeSurface::render(
                 const MapGlobeSurfaceTile &tile = tiles.at(index);
                 if (tile.index_count <= 0 || tile.vertex_count <= 0)
                     continue;
-                const bgfx::IndexBufferHandle tile_indices = this->tile_index_pool.get(tile.grid_cell_count);
+                const bgfx::IndexBufferHandle tile_indices = tile.adaptive_indices.isEmpty()
+                    ? this->tile_index_pool.get(tile.grid_cell_count)
+                    : this->tile_index_pool.getAdaptive(tile.adaptive_index_revision,
+                        {tile.adaptive_indices.constData(), std::size_t(tile.adaptive_indices.size())});
                 if (!bgfx::isValid(tile_indices))
                     continue;
                 const TileImagery &state = this->window_imagery.at(index);
