@@ -132,6 +132,7 @@ public:
     struct FrameInputs
     {
         QSize logical_viewport;
+        QSize physical_viewport;
         QColor background;
         // 0..1: imagery faded towards the background ("slide opacity").
         double background_opacity = 0.0;

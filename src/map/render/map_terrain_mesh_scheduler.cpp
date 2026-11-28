@@ -4,6 +4,7 @@
 #include "geo/geo_wgs84_ellipsoid.h"
 #include "map/render/map_globe_vertical_transform.h"
 #include "map/render/map_globe_adaptive_mesh.h"
+#include "map/render/map_globe_adaptive_policy.h"
 #include <QByteArray>
 
 #include <QMutexLocker>
@@ -216,7 +217,7 @@ double mapGlobeAdaptiveTerrainToleranceM()
     static const double tolerance = []() -> double {
         bool ok = false;
         const double value = qgetenv("AOWIS_GLOBE_ADAPTIVE_TERRAIN_M").toDouble(&ok);
-        return ok && std::isfinite(value) && value > 0.0 && value <= 10000.0 ? value : 0.0;
+        return ok && std::isfinite(value) && value > 0.0 ? std::min(value, MapGlobeAdaptivePolicy::MaximumToleranceM) : 0.0;
     }();
     return tolerance;
 }
@@ -242,6 +243,7 @@ MapTerrainMeshResult buildTerrainMeshResult(const MapTerrainMeshRequest &request
 
     MapTerrainMeshResult result;
     result.request_id = request.request_id;
+    result.adaptive_tolerance_m = request.adaptive_tolerance_m;
     result.terrain_key = request.terrain_key;
     result.stand_in_zoom = request.stand_in_zoom;
     result.virtual_x = request.virtual_x;

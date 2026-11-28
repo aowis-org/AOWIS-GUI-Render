@@ -464,11 +464,29 @@ MapBgfxGlobeSurface::FrameResult MapBgfxGlobeSurface::render(
     this->surface_preparation.takeWindowVertexUploads(&patches, &full_upload);
     if (full_upload)
         this->window_upload_pending = true;
+    // Use the exact camera basis of this frame, including free-look and
+    // collision lift, for the adaptive policy and the actual draw.
+    MapGlobeCameraBasis camera_basis;
+    QMatrix4x4 view_projection = camera.viewProjectionMatrix(&camera_basis);
+    const QVector3D forward = QVector3D::crossProduct(camera_basis.up, camera_basis.right).normalized();
+    const double viewport_height = inputs.physical_viewport.isValid()
+        ? inputs.physical_viewport.height() : inputs.logical_viewport.height();
+    const double tan_half_fov = std::tan(qDegreesToRadians(this->map_model->globeFieldOfViewDeg() * 0.5));
+    // Reject stale worker topology against the current camera before apply,
+    // then check the new bounds after any DEM replacement.
+    if (this->surface_preparation.updateAdaptiveTerrainPolicy(camera_basis.eye, forward,
+                                                            viewport_height, tan_half_fov))
+    {
+        this->wireframe_upload_pending = true;
+        ++this->surface_revision;
+    }
     // Finished terrain meshes replace their tile's vertex range in place.
     QVector<MapGlobeSurfaceVertexPatch> mesh_patches;
     if (this->surface_preparation.applyReadyTerrainMeshes(&mesh_patches))
     {
         patches += mesh_patches;
+        this->surface_preparation.updateAdaptiveTerrainPolicy(camera_basis.eye, forward,
+                                                              viewport_height, tan_half_fov);
         this->wireframe_upload_pending = true;
         ++this->surface_revision;
     }
@@ -533,8 +551,6 @@ MapBgfxGlobeSurface::FrameResult MapBgfxGlobeSurface::render(
     // --- Draw --------------------------------------------------------------
     // Canonical OpenGL clip space (z in [-w, w]); Direct3D, Vulkan and Metal
     // expect [0, w]: z' = (z + w) / 2.
-    MapGlobeCameraBasis camera_basis;
-    QMatrix4x4 view_projection = camera.viewProjectionMatrix(&camera_basis);
     const bgfx::Caps *caps = bgfx::getCaps();
     if (caps != nullptr && !caps->homogeneousDepth)
     {

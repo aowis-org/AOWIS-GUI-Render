@@ -6,6 +6,7 @@
 #include "map/data/map_terrain_tile.h"
 #include "map/render/map_globe_picking.h"
 #include "map/render/map_terrain_mesh_scheduler.h"
+#include "map/render/map_globe_adaptive_policy.h"
 
 #include <QDebug>
 #include <QElapsedTimer>
@@ -670,10 +671,9 @@ void MapGlobeSurfacePreparation::buildWindowTileVertices(MapGlobeSurfaceTile *ti
                 *target++ = MapGlobeSurfaceVertex{vertex.x, vertex.y, vertex.z, vertex.u, vertex.v, vertex.normal};
             // A stand-in is not the tile's own mesh: that one is still
             // scheduled once its DEM arrives (scheduleReadyTerrainMeshes()).
-            // Keep the synchronous path cheap. If requested, the worker
-            // replaces this regular mesh with adaptive topology afterwards.
-            tile->terrain_mesh_applied = !stand_in
-                && (mapGlobeAdaptiveTerrainToleranceM() == 0.0 || subdivisions < 4);
+            // The regular mesh is complete. The camera policy may request
+            // an adaptive replacement later, without delaying DEM readiness.
+            tile->terrain_mesh_applied = !stand_in;
             tile->terrain_missing_neighbor_mask = stand_in ? 0 : result.missing_neighbor_mask;
             tile->terrain_mesh_has_relief = true;
             tile->terrain_stand_in_zoom = stand_in ? terrain_tile->address.zoom : -1;
@@ -942,8 +942,8 @@ bool MapGlobeSurfacePreparation::prepareVisibleWindow(
         return false;
 
     // A dataset catalog arriving or a changed detail setting rebuilds the
-    // whole window. The meshes depend on nothing else: no camera-dependent
-    // mesh density, so a camera move only rebuilds when the leaves change.
+    // whole window. Camera-dependent topology is updated separately, even
+    // when the retained leaf set and vertex allocation do not change.
     this->refreshTerrainLevels();
     const QVector<MapGlobeQuadtreeLeaf> desired_leaves =
         this->surface_scene.selectVisibleLeaves(
@@ -1048,6 +1048,46 @@ void MapGlobeSurfacePreparation::requestMissingTerrainTiles()
     }
 }
 
+bool MapGlobeSurfacePreparation::updateAdaptiveTerrainPolicy(
+    const QVector3D &eye, const QVector3D &forward,
+    double viewport_height_px, double tan_half_fov)
+{
+    const double cap_m = mapGlobeAdaptiveTerrainToleranceM();
+    if (cap_m <= 0.0)
+        return false;
+
+    bool topology_changed = false;
+    for (MapGlobeSurfaceTile &tile : this->window_tiles)
+    {
+        double desired_m = 0.0;
+        if (tile.terrain_ray_bounds_valid && tile.terrain_stand_in_zoom < 0
+            && tile.grid_cell_count >= 4)
+        {
+            const QVector3D &lo = tile.terrain_ray_bounds_min;
+            const QVector3D &hi = tile.terrain_ray_bounds_max;
+            desired_m = MapGlobeAdaptivePolicy::tolerance(
+                {lo.x(), lo.y(), lo.z()}, {hi.x(), hi.y(), hi.z()},
+                {eye.x(), eye.y(), eye.z()}, {forward.x(), forward.y(), forward.z()},
+                viewport_height_px, tan_half_fov, cap_m, tile.adaptive_desired_m);
+        }
+        tile.adaptive_desired_m = desired_m;
+        if (tile.adaptive_evaluated_m > desired_m)
+        {
+            // Every original vertex is still resident. Do not wait for a
+            // worker when a previously simplified surface becomes too coarse.
+            if (!tile.adaptive_indices.isEmpty())
+            {
+                this->restoreRegularTopology(&tile);
+                topology_changed = true;
+            }
+            tile.adaptive_evaluated_m = 0.0;
+        }
+    }
+    if (topology_changed && this->wireframe_visible)
+        this->rebuildWireframeVertices();
+    return topology_changed;
+}
+
 void MapGlobeSurfacePreparation::scheduleReadyTerrainMeshes()
 {
     if (this->terrain_repository == nullptr
@@ -1062,8 +1102,9 @@ void MapGlobeSurfacePreparation::scheduleReadyTerrainMeshes()
     for (MapGlobeSurfaceTile &tile : this->window_tiles)
     {
         if (tile.terrain_key.isEmpty()
-            || tile.terrain_mesh_applied
-            || tile.terrain_mesh_request_id != 0)
+            || tile.terrain_mesh_request_id != 0
+            || (tile.terrain_mesh_applied && !MapGlobeAdaptivePolicy::needsBuild(
+                tile.adaptive_evaluated_m, tile.adaptive_desired_m)))
         {
             continue;
         }
@@ -1076,9 +1117,22 @@ void MapGlobeSurfacePreparation::scheduleReadyTerrainMeshes()
     sortByRequestPriority<MapGlobeSurfaceTile>(
         &candidates, this->map_model->centerLon(), this->map_model->centerLat(), nullptr);
 
+    // Prioritize actual DEM arrivals over optional topology changes. Limit
+    // optional work in flight so camera movement cannot flood the worker.
+    std::stable_partition(candidates.begin(), candidates.end(),
+        [](const MapGlobeSurfaceTile *tile) { return !tile->terrain_mesh_applied; });
+    int adaptive_pending = 0;
+    for (const MapGlobeSurfaceTile &tile : this->window_tiles)
+    {
+        if (tile.terrain_mesh_applied && tile.terrain_mesh_request_id != 0)
+            ++adaptive_pending;
+    }
+    constexpr int MaximumAdaptivePending = 16;
     for (MapGlobeSurfaceTile *tile : candidates)
     {
         if (tile == nullptr)
+            continue;
+        if (tile->terrain_mesh_applied && adaptive_pending >= MaximumAdaptivePending)
             continue;
 
         const MapTerrainTile *terrain_tile =
@@ -1097,6 +1151,7 @@ void MapGlobeSurfacePreparation::scheduleReadyTerrainMeshes()
                 this->reported_unusable_datum_warning = true;
             }
             tile->terrain_mesh_applied = true;
+            tile->adaptive_evaluated_m = tile->adaptive_desired_m;
             continue;
         }
 
@@ -1112,7 +1167,9 @@ void MapGlobeSurfacePreparation::scheduleReadyTerrainMeshes()
         }
 
         MapTerrainMeshRequest request = terrainMeshRequest(*tile, *terrain_tile);
-        request.adaptive_tolerance_m = mapGlobeAdaptiveTerrainToleranceM();
+        request.adaptive_tolerance_m = tile->adaptive_desired_m;
+        if (tile->terrain_mesh_applied)
+            ++adaptive_pending;
         request.request_id = this->next_terrain_mesh_request_id++;
         tile->terrain_mesh_request_id = request.request_id;
         this->terrain_mesh_scheduler->submit(request);
@@ -1323,7 +1380,10 @@ bool MapGlobeSurfacePreparation::applyReadyTerrainMeshes(
             tile.terrain_mesh_has_relief = true;
             tile.terrain_stand_in_zoom = result.stand_in_zoom;
             this->restoreRegularTopology(&tile);
-            if (!result.adaptive_indices.isEmpty())
+            tile.adaptive_evaluated_m = MapGlobeAdaptivePolicy::canApply(
+                result.adaptive_tolerance_m, tile.adaptive_desired_m)
+                ? result.adaptive_tolerance_m : 0.0;
+            if (tile.adaptive_evaluated_m > 0.0 && !result.adaptive_indices.isEmpty())
             {
                 tile.adaptive_indices = result.adaptive_indices;
                 tile.adaptive_surface_index_count = result.adaptive_surface_index_count;

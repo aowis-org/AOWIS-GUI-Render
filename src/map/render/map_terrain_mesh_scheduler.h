@@ -108,9 +108,10 @@ struct MapTerrainMeshResult
     // Empty means regular. Otherwise surface indices followed by unchanged skirts.
     QVector<quint16> adaptive_indices;
     int adaptive_surface_index_count = 0;
+    double adaptive_tolerance_m = 0.0;
 };
 
-// Process-wide experimental tolerance, read once from the launch environment.
+// Process-wide experimental maximum tolerance, read once from the launch environment.
 double mapGlobeAdaptiveTerrainToleranceM();
 
 // Builds one Globe terrain vertex grid and its skirt. Pure and thread-safe.

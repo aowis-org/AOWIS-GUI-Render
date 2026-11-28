@@ -59,6 +59,10 @@ struct MapGlobeSurfaceTile
     quint64 adaptive_index_revision = 0;
     QVector<quint16> adaptive_indices;
     int adaptive_surface_index_count = 0;
+    // Desired camera policy level and last completed evaluation (even when
+    // no simplification was possible or GPU allocation fell back).
+    double adaptive_desired_m = 0.0;
+    double adaptive_evaluated_m = 0.0;
     int surfaceIndexCount() const;
     const QVector<quint16> &meshIndices() const;
     // Target imagery can cover several geometry patches. Address it at the
@@ -148,6 +152,9 @@ public:
         QVector<MapGlobeSurfaceVertexPatch> *patches, bool *full_upload);
     void requestMissingTerrainTiles();
     void scheduleReadyTerrainMeshes();
+    // Eye and forward are in the same render-relative ECEF frame as the vertices.
+    bool updateAdaptiveTerrainPolicy(const QVector3D &eye, const QVector3D &forward,
+                                     double viewport_height_px, double tan_half_fov);
 
     // GPU allocation failure: restore the same regular topology on CPU and GPU.
     void restoreRegularTopology(MapGlobeSurfaceTile *tile);

@@ -78,9 +78,31 @@ reduced by this implementation.
 
 ## Live experimental integration
 
-Launch the rebuilt GUI with `AOWIS_GLOBE_ADAPTIVE_TERRAIN_M=8` to enable
-a fixed 8-metre ECEF approximation tolerance. Unset the variable (or use
-0) to retain the regular surface. The value is read once per process.
+Launch the rebuilt GUI with `AOWIS_GLOBE_ADAPTIVE_TERRAIN_M=32` to enable
+camera-dependent adaptive terrain with a maximum 32-metre ECEF approximation
+tolerance. The environment variable is now a **cap**, not a fixed tolerance;
+8 permits at most 8 m, for example. Unset it (or use 0) to retain the regular
+surface. The value is read once per process and capped at 32 m.
+
+The policy uses each tile's retained reference-surface ECEF bounding box and
+the actual frame camera, including free-look and collision lift. Any tile
+within 2 km of the camera uses the regular topology at its selected DEM
+resolution; leaving the protected zone requires 2.4 km. The additional
+mesh approximation budget is 0.5 physical screen pixels, using the camera
+FOV, nearest box depth and a conservative off-axis projection factor. The
+policy rounds down to 0, 1, 2, 4, 8, 16 or 32 m. Increasing the tolerance
+requires 25% extra headroom; decreasing it never waits for hysteresis.
+The original vertices are always retained, so an over-budget topology can
+be replaced immediately by regular indices, including while a worker job
+is outstanding. Stale coarse results are rejected. The policy is separate
+from the source DEM resolution and SSE selection; the two errors are not
+yet governed by a single shared budget. The 0.5 px estimate is relative to
+the regular mesh, not a certified bound against the native DEM.
+
+Optional mesh rebuilds are scheduled after actual DEM arrivals, with up to
+16 optional requests in flight among the retained tiles. The last evaluated
+level is remembered even if no simplification was possible, avoiding
+repeated builds at the same tolerance.
 
 Own-DEM meshes are simplified on the existing mesh worker. Newly visible
 cached meshes can be drawn immediately using regular indices until the
@@ -99,8 +121,8 @@ acceleration before production activation. DEM sampling and camera
 terrain-follow estimates remain based on the unsimplified DEM.
 
 Existing fixed-camera SSE sweeps can be run with this option enabled.
-Their scene metadata includes `adaptive_terrain_tolerance_m`. The
-option stays fixed throughout each sweep; for a controlled comparison
-between tolerances, reproduce the camera state across launches.
-Camera-dependent tolerances, hysteresis, accelerated adaptive surface
-queries and live GPU qualification are subsequent work.
+Their scene metadata includes `adaptive_terrain_tolerance_m` (the cap)
+and `adaptive_terrain_policy` (`screen-space-cap`). For a controlled
+comparison between caps, reproduce the camera state across launches.
+Accelerated adaptive surface queries, a combined SSE error budget and live
+GPU qualification are subsequent work.

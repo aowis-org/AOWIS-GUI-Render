@@ -24,7 +24,8 @@ target_sources(aowis-render-geometry INTERFACE
     "${CMAKE_CURRENT_SOURCE_DIR}/src/map/bgfx/map_bgfx_globe_imagery.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/map/bgfx/map_bgfx_globe_draw_plan.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/map/bgfx/map_bgfx_2d_imagery_layout.h"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/map/render/map_globe_adaptive_mesh.h")
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/map/render/map_globe_adaptive_mesh.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/map/render/map_globe_adaptive_policy.h")
 
 option(AOWIS_RENDER_BUILD_DEVICE "Build the bgfx-dependent renderer device" ON)
 option(AOWIS_RENDER_BUILD_MAP_CORE
@@ -50,7 +51,7 @@ endif()
 
 if(AOWIS_RENDER_BUILD_GEOMETRY_TESTS)
     enable_testing()
-    foreach(AOWIS_GEOMETRY_TEST IN ITEMS projection globe_icon_index globe_height_cache camera globe_imagery globe_benchmark_sequence globe_visibility_bounds globe_terrain_error_lod)
+    foreach(AOWIS_GEOMETRY_TEST IN ITEMS projection globe_icon_index globe_height_cache camera globe_imagery globe_benchmark_sequence globe_visibility_bounds globe_terrain_error_lod globe_adaptive_policy)
         add_executable(aowis-render-${AOWIS_GEOMETRY_TEST}-tests
             tests/render_${AOWIS_GEOMETRY_TEST}_test.cpp)
         target_link_libraries(aowis-render-${AOWIS_GEOMETRY_TEST}-tests PRIVATE

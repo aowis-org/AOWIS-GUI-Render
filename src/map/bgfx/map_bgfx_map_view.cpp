@@ -2021,6 +2021,7 @@ void MapBgfxMapView::renderGlobe(const QSizeF &logical, bool camera_moving)
     this->globe_camera.updateRenderOrigin();
     MapBgfxGlobeSurface::FrameInputs inputs;
     inputs.logical_viewport = viewport;
+    inputs.physical_viewport = physicalSize();
     inputs.background = this->host->mapViewPalette().color(QPalette::Window);
     inputs.background_opacity = double(this->background_opacity) / 100.0;
     inputs.upload_budget = imageryUploadBudget(true, camera_moving);
@@ -3508,6 +3509,7 @@ QJsonObject MapBgfxMapView::globeBenchmarkScene() const
         {"terrain_max_zoom", levels.maximum_zoom}, {"terrain_reduction", levels.detail_reduction},
         {"terrain_native_min_zoom", levels.native_minimum_zoom},
         {"adaptive_terrain_tolerance_m", mapGlobeAdaptiveTerrainToleranceM()},
+        {"adaptive_terrain_policy", QStringLiteral("screen-space-cap")},
         {"hillshade", terrainHillshadeVisible()}, {"map_visible", mapTilesVisible()},
         {"wireframe", terrainWireframeVisible()},
         {"network_visible", this->distribution_network_visible},
