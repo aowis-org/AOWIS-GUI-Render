@@ -41,6 +41,10 @@ def metrics(report):
         'pending': delta('globe_surface_pending_frames'),
         'uploads': delta('tile_globe_upload'),
         'budget': delta('globe_leaf_budget_reached') + delta('globe_visit_budget_reached'),
+        'imagery_targets': (delta('globe_imagery_targets') / selections
+                            if 'globe_imagery_targets' in a['counts'] and 'globe_imagery_targets' in b['counts'] else None),
+        'terrain_only_leaves': (delta('globe_terrain_only_leaves') / selections
+                               if 'globe_terrain_only_leaves' in a['counts'] and 'globe_terrain_only_leaves' in b['counts'] else None),
         'error_splits': delta('globe_terrain_error_splits') / selections,
         'error_unavailable': delta('globe_terrain_error_unavailable') / selections,
         'error_partial': delta('globe_terrain_error_partial') / selections,
@@ -117,6 +121,9 @@ def main():
             ('Relief tiles/frame', 'relief'), ('Own DEM tiles/frame', 'own_dem'),
             ('Visited nodes/selection', 'visited'), ('Pending frames', 'pending'),
             ('Imagery uploads', 'uploads'), ('Budget hits', 'budget')]
+    if any(m['imagery_targets'] is not None for _, m in reports):
+        rows += [('Imagery targets/selection', 'imagery_targets'),
+                 ('Terrain-only leaves/selection', 'terrain_only_leaves')]
     if error_mode:
         rows += [('Error splits/selection', 'error_splits'),
                  ('Unknown error/selection', 'error_unavailable'),

@@ -45,9 +45,9 @@ class MapTileRepository;
 // - imagery from the 2D imagery atlas (MapBgfx2dImageryGpu, shared: a tile
 //   is uploaded once for both views). Each tile is one indexed draw (its
 //   cell count's topology from its first vertex) with its atlas rectangle
-//   as a uniform: its own cell, or the
-//   covering part of its nearest resident ancestor while its own imagery is
-//   missing (map_bgfx_globe_imagery.h; no CPU compositing), or a solid
+//   as a uniform: the covering part of its selected imagery target (which
+//   SSE-only children share), or a coarser resident ancestor while that
+//   target is missing (map_bgfx_globe_imagery.h; no CPU compositing), or a solid
 //   colour texel (nothing loaded yet, polar caps);
 // - depth test and write (LessEqual) like the QRhi pipeline; the camera's
 //   canonical OpenGL clip space is corrected to [0, 1] depth for backends

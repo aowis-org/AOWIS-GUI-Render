@@ -10,6 +10,7 @@
 #include <QDebug>
 #include <QImage>
 #include <QMatrix4x4>
+#include <QSet>
 #include <QtMath>
 
 #include <algorithm>
@@ -287,21 +288,29 @@ void MapBgfxGlobeSurface::requestImagery()
     // queue and dropped still-wanted requests (uneven tile streaming).
     const quint64 batch = this->tile_repository->beginTileRequestBatch(
         this, QStringLiteral("bgfx-globe|%1").arg(this->map_model->tileSourcePath(MapModel::MinZoom)));
+    QSet<QString> requested_keys;
     for (const MapGlobeSurfaceTile &tile : this->surface_preparation.windowTiles())
     {
-        const int source_zoom = this->map_model->imageryTileZoom(tile.zoom);
-        if (source_zoom > tile.zoom)
+        const int source_zoom = this->map_model->imageryTileZoom(tile.imagery_zoom);
+        if (source_zoom > tile.imagery_zoom)
             continue;
-        const int offset = tile.zoom - source_zoom;
-        const int source_x = tile.tile_x >> offset;
-        const int source_y = tile.tile_y >> offset;
+        const MapBgfx2dImagery::TileId geometry{tile.zoom, tile.tile_x, tile.tile_y};
+        const MapBgfxGlobeImagery::Source source = MapBgfxGlobeImagery::ancestor(
+            geometry, MapBgfxGlobeImagery::targetAncestorLevel(geometry, source_zoom));
+        const int source_x = source.tile.x;
+        const int source_y = source.tile.y;
         if (this->map_model->tileSourcePath(source_zoom).isEmpty())
             continue;
         const QString source_key = this->map_model->tileCacheKey(source_x, source_y, source_zoom);
+        if (requested_keys.contains(source_key))
+            continue;
+        requested_keys.insert(source_key);
         if (this->tile_repository->tile(source_key) != nullptr)
             continue;
+        const MapBgfxGlobeImagery::Source target = MapBgfxGlobeImagery::ancestor(
+            geometry, MapBgfxGlobeImagery::targetAncestorLevel(geometry, tile.imagery_zoom));
         const int priority = mapGlobeSurfaceTileRequestPriority(
-            tile.tile_x, tile.tile_y, tile.zoom,
+            target.tile.x, target.tile.y, target.tile.zoom,
             this->map_model->centerLon(), this->map_model->centerLat());
         this->tile_repository->requestTile(
             this->map_model->tileEndpoint(source_x, source_y, source_zoom),
@@ -337,15 +346,17 @@ void MapBgfxGlobeSurface::resolveImagery(MapBgfx2dImageryGpu *imagery, FrameResu
         id.y = tile.tile_y;
         float rect[4];
         bgfx::TextureHandle texture = BGFX_INVALID_HANDLE;
-        if (imagery->atlasRect(id, &texture, rect))
+        const int target_level = MapBgfxGlobeImagery::targetAncestorLevel(id, tile.imagery_zoom);
+        const MapBgfxGlobeImagery::Source target = MapBgfxGlobeImagery::ancestor(id, target_level);
+        if (imagery->atlasRect(target.tile, &texture, rect))
         {
             state.texture = texture;
-            MapBgfxGlobeImagery::tileUniform(rect, MapBgfxGlobeImagery::ancestor(id, 0),
-                                             state.uniform);
+            MapBgfxGlobeImagery::tileUniform(rect, target, state.uniform);
             continue;
         }
-        // Meanwhile the nearest resident ancestor (atlas lookups only).
-        int resident_level = 1;
+        // Meanwhile the nearest coarser resident ancestor (atlas lookups only).
+        // Never sample finer cached imagery on an SSE-only geometry patch.
+        int resident_level = target_level + 1;
         for (; resident_level <= tile.zoom; ++resident_level)
         {
             const MapBgfxGlobeImagery::Source source =
@@ -363,8 +374,8 @@ void MapBgfxGlobeSurface::resolveImagery(MapBgfx2dImageryGpu *imagery, FrameResu
         return;
     // Pass 2: uploads, nearest-to-the-camera order is the window's order
     // (the requests carry priorities; the budget only spreads the GPU work).
-    // A tile's own image first; without one, the nearest ancestor the
-    // repository has (zooming in: the parent level is usually cached).
+    // The selected imagery target first; without it, the nearest coarser
+    // ancestor the repository has. SSE-only children share their target.
     for (const Unresolved &entry : unresolved)
     {
         const MapGlobeSurfaceTile &tile = tiles.at(entry.index);
@@ -373,7 +384,8 @@ void MapBgfxGlobeSurface::resolveImagery(MapBgfx2dImageryGpu *imagery, FrameResu
         id.zoom = tile.zoom;
         id.x = tile.tile_x;
         id.y = tile.tile_y;
-        for (int levels_up = 0; levels_up < entry.resident_level; ++levels_up)
+        const int target_level = MapBgfxGlobeImagery::targetAncestorLevel(id, tile.imagery_zoom);
+        for (int levels_up = target_level; levels_up < entry.resident_level; ++levels_up)
         {
             const MapBgfxGlobeImagery::Source source = MapBgfxGlobeImagery::ancestor(id, levels_up);
             float rect[4];
@@ -385,7 +397,7 @@ void MapBgfxGlobeSurface::resolveImagery(MapBgfx2dImageryGpu *imagery, FrameResu
                 MapBgfxGlobeImagery::tileUniform(rect, source, state.uniform);
                 break;
             }
-            const QString key = levels_up == 0
+            const QString key = levels_up == target_level
                 ? tile.imagery_key
                 : this->map_model->tileCacheKey(source.tile.x, source.tile.y, source.tile.zoom);
             const QImage *image = this->tile_repository->tile(key);
@@ -403,7 +415,7 @@ void MapBgfxGlobeSurface::resolveImagery(MapBgfx2dImageryGpu *imagery, FrameResu
                 MapRenderDiagnostics::add(MapRenderDiagnostics::Counter::TileGlobeUpload);
                 state.texture = texture;
                 MapBgfxGlobeImagery::tileUniform(rect, source, state.uniform);
-                // With an ancestor standing in, the tile's own image is
+                // With a coarser ancestor standing in, the target image is
                 // taken as soon as it arrives (signalTileAvailable redraws).
             }
             break;

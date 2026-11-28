@@ -270,7 +270,9 @@ void MapGlobeSurfacePreparation::refreshImageryKeys()
     {
         if (tile.is_cap)
             continue;
-        tile.imagery_key = this->map_model->tileCacheKey(tile.tile_x, tile.tile_y, tile.zoom);
+        const int delta = tile.zoom - tile.imagery_zoom;
+        tile.imagery_key = this->map_model->tileCacheKey(
+            tile.tile_x >> delta, tile.tile_y >> delta, tile.imagery_zoom);
     }
 }
 
@@ -728,10 +730,12 @@ void MapGlobeSurfacePreparation::rebuildWindow(
         tile.tile_x = leaf.tile_x;
         tile.tile_y = leaf.tile_y;
         tile.zoom = leaf.zoom;
+        tile.imagery_zoom = leaf.imagery_zoom;
         if (this->map_model != nullptr)
         {
+            const int delta = leaf.zoom - leaf.imagery_zoom;
             tile.imagery_key = this->map_model->tileCacheKey(
-                leaf.tile_x, leaf.tile_y, leaf.zoom);
+                leaf.tile_x >> delta, leaf.tile_y >> delta, leaf.imagery_zoom);
         }
 
         if (terrain_enabled)
@@ -777,7 +781,6 @@ void MapGlobeSurfacePreparation::rebuildWindow(
             continue;
         const MapGlobeSurfaceTile &previous_tile = previous_tiles.at(previous_iterator.value());
         if (previous_tile.zoom == tile.zoom
-            && previous_tile.imagery_key == tile.imagery_key
             && previous_tile.terrain_key == tile.terrain_key
             && previous_tile.terrain_cell_count == tile.terrain_cell_count
             && previous_tile.grid_cell_count == tile.grid_cell_count
@@ -813,7 +816,11 @@ void MapGlobeSurfacePreparation::rebuildWindow(
                 continue;
             const MapGlobeSurfaceTile &previous_tile = previous_tiles.at(kept_from.at(index));
             MapGlobeSurfaceTile &tile = next_tiles[index];
+            const int imagery_zoom = tile.imagery_zoom;
+            const QString imagery_key = tile.imagery_key;
             tile = previous_tile;
+            tile.imagery_zoom = imagery_zoom;
+            tile.imagery_key = imagery_key;
             tile.first_vertex = allocateWindowSlot(tile.vertex_count);
             const MapGlobeSurfaceVertex *source = previous_vertices.constData() + previous_tile.first_vertex;
             std::copy(source, source + tile.vertex_count, this->window_vertices.data() + tile.first_vertex);
@@ -831,7 +838,14 @@ void MapGlobeSurfacePreparation::rebuildWindow(
         for (qsizetype index = 0; index < next_tiles.size(); ++index)
         {
             if (kept_from.at(index) >= 0)
-                next_tiles[index] = previous_tiles.at(kept_from.at(index));
+            {
+                MapGlobeSurfaceTile &tile = next_tiles[index];
+                const int imagery_zoom = tile.imagery_zoom;
+                const QString imagery_key = tile.imagery_key;
+                tile = previous_tiles.at(kept_from.at(index));
+                tile.imagery_zoom = imagery_zoom;
+                tile.imagery_key = imagery_key;
+            }
         }
     }
 
@@ -912,9 +926,11 @@ bool MapGlobeSurfacePreparation::prepareVisibleWindow(
     {
         for (const MapGlobeQuadtreeLeaf &leaf : desired_leaves)
         {
-            if (!this->window_position_keys.contains(
-                    MapGlobeSurfaceScene::positionKey(
-                        leaf.zoom, leaf.tile_x, leaf.tile_y)))
+            const QHash<quint64, qsizetype>::const_iterator found =
+                this->window_tile_indices_by_position.constFind(
+                    MapGlobeSurfaceScene::positionKey(leaf.zoom, leaf.tile_x, leaf.tile_y));
+            if (found == this->window_tile_indices_by_position.cend()
+                || this->window_tiles.at(found.value()).imagery_zoom != leaf.imagery_zoom)
             {
                 leaves_match_window = false;
                 break;

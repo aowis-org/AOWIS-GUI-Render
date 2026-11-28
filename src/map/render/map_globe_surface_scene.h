@@ -66,13 +66,17 @@ struct MapGlobeQuadtreeLeaf
     int zoom = 0;
     int tile_x = 0;
     int tile_y = 0;
+    // Geometry may be finer than the ordinary imagery selection. All SSE
+    // descendants keep the original imagery ancestor, including its UV crop.
+    int imagery_zoom = zoom;
 };
 
 // Backend-neutral visible-surface decision layer. It owns the quadtree
 // hysteresis that persists between frames and the policy for which imagery
-// leaves are visible. The terrain level of detail follows from it: each
-// leaf draws the DEM zoom MapGlobeTerrainLevels assigns to its imagery zoom,
-// at that DEM's full resolution (mapGlobeTerrainCellCount()). No GPU
+// leaves are visible. The ordinary imagery selection seeds the geometry
+// selection; extra terrain-error splits inherit that imagery target. Each
+// geometry leaf draws the DEM zoom assigned to its geometry zoom, at that
+// DEM's full resolution (mapGlobeTerrainCellCount()). No GPU
 // resources or renderer-backend types live here.
 class MapGlobeSurfaceScene
 {

@@ -77,6 +77,8 @@ enum class Counter : size_t
     GlobeTerrainErrorPartial, // observed residuals with incomplete coverage
     GlobeTerrainErrorDeferred, // eligible candidates deferred by refinement budgets
     GlobeTerrainErrorBudgetFallback, // legacy traversal fallback (priority pass retains parents)
+    GlobeImageryTargets, // unique ordinary imagery addresses per geometry selection (before provider clamp)
+    GlobeTerrainOnlyLeaves, // geometry leaves finer than their imagery target
     Count
 };
 
@@ -99,7 +101,8 @@ inline constexpr std::array<const char *, static_cast<std::size_t>(Counter::Coun
     "globe_surface_tiles_drawn", "globe_surface_triangles", "globe_surface_relief_tiles",
     "globe_surface_own_dem_tiles", "globe_surface_pending_frames",
     "globe_terrain_error_splits", "globe_terrain_error_unavailable", "globe_terrain_error_partial",
-    "globe_terrain_error_deferred", "globe_terrain_error_budget_fallback"
+    "globe_terrain_error_deferred", "globe_terrain_error_budget_fallback",
+    "globe_imagery_targets", "globe_terrain_only_leaves"
 }};
 
 using Clock = std::chrono::steady_clock;

@@ -3598,7 +3598,7 @@ void MapBgfxMapView::updateGlobeBenchmark(bool globe_shown)
         {"kind", error_mode ? "aowis_globe_terrain_error_case" : "aowis_globe_horizon_case"},
         {"floor", this->globe_benchmark.floor()},
         {"error_threshold_px", this->globe_benchmark.errorThreshold()},
-        {"terrain_error_policy", QStringLiteral("priority-v1")},
+        {"terrain_error_policy", QStringLiteral("priority-v2-independent-imagery")},
         {"scene", this->globe_benchmark_scene}, {"start", this->globe_benchmark_start},
         {"end", MapRenderDiagnostics::snapshot()},
         {"gpu_samples", double(this->globe_benchmark_gpu_samples)},

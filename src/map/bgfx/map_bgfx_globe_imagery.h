@@ -28,6 +28,13 @@ struct Source
     double v1 = 1.0;
 };
 
+// First ancestor eligible for sampling/requesting imagery: finer cached
+// textures are deliberately ignored on geometry-only refinement patches.
+inline int targetAncestorLevel(const MapBgfx2dImagery::TileId &geometry, int imagery_zoom)
+{
+    return geometry.zoom - std::clamp(imagery_zoom, 0, geometry.zoom);
+}
+
 // The ancestor levels_up levels above tile (0: tile itself) and the part of
 // it covering tile.
 inline Source ancestor(const MapBgfx2dImagery::TileId &tile, int levels_up)

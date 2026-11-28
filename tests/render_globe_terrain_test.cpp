@@ -237,12 +237,70 @@ void testTerrainErrorRefinesVisibleLeaf()
                 && (leaf.tile_y >> delta) == original.tile_y;
         }), "priority refinement preserves each ordinary leaf or visible descendants");
     }
+    QSet<quint64> baseline_imagery;
+    QSet<quint64> refined_imagery;
+    for (const MapGlobeQuadtreeLeaf &leaf : baseline)
+    {
+        expectTrue(leaf.imagery_zoom == leaf.zoom, "ordinary leaf uses its own imagery");
+        baseline_imagery.insert(MapGlobeSurfaceScene::positionKey(leaf.zoom, leaf.tile_x, leaf.tile_y));
+    }
+    int geometry_only = 0;
+    for (const MapGlobeQuadtreeLeaf &leaf : refined)
+    {
+        const int delta = leaf.zoom - leaf.imagery_zoom;
+        expectTrue(delta >= 0, "imagery target cannot be finer than geometry");
+        if (delta < 0) continue;
+        if (delta > 0) ++geometry_only;
+        refined_imagery.insert(MapGlobeSurfaceScene::positionKey(
+            leaf.imagery_zoom, leaf.tile_x >> delta, leaf.tile_y >> delta));
+    }
+    expectTrue(geometry_only > 0, "SSE creates geometry-only descendants");
+    expectTrue(refined_imagery == baseline_imagery, "SSE preserves exactly the ordinary imagery target set");
     expectTrue(refined.size() <= MapGlobeSurfaceScene::MaximumLeafCount,
                "priority refinement respects the leaf budget");
     expectTrue(source.requests == 0, "selection never initiates network requests");
     scene.setBenchmarkTerrainError(0.0);
     expectTrue(contains(scene.selectVisibleLeaves(model, viewport, &source, levels)),
                "disabling refinement restores ordinary leaf despite high error");
+
+    // Check the actual retained surface as well as the scene selection:
+    // geometry requests and texture addresses must stay separate.
+    MapGlobeSurfacePreparation preparation(&model);
+    preparation.setTerrainRepository(&source);
+    preparation.setTerrainDetailReductionSource([] { return 1; });
+    preparation.setBenchmarkForeshortening(0.125);
+    preparation.setBenchmarkTerrainError(4.0);
+    expectTrue(preparation.prepareVisibleWindow(viewport), "prepare refined geometry window");
+    QSet<quint64> prepared_imagery;
+    int prepared_geometry_only = 0;
+    for (const MapGlobeSurfaceTile &tile : preparation.windowTiles())
+    {
+        const int delta = tile.zoom - tile.imagery_zoom;
+        expectTrue(delta >= 0, "prepared imagery zoom cannot exceed geometry zoom");
+        if (delta < 0) continue;
+        if (delta > 0) ++prepared_geometry_only;
+        const int x = tile.tile_x >> delta;
+        const int y = tile.tile_y >> delta;
+        prepared_imagery.insert(MapGlobeSurfaceScene::positionKey(tile.imagery_zoom, x, y));
+        expectTrue(tile.imagery_key == model.tileCacheKey(x, y, tile.imagery_zoom),
+                   "prepared key addresses the inherited imagery tile");
+        expectTrue(tile.terrain_zoom == levels.terrainZoomForImageryZoom(tile.zoom),
+                   "terrain level still follows geometry zoom");
+    }
+    expectTrue(prepared_geometry_only > 0 && prepared_imagery == baseline_imagery,
+               "retained geometry shares baseline imagery targets");
+    preparation.refreshImageryKeys();
+    for (const MapGlobeSurfaceTile &tile : preparation.windowTiles())
+    {
+        const int delta = tile.zoom - tile.imagery_zoom;
+        if (delta < 0) continue;
+        expectTrue(tile.imagery_key == model.tileCacheKey(tile.tile_x >> delta, tile.tile_y >> delta, tile.imagery_zoom),
+                   "provider refresh preserves inherited imagery target");
+    }
+    preparation.setBenchmarkTerrainError(0.0);
+    expectTrue(preparation.prepareVisibleWindow(viewport), "restore ordinary window");
+    for (const MapGlobeSurfaceTile &tile : preparation.windowTiles())
+        expectTrue(tile.imagery_zoom == tile.zoom, "disabling SSE restores ordinary imagery targets");
 }
 
 void testPreparationUsesSource()

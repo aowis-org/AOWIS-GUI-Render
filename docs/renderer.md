@@ -859,3 +859,14 @@ summits simply because their bases are beyond the sea-level horizon.
 The imagery LOD thresholds, foreshortening, terrain detail reduction and
 quadtree budgets remain unchanged. The wider visibility bounds may increase
 leaf counts; compare fixed-camera benchmark reports and check budget hits.
+
+### Separate imagery targets for terrain-error refinement
+
+The ordinary globe imagery quadtree selects texture targets. SSE then refines
+geometry leaves without changing their inherited imagery addresses. Each
+geometry patch samples the corresponding subrectangle of that target's atlas
+cell, with the normal coarser ancestor fallback. Requests for the same source
+tile are deduplicated. The geometry zoom still controls the DEM, mesh, skirts,
+picking and heatmap; imagery-only address changes can retain existing mesh
+state. Normal rendering with SSE disabled is unchanged. See
+[the benchmark guide](globe-horizon-benchmark.md) for the new selection counters.

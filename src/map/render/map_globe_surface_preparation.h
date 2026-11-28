@@ -54,6 +54,9 @@ struct MapGlobeSurfaceTile
     // Cells per side of the tile's grid; vertex_count and index_count
     // include the skirt below its edges (mapGlobeTileVertexCount()).
     int grid_cell_count = 0;
+    // Target imagery can cover several geometry patches. Address it at the
+    // original imagery zoom, not the geometry zoom used by DEM and picking.
+    int imagery_zoom = 0;
     QString imagery_key;
 
     int terrain_zoom = -1;

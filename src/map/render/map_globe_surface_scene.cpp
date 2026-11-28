@@ -285,8 +285,7 @@ double quadtreeNodeProjectedSizePx(
 }
 
 // Separate hysteresis: an error-only split must not lower the imagery
-// threshold next frame. The extra split cap protects the coupled imagery
-// path until geometry gets its own quadtree.
+// threshold next frame. The extra split cap bounds geometry workload.
 struct ErrorRefinement
 {
     double threshold_px;
@@ -419,7 +418,7 @@ void collectQuadtreeLeaves(
             enqueueTerrainErrorCandidate(zoom, tile_x, tile_y, std::size_t(leaves->size()),
                 visibility_node_center, visibility_node_radius_m, visibility_camera_basis.eye,
                 terrain_tiles, viewport_height_px, tan_half_fov, vertical_exaggeration, *error_refinement);
-        leaves->append(MapGlobeQuadtreeLeaf{zoom, tile_x, tile_y});
+        leaves->append(MapGlobeQuadtreeLeaf{zoom, tile_x, tile_y, zoom});
         return;
     }
 
@@ -512,7 +511,7 @@ void refineTerrainLeaves(QVector<MapGlobeQuadtreeLeaf> &leaves, int &visit_budge
             break;
         const Candidate candidate = refinement.candidates.top();
         refinement.candidates.pop();
-        const auto parent = leaves.at(qsizetype(candidate.leaf_index));
+        const MapGlobeQuadtreeLeaf parent = leaves.at(qsizetype(candidate.leaf_index));
         const int z = parent.zoom + 1;
         QuadtreeChild children[4];
         int count = 0;
@@ -544,7 +543,7 @@ void refineTerrainLeaves(QVector<MapGlobeQuadtreeLeaf> &leaves, int &visit_budge
         for (int i = 0; i < count; ++i)
         {
             const auto &child = children[i];
-            const MapGlobeQuadtreeLeaf leaf{z, child.x, child.y};
+            const MapGlobeQuadtreeLeaf leaf{z, child.x, child.y, parent.imagery_zoom};
             const std::size_t slot = i == 0 ? candidate.leaf_index : std::size_t(leaves.size());
             if (i == 0) leaves[qsizetype(slot)] = leaf;
             else leaves.append(leaf);
@@ -705,9 +704,27 @@ QVector<MapGlobeQuadtreeLeaf> MapGlobeSurfaceScene::selectVisibleLeaves(
                 map_model.centerLat(), fallback_zoom))),
             fallback_tile_span - 1);
         leaves.append(MapGlobeQuadtreeLeaf{
-            fallback_zoom, fallback_x, fallback_y});
+            fallback_zoom, fallback_x, fallback_y, fallback_zoom});
     }
 
+    if (MapRenderDiagnostics::enabled())
+    {
+        QSet<quint64> imagery_targets;
+        imagery_targets.reserve(leaves.size());
+        quint64 terrain_only_leaves = 0;
+        for (const MapGlobeQuadtreeLeaf &leaf : leaves)
+        {
+            const int delta = leaf.zoom - leaf.imagery_zoom;
+            imagery_targets.insert(positionKey(leaf.imagery_zoom,
+                leaf.tile_x >> delta, leaf.tile_y >> delta));
+            if (delta > 0)
+                ++terrain_only_leaves;
+        }
+        MapRenderDiagnostics::add(MapRenderDiagnostics::Counter::GlobeImageryTargets,
+                                  quint64(imagery_targets.size()));
+        MapRenderDiagnostics::add(MapRenderDiagnostics::Counter::GlobeTerrainOnlyLeaves,
+                                  terrain_only_leaves);
+    }
     MapRenderDiagnostics::add(MapRenderDiagnostics::Counter::GlobeSelectedLeaves, quint64(leaves.size()));
     return leaves;
 }

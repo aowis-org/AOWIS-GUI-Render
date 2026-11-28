@@ -164,9 +164,9 @@ residual maxima matter. Partial metadata provides positive evidence only;
 unknown metadata falls back to normal imagery selection and normal DEM
 requests. No speculative requests for every ancestor or below-minimum tiles.
 
-This stage still subdivides the shared imagery/terrain quadtree; a single
-residual maximum applies to the whole covering DEM tile, so it can overrefine
-adjacent subregions. The current DEM level must be below the native maximum.
+The ordinary imagery selection seeds a geometry-only refinement pass. A
+single residual maximum applies to the whole covering DEM tile, so it can
+overrefine adjacent subregions. The current DEM level must be below the native maximum.
 Separate hysteresis merges error-only splits below half the threshold. At
 most 128 additional splits are allowed per selection. First build the ordinary
 imagery selection, then rank eligible leaves in a global priority queue. The
@@ -182,5 +182,24 @@ target error or a frame budget. Evicted or missing metadata can return a region
 to ordinary selection. The summary reports extra splits, unknown/partial
 metadata and candidates deferred by any budget. The old budget-fallback
 counter remains for interpreting older reports. Reports identify the new
-policy as `priority-v1`. Compare the skyline as well as workload; no claim of
-improved accuracy is made until compared against a finer reference.
+policy as `priority-v2-independent-imagery`. Compare the skyline as well as
+workload; no claim of improved accuracy is made until compared against a
+finer reference.
+
+Every extra SSE geometry leaf inherits the imagery target of its ordinary
+imagery ancestor, including across multiple refinement levels. Requests are
+deduplicated by provider tile key and never request finer imagery solely due
+to SSE. Atlas sampling starts at that target and uses its exact UV subrectangle,
+falling back to coarser ancestors if the target is missing. It does not sample
+finer cached images in SSE-only patches. The DEM zoom, geometry coordinates,
+picking, skirts and heatmap placement still use the geometry leaf. There is no
+change to tile formats or provider caches. This is one seeded tree with distinct
+geometry and imagery LODs, not two completely independent traversals.
+
+The summary includes `Imagery targets/selection` (unique logical imagery
+addresses, before provider zoom clamping) and `Terrain-only leaves/selection`
+(geometry patches finer than their target). At a fixed scene, the former
+should remain equal to the SSE-off case even as the latter grows. These
+counts are not network transfers or cache misses; the warm-cache benchmark
+cannot measure cold-cache third-party bandwidth. Geometry triangle counts
+are not expected to fall from imagery decoupling alone.
