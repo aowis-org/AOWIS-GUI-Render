@@ -518,7 +518,7 @@ uniforms, the missing-imagery and polar-cap textures and the draw submission;
   a DEM tile border with the neighbour carried, missing-neighbour mask).
 * GPU: window and cap vertices in dynamic buffers (window: the pool, patched
   per new tile and finished mesh; caps: full upload on a rebuild), one
-  indexed draw per tile, depth test and write LessEqual. Window tiles have no index buffer
+  indexed draw per tile, depth test and write LessEqual. In the default regular-grid path, window tiles have no index buffer
   of their own: the topology depends on the cell count only, so one static
   16-bit index buffer per cell count (topology from Render's
   `mapGlobeTileIndices()`, GPU cache in `MapBgfxGlobeTileIndexPool`) serves every tile, drawn with the tile's first vertex as start
@@ -881,3 +881,16 @@ tile are deduplicated. The geometry zoom still controls the DEM, mesh, skirts,
 picking and heatmap; imagery-only address changes can retain existing mesh
 state. Normal rendering with SSE disabled is unchanged. See
 [the benchmark guide](globe-horizon-benchmark.md) for the new selection counters.
+
+
+### Experimental adaptive terrain
+
+With `AOWIS_GLOBE_ADAPTIVE_TERRAIN_M` explicitly enabled, eligible own-DEM
+meshes may use retained per-tile adaptive indices while keeping the original
+vertices and skirts. Drawing, wireframe and drawn-surface intersections use
+the same selected topology; numerical DEM queries are separate. Near-field
+protection and camera-dependent tolerance are documented in
+[Adaptive terrain](globe-adaptive-terrain.md). SSE refinement
+(`AOWIS_GLOBE_TERRAIN_ERROR_PX`) and adaptive terrain both default to zero.
+The [measured outcome](globe-horizon-benchmark.md#qualification-outcome-and-decision)
+does not justify production activation; further optimization is deferred.

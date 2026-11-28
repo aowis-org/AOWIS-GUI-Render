@@ -16,6 +16,17 @@ validation is not a sign-off.
 | Software fallback | A software rasterizer (llvmpipe / WARP) is selected when no GPU renderer initializes |
 | Performance budgets | Frame, upload and CPU budgets measured on the target devices, not carried over from older renderers |
 
+## Terrain optimization: deferred
+
+The 2026-11-28 [combined terrain benchmark](globe-horizon-benchmark.md#qualification-outcome-and-decision)
+did not justify production SSE or adaptive triangulation. Both remain opt-in
+experiments; the regular grid and legacy selection remain the defaults.
+Adaptive index-only rebuilds/caching, accelerated adaptive draping, skirt
+optimization, a shared error budget and further triangulation research are
+not active roadmap items. A demonstrated terrain quality or navigation
+performance limitation is required to reopen this work. This is a scope
+and default decision, not a claim of cross-platform feature qualification.
+
 ## Platform acceptance
 
 - Native Linux OpenGL and Vulkan, macOS Metal and WebAssembly WebGL 2:

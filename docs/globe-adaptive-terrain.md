@@ -1,9 +1,11 @@
-# Adaptive terrain triangulation — CPU qualification
+# Adaptive terrain triangulation — retained experiment
 
-The adaptive generator has been qualified on real terrain and is now
-integrated into the live BGFX globe as an opt-in feature. The production
-regular-grid and SSE defaults remain unchanged. No MAP, terrain wire format,
-external cache or provider changes are needed.
+**Status (2026-11-28): development suspended; disabled by default.** The
+adaptive generator was qualified on real terrain and integrated into the live
+BGFX globe as an opt-in feature. The combined fixed-camera benchmark did not
+justify enabling it in production. Retain the regular-grid and legacy DEM
+selection defaults. No MAP, terrain wire format, external cache or provider
+changes are needed. See the [benchmark outcome](globe-horizon-benchmark.md#qualification-outcome-and-decision).
 
 ## Design
 
@@ -62,7 +64,7 @@ or frame rendering. A tolerance of 0 is the regular reference; subsequent
 rows measure 1, 2, 4, 8, 16 and 32 metres. The original vertex memory is not
 reduced by this implementation.
 
-## Integration sequence
+## Implemented integration sequence
 
 1. Qualify triangle savings and CPU cost on real terrain at representative
    zooms, with the ordinary reference surface as a control.
@@ -116,13 +118,15 @@ count uses the submitted topology.
 The wireframe and drawn-surface ray intersections use the same retained
 indices as the GPU, excluding skirts. Adaptive draping currently scans
 the covering tile's surface triangles, rather than using the regular
-cell-only shortcut; this may be expensive for large networks and needs
-acceleration before production activation. DEM sampling and camera
+cell-only shortcut; this may be expensive for large networks. Acceleration would be needed
+before considering production activation. DEM sampling and camera
 terrain-follow estimates remain based on the unsimplified DEM.
 
 Existing fixed-camera SSE sweeps can be run with this option enabled.
 Their scene metadata includes `adaptive_terrain_tolerance_m` (the cap)
 and `adaptive_terrain_policy` (`screen-space-cap`). For a controlled
 comparison between caps, reproduce the camera state across launches.
-Accelerated adaptive surface queries, a combined SSE error budget and live
-GPU qualification are subsequent work.
+The combined sweep is implemented; see the benchmark guide for the measured
+outcome. Accelerated adaptive surface queries, index-only rebuilds and caching,
+a shared SSE error budget and skirt optimization are deferred, not active
+roadmap items. Revisit only for a demonstrated user-facing limitation.

@@ -145,3 +145,7 @@ spans Render and a host:
 - [Host integration](docs/host-integration.md): embedding the CMake project,
   hosting `MapBgfxMapView` in both modes, GPU lifecycle rules, verification.
 - [Roadmap](docs/roadmap.md): remaining work and acceptance gates.
+- [Globe terrain benchmarks](docs/globe-horizon-benchmark.md): reproducible
+  comparisons and the decision to retain the regular-grid/legacy LOD defaults.
+- [Adaptive terrain](docs/globe-adaptive-terrain.md): retained opt-in experiment,
+  not active production optimization work.

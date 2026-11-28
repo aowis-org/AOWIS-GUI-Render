@@ -1,8 +1,8 @@
-# Globe horizon benchmark (stage 1)
+# Globe horizon and terrain benchmarks
 
-Compare the existing foreshortening floor with less aggressive refinement
-reduction before changing the terrain representation. This benchmark does not
-change MAP, terrain tile averaging, culling, or the default floor.
+The original floor comparison and the later SSE/adaptive sweeps remain
+available as diagnostic tools. Neither SSE nor adaptive triangulation is
+recommended for ordinary use. See [qualification outcome and decision](#qualification-outcome-and-decision).
 
 ## Run
 
@@ -257,3 +257,51 @@ requires an independent finer reference; no accuracy is inferred solely from
 triangle savings. A repeat run on the warm cache helps check order effects.
 No caches are cleared by the benchmark; normal requests for missing DEMs
 remain enabled according to the server's existing settings.
+
+
+## Qualification outcome and decision
+
+Recorded 2026-11-28, using the `combined` sweep on the development workstation:
+BGFX Vulkan, 1920 × 1080, 45° FOV, 12.67 km camera distance, 13.14° pitch,
+terrain reduction 1, vertical exaggeration 1, hillshade on, wireframe off.
+The reported catalog was Copernicus z8–14 (overview/native split not advertised
+in this run). Each measurement lasted approximately 20 seconds, with no
+mesh-worker builds or imagery uploads during the steady-state intervals.
+
+| Metric | Baseline | SSE | Adaptive | Combined |
+| --- | ---: | ---: | ---: | ---: |
+| FPS | 48.89 | 25.95 | 48.84 | 31.93 |
+| GPU ms (whole frame) | 18.68 | 36.30 | 18.69 | 29.48 |
+| Drawn tiles/frame | 210 | 550 | 210 | 550 |
+| Submitted terrain triangles/frame | 463504 | 1246864 | 446896 | 1222576 |
+| Adaptive tiles/frame | 0 | 0 | 21 | 89 |
+| Adaptive triangle savings vs same regular leaves | 0% | 0% | 3.58% | 1.95% |
+
+SSE increased submitted triangles by about 169%; combined rendering remained
+about 35% slower in FPS than baseline. Adaptive alone yielded no meaningful
+steady-state FPS gain. The developer also reported worse perceived navigation
+performance. Before the sweep, cumulative diagnostics recorded 9698 mesh-worker
+executions, including 7683 adaptive builds; these are not controlled navigation
+measurements and do not establish causality. This one scene is not a universal
+performance claim, and GPU timing is for the entire frame, not terrain alone.
+
+**Decision:** retain both experiments, disabled by default, and stop further
+terrain optimization until a concrete user-facing problem warrants it. Keep
+the 0.125 foreshortening floor, conservative horizon visibility, corrected
+regular-mesh intersections, independent imagery targets, ETOPO fallback and
+source geometric-error metadata. No production default change, cache invalidation,
+source download or terrain regeneration is needed.
+
+For ordinary launches, clear experimental overrides and restart the host:
+
+```sh
+unset AOWIS_GLOBE_TERRAIN_ERROR_PX AOWIS_GLOBE_ADAPTIVE_TERRAIN_M
+unset AOWIS_GLOBE_MIN_FORESHORTENING AOWIS_GLOBE_BENCHMARK
+unset AOWIS_GLOBE_BENCHMARK_MODE AOWIS_MAP_RENDER_DIAGNOSTICS AOWIS_BGFX_DEBUG
+```
+
+If terrain performance becomes a real limitation, reproduce it first and
+measure moving-camera frame-time percentiles, stalls, rebuilds and upload
+costs on the target device. Use the fixed-camera sweep for controlled
+comparisons, not as proof of navigation smoothness. Keep correctness and
+engineering elevation queries separate from visual optimization.
