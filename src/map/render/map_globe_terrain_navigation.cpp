@@ -402,9 +402,10 @@ bool MapGlobeTerrainNavigation::cameraTerrainElevationAtCoordinate(const Coordin
     const int target_terrain_zoom = levels.terrainZoomForImageryZoom(imagery_zoom);
     const QString &dataset = levels.dataset;
 
-    // Request only the exact current LOD. While it is loading, a cached
-    // coarser tile gives the filter a stable provisional surface instead of
-    // snapping the rig to zero and back as tile boundaries are crossed.
+    // Request the exact current LOD, plus the advertised local overview if
+    // there is no usable cached ancestor at that level or finer. Never
+    // request intermediate native levels just for provisional navigation.
+    const int fallback_zoom = levels.overviewFallbackZoom(target_terrain_zoom);
     for (int terrain_zoom = target_terrain_zoom; terrain_zoom >= levels.minimum_zoom; --terrain_zoom)
     {
         const double terrain_tile_x = GeoWebMercator::lonToTileX(coordinate.longitude_deg, terrain_zoom);
@@ -417,7 +418,7 @@ bool MapGlobeTerrainNavigation::cameraTerrainElevationAtCoordinate(const Coordin
             dataset, terrain_zoom, quint32(tile_x), quint32(tile_y));
         if (terrain_tile == nullptr)
         {
-            if (request_missing_tile && terrain_zoom == target_terrain_zoom)
+            if (request_missing_tile && (terrain_zoom == target_terrain_zoom || terrain_zoom == fallback_zoom))
                 this->terrain_repository->requestTile(dataset, terrain_zoom, quint32(tile_x), quint32(tile_y));
             continue;
         }

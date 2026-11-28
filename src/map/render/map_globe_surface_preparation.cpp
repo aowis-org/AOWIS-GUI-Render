@@ -976,6 +976,30 @@ void MapGlobeSurfacePreparation::requestMissingTerrainTiles()
 
     QSet<QString> requested_keys;
     requested_keys.reserve(candidates.size());
+
+    // Fetch the bundled overview under its real coarse address before
+    // submitting native misses. One overview tile can cover many leaves;
+    // do not request any intermediate Copernicus levels for this fallback.
+    // The ordinary ancestor stand-in scheduler will replace it with the
+    // actual native DEM as soon as that arrives.
+    for (const MapGlobeSurfaceTile *tile : candidates)
+    {
+        const int fallback_zoom = this->terrain_levels.overviewFallbackZoom(tile->terrain_zoom);
+        if (fallback_zoom < 0 || this->terrain_repository->tile(tile->terrain_key) != nullptr
+            || this->cachedAncestorTerrainTile(*tile, fallback_zoom - 1) != nullptr)
+        {
+            continue;
+        }
+        const int shift = tile->zoom - fallback_zoom;
+        const MapTerrainTileAddress address{fallback_zoom, quint32(tile->tile_x) >> shift,
+                                            quint32(tile->tile_y) >> shift};
+        const QString key = mapTerrainTileKey(this->terrain_levels.dataset, address);
+        if (requested_keys.contains(key))
+            continue;
+        requested_keys.insert(key);
+        this->terrain_repository->requestTile(this->terrain_levels.dataset,
+                                               address.zoom, address.x, address.y);
+    }
     for (const MapGlobeSurfaceTile *tile : candidates)
     {
         if (tile == nullptr

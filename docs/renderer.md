@@ -408,6 +408,13 @@ uniforms, the missing-imagery and polar-cap textures and the draw submission;
   If a catalog advertises `native_minimum_zoom` for a separate coarse visual
   overview, imagery at or above that floor also clamps the DEM to that floor
   (so installing the overview cannot reduce existing native terrain resolution).
+  For a missing native DEM, request the finest advertised visual overview
+  ancestor (normally z7) once per address per selection, unless an equally
+  fine or finer ancestor is already cached. The normal native requests remain
+  active; the overview is drawn only as an ancestor stand-in, never cached
+  under a native address. No intermediate native levels are requested just
+  for fallback. Camera terrain following can request the same overview.
+  MAP engineering elevation and analysis APIs are unaffected.
   The selected DEM tile is drawn at its full
   resolution, `mapGlobeTerrainCellCount()` = 64 >> (z - DEM zoom) cells, so
   every vertex lies on a DEM sample. `reduction` is the "terrain detail

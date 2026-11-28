@@ -12,6 +12,7 @@
 #include "map/render/map_globe_terrain_navigation.h"
 
 #include <QSize>
+#include <QSet>
 
 #include <cstdio>
 #include <cmath>
@@ -40,6 +41,7 @@ public:
     MapTerrainDatasetInfo dataset;
     bool catalog_known = true;
     int requests = 0;
+    QVector<MapTerrainTileAddress> requested_addresses;
     MapTerrainTile cached_tile;
     bool has_cached_tile = false;
 
@@ -54,9 +56,10 @@ public:
         this->dataset.maximum_zoom = 14;
     }
 
-    const MapTerrainTile *tile(const QString &) const override
+    const MapTerrainTile *tile(const QString &key) const override
     {
-        return nullptr;
+        return has_cached_tile && key == mapTerrainTileKey(dataset.dataset, cached_tile.address)
+            ? &cached_tile : nullptr;
     }
 
     const MapTerrainTile *tile(const QString &dataset_id, int zoom, quint32 x, quint32 y) const override
@@ -66,9 +69,10 @@ public:
             && y == cached_tile.address.y ? &cached_tile : nullptr;
     }
 
-    void requestTile(const QString &, int, quint32, quint32) override
+    void requestTile(const QString &, int zoom, quint32 x, quint32 y) override
     {
         ++this->requests;
+        this->requested_addresses.append(MapTerrainTileAddress{zoom, x, y});
     }
 
     const MapTerrainDatasetInfo *activeDataset() const override
@@ -191,6 +195,12 @@ void testTerrainLevels()
                    && overview.terrainZoomForImageryZoom(9) == 8
                    && overview.terrainZoomForImageryZoom(12) == 11,
                "global overview must not reduce previous native detail");
+    expectTrue(levels.overviewFallbackZoom(14) == -1
+                   && overview.overviewFallbackZoom(7) == -1
+                   && overview.overviewFallbackZoom(8) == 7
+                   && overview.overviewFallbackZoom(14) == 7
+                   && overview.overviewFallbackZoom(15) == -1,
+               "fallback uses only the finest advertised overview for native targets");
     const MapGlobeTerrainLevels coarse = mapGlobeTerrainLevels(&source, 3);
     expectTrue(coarse.terrainZoomForImageryZoom(8) == 8
                    && coarse.terrainZoomForImageryZoom(7) == 4,
@@ -341,12 +351,81 @@ void testPreparationUsesSource()
                    && preparation.terrainLevels().maximum_zoom == 14,
                "the preparation's levels use the source's dataset and the injected reduction");
     expectTrue(source.requests > 0, "a close globe view requests DEM tiles from the source");
+    for (const MapTerrainTileAddress &address : source.requested_addresses)
+        expectTrue(address.zoom >= 8, "without an overview, no coarse fallback requests");
 
     MapGlobeTerrainNavigation navigation(&model);
     navigation.setTerrainRepository(&source);
     navigation.setTerrainDetailReductionSource(reduction_source);
     navigation.setSurfacePreparation(&preparation);
     expectTrue(true, "navigation accepts the same source and reduction");
+}
+
+void testOverviewFallbackRequests()
+{
+    FakeTerrainSource source;
+    source.dataset.minimum_zoom = 0;
+    source.dataset.native_minimum_zoom = 8;
+    MapModel model;
+    const QSize viewport(1280, 720);
+    model.setCenter(8.6821, 50.1109);
+    model.setViewMode(MapViewMode::Globe, viewport);
+    model.setViewGlobeDistanceM(5000.0);
+    MapGlobeSurfacePreparation preparation(&model);
+    preparation.setTerrainRepository(&source);
+    preparation.setBenchmarkTerrainError(0.0);
+    preparation.setBenchmarkForeshortening(0.125);
+    expectTrue(preparation.requestTerrainForCurrentView(viewport), "overview fallback view request");
+
+    QSet<QString> native_targets;
+    QSet<QString> expected;
+    QSet<QString> overview_targets;
+    MapTerrainTileAddress first_overview;
+    for (const MapGlobeSurfaceTile &tile : preparation.windowTiles())
+    {
+        if (tile.terrain_zoom < 0 || tile.terrain_key.isEmpty())
+            continue;
+        expected.insert(tile.terrain_key);
+        if (tile.terrain_zoom < 8)
+            continue;
+        native_targets.insert(tile.terrain_key);
+        const int shift = tile.zoom - 7;
+        const MapTerrainTileAddress address{7, quint32(tile.tile_x) >> shift,
+                                            quint32(tile.tile_y) >> shift};
+        first_overview = address;
+        const QString key = mapTerrainTileKey(source.dataset.dataset, address);
+        overview_targets.insert(key);
+        expected.insert(key);
+    }
+    expectTrue(!native_targets.isEmpty() && !overview_targets.isEmpty(), "fixture has native targets and overview ancestors");
+    QSet<QString> actual;
+    bool native_requested = false;
+    bool overview_before_native = true;
+    for (const MapTerrainTileAddress &address : source.requested_addresses)
+    {
+        const QString key = mapTerrainTileKey(source.dataset.dataset, address);
+        if (address.zoom >= 8)
+            native_requested = true;
+        if (overview_targets.contains(key) && native_requested)
+            overview_before_native = false;
+        actual.insert(key);
+    }
+    expectTrue(actual == expected && actual.size() == source.requested_addresses.size(),
+               "request exact targets plus deduplicated overview, no extra native levels");
+    expectTrue(overview_before_native, "request local overview before native misses");
+
+    source.cached_tile.address = first_overview;
+    source.cached_tile.dataset = source.dataset.dataset;
+    source.cached_tile.vertical_datum = MapTerrainVerticalDatum::Egm2008;
+    source.cached_tile.elevations_m.fill(123.0f, MapTerrainTileSampleCount);
+    source.has_cached_tile = true;
+    source.requested_addresses.clear();
+    preparation.requestMissingTerrainTiles();
+    QSet<QString> after_cache;
+    for (const MapTerrainTileAddress &address : source.requested_addresses)
+        after_cache.insert(mapTerrainTileKey(source.dataset.dataset, address));
+    expected.remove(mapTerrainTileKey(source.dataset.dataset, first_overview));
+    expectTrue(after_cache == expected, "cached overview is not requested again and native targets remain");
 }
 
 // The actual mesh joins NE and SW. Sampling a non-planar quad must use
@@ -453,6 +532,7 @@ int main()
     testForeshorteningFloor();
     testTerrainErrorRefinesVisibleLeaf();
     testPreparationUsesSource();
+    testOverviewFallbackRequests();
     testNavigationTriangleInterpolation();
     testFreeLookFollow();
     if (g_failures != 0)

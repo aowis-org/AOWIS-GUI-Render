@@ -75,6 +75,19 @@ struct MapGlobeTerrainLevels
         return qBound(floor, imagery_zoom - this->detail_reduction, this->maximum_zoom);
     }
 
+    // The finest advertised visual overview, only as a temporary ancestor
+    // for native requests. Never treat it as a replacement native tile.
+    int overviewFallbackZoom(int target_zoom) const
+    {
+        if (!this->enabled() || this->native_minimum_zoom <= this->minimum_zoom
+            || this->native_minimum_zoom > this->maximum_zoom
+            || target_zoom < this->native_minimum_zoom || target_zoom > this->maximum_zoom)
+        {
+            return -1;
+        }
+        return this->native_minimum_zoom - 1;
+    }
+
     bool operator==(const MapGlobeTerrainLevels &other) const
     {
         return this->dataset == other.dataset && this->minimum_zoom == other.minimum_zoom
