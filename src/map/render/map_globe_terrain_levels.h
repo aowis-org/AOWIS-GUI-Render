@@ -6,9 +6,10 @@
 #include <QString>
 #include <QtGlobal>
 
-// Lowest imagery/DEM zoom at which the Globe draws relief at all; coarser
-// tiles lie on the ellipsoid.
-inline constexpr int MapGlobeTerrainReliefMinimumZoom = 8;
+// The service catalog decides actual coverage. Zooms 0–7 can come from a
+// separately provisioned visual overview. Preserve the previous detail floor
+// for imagery >= 8, so enabling the overview cannot reduce local DEM detail.
+inline constexpr int MapGlobeTerrainReliefMinimumZoom = 0;
 
 // Coarsest DEM level reduction offered by the "terrain detail reduction"
 // setting: each level halves the terrain resolution below the imagery.
@@ -41,6 +42,8 @@ struct MapGlobeTerrainLevels
     // Lowest DEM zoom drawn: MapGlobeTerrainReliefMinimumZoom or the
     // dataset's minimum zoom, whichever is higher.
     int minimum_zoom = MapGlobeTerrainReliefMinimumZoom;
+    // Separate native floor when the catalog offers an overview.
+    int native_minimum_zoom = -1;
     // The dataset's native detail (its maximum zoom). Finer imagery tiles
     // subdivide the DEM tile of this zoom: the terrain is never drawn finer
     // than the source provides.
@@ -65,12 +68,17 @@ struct MapGlobeTerrainLevels
     {
         if (!this->reliefAtImageryZoom(imagery_zoom))
             return -1;
-        return qBound(this->minimum_zoom, imagery_zoom - this->detail_reduction, this->maximum_zoom);
+        const int floor = this->native_minimum_zoom >= this->minimum_zoom
+            && this->native_minimum_zoom <= this->maximum_zoom
+            && imagery_zoom >= this->native_minimum_zoom
+            ? this->native_minimum_zoom : this->minimum_zoom;
+        return qBound(floor, imagery_zoom - this->detail_reduction, this->maximum_zoom);
     }
 
     bool operator==(const MapGlobeTerrainLevels &other) const
     {
         return this->dataset == other.dataset && this->minimum_zoom == other.minimum_zoom
+            && this->native_minimum_zoom == other.native_minimum_zoom
             && this->maximum_zoom == other.maximum_zoom
             && this->detail_reduction == other.detail_reduction;
     }

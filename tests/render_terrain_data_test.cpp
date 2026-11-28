@@ -225,6 +225,15 @@ void testDatasetCatalog()
     expectTrue(info != nullptr && info->minimum_zoom == 8 && info->maximum_zoom == 14
                    && info->vertical_datum == MapTerrainVerticalDatum::Egm2008,
                "the catalog entry carries range and datum");
+    QByteArray overview_json = json;
+    overview_json.replace("\"minimum_zoom\":8,\"maximum_zoom\":14", "\"minimum_zoom\":0,\"maximum_zoom\":14,\"native_minimum_zoom\":8");
+    const std::optional<MapTerrainDatasetCatalog> overview = decodeMapTerrainDatasetCatalog(overview_json);
+    const MapTerrainDatasetInfo *overview_info = overview ? overview->find(QStringLiteral("copernicus-glo30")) : nullptr;
+    expectTrue(overview_info != nullptr && overview_info->minimum_zoom == 0 && overview_info->native_minimum_zoom == 8,
+               "visual overview catalog carries separate native floor");
+    overview_json.replace("\"native_minimum_zoom\":8", "\"native_minimum_zoom\":15");
+    const std::optional<MapTerrainDatasetCatalog> invalid = decodeMapTerrainDatasetCatalog(overview_json);
+    expectTrue(invalid.has_value() && invalid->datasets.isEmpty(), "invalid overview floor is rejected");
     expectTrue(!decodeMapTerrainDatasetCatalog(QByteArrayLiteral("[]")).has_value(),
                "a malformed catalog is rejected");
 }

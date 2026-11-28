@@ -179,6 +179,22 @@ void testTerrainLevels()
                "without a source the default detail reduction applies");
     const std::function<int()> zero = []() { return 0; };
     expectTrue(mapGlobeTerrainDetailReduction(zero) == 0, "the injected source is read");
+
+    source.dataset.minimum_zoom = 0;
+    source.dataset.native_minimum_zoom = 8;
+    const MapGlobeTerrainLevels overview = mapGlobeTerrainLevels(&source, 1);
+    expectTrue(overview.minimum_zoom == 0 && overview.reliefAtImageryZoom(0)
+                   && overview.terrainZoomForImageryZoom(0) == 0
+                   && overview.terrainZoomForImageryZoom(7) == 6,
+               "catalog can enable global coarse relief");
+    expectTrue(overview.terrainZoomForImageryZoom(8) == 8
+                   && overview.terrainZoomForImageryZoom(9) == 8
+                   && overview.terrainZoomForImageryZoom(12) == 11,
+               "global overview must not reduce previous native detail");
+    const MapGlobeTerrainLevels coarse = mapGlobeTerrainLevels(&source, 3);
+    expectTrue(coarse.terrainZoomForImageryZoom(8) == 8
+                   && coarse.terrainZoomForImageryZoom(7) == 4,
+               "native detail floor is preserved at larger reductions");
 }
 
 void testTerrainErrorRefinesVisibleLeaf()

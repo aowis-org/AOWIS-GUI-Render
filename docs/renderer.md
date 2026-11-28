@@ -403,8 +403,12 @@ uniforms, the missing-imagery and polar-cap textures and the draw submission;
   tile (`map_globe_terrain_levels.h`). The terrain service's dataset catalog
   (`GET /terrain/v1/datasets`, `MapTerrainRepository::activeDataset()`) gives
   the dataset and its zoom range; nothing is requested before it arrives, and
-  no provider or zoom is hardcoded. A leaf at imagery zoom z draws the DEM tile
-  of zoom `clamp(z - reduction, max(8, minimum_zoom), maximum_zoom)` at its full
+  the catalog determines the lowest available zoom. A leaf at imagery zoom z
+  draws the DEM tile of zoom `clamp(z - reduction, minimum_zoom, maximum_zoom)`.
+  If a catalog advertises `native_minimum_zoom` for a separate coarse visual
+  overview, imagery at or above that floor also clamps the DEM to that floor
+  (so installing the overview cannot reduce existing native terrain resolution).
+  The selected DEM tile is drawn at its full
   resolution, `mapGlobeTerrainCellCount()` = 64 >> (z - DEM zoom) cells, so
   every vertex lies on a DEM sample. `reduction` is the "terrain detail
   reduction" setting (0..3, default 1): 0 draws every sample at the imagery's

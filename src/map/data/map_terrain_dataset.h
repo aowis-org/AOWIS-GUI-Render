@@ -23,6 +23,8 @@ struct MapTerrainDatasetInfo
     // native detail (the renderer never requests finer terrain tiles).
     int minimum_zoom = 0;
     int maximum_zoom = 0;
+    // Levels below this floor are a separate visual overview, if present.
+    int native_minimum_zoom = -1;
 };
 
 struct MapTerrainDatasetCatalog

@@ -3505,6 +3505,7 @@ QJsonObject MapBgfxMapView::globeBenchmarkScene() const
         {"imagery_source_z14", this->map_model->tileSourcePath(14)},
         {"terrain_dataset", levels.dataset}, {"terrain_min_zoom", levels.minimum_zoom},
         {"terrain_max_zoom", levels.maximum_zoom}, {"terrain_reduction", levels.detail_reduction},
+        {"terrain_native_min_zoom", levels.native_minimum_zoom},
         {"hillshade", terrainHillshadeVisible()}, {"map_visible", mapTilesVisible()},
         {"wireframe", terrainWireframeVisible()},
         {"network_visible", this->distribution_network_visible},

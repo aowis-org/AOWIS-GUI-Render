@@ -172,6 +172,7 @@ MapGlobeTerrainLevels mapGlobeTerrainLevels(const MapTerrainTileSource *terrain_
     levels.dataset = dataset->dataset;
     levels.minimum_zoom = qMax(GlobeTerrainReliefMinimumZoom, dataset->minimum_zoom);
     levels.maximum_zoom = qMin(dataset->maximum_zoom, GlobeImageryMaxZoom);
+    levels.native_minimum_zoom = dataset->native_minimum_zoom;
     return levels;
 }
 

@@ -96,16 +96,22 @@ std::optional<MapTerrainDatasetCatalog> decodeMapTerrainDatasetCatalog(
             integerValue(entry.value(QStringLiteral("minimum_zoom")));
         const std::optional<int> maximum_zoom =
             integerValue(entry.value(QStringLiteral("maximum_zoom")));
+        const bool has_native_minimum = entry.contains(QStringLiteral("native_minimum_zoom"));
+        const std::optional<int> native_minimum_zoom =
+            integerValue(entry.value(QStringLiteral("native_minimum_zoom")));
         const std::optional<int> grid_size =
             integerValue(entry.value(QStringLiteral("tile_grid_size")));
 
-        // The renderer reads only v1 65x65 tiles; another grid needs another
+        // The renderer reads only v2 65x65 tiles; another grid needs another
         // decoder, so such a dataset is skipped rather than misread.
         if (!isValidMapTerrainDatasetId(info.dataset) || !datum.has_value()
             || !std::isfinite(info.nominal_resolution_m) || info.nominal_resolution_m < 0.0
             || !minimum_zoom.has_value() || !maximum_zoom.has_value()
             || minimum_zoom.value() < 0 || maximum_zoom.value() > MapTerrainTileMaximumZoom
             || minimum_zoom.value() > maximum_zoom.value()
+            || (has_native_minimum && (!native_minimum_zoom.has_value()
+                || native_minimum_zoom.value() < minimum_zoom.value()
+                || native_minimum_zoom.value() > maximum_zoom.value()))
             || grid_size.value_or(-1) != MapTerrainTileGridSize)
         {
             setError(error_message,
@@ -117,6 +123,7 @@ std::optional<MapTerrainDatasetCatalog> decodeMapTerrainDatasetCatalog(
         info.vertical_datum = datum.value();
         info.minimum_zoom = minimum_zoom.value();
         info.maximum_zoom = maximum_zoom.value();
+        info.native_minimum_zoom = native_minimum_zoom.value_or(-1);
         catalog.datasets.append(info);
     }
 
