@@ -395,7 +395,6 @@ void MapBgfxMapView::createNativeWindow()
     this->native_window->setSurfaceType(QSurface::OpenGLSurface);
 #endif
 }
-#endif
 
 bool MapBgfxMapView::focusLossIsInternalPointerRouting() const
 {
@@ -436,6 +435,7 @@ bool MapBgfxMapView::focusLossIsInternalPointerRouting() const
                 << "focus window" << focus_window;
     return internal;
 }
+#endif
 
 MapBgfxMapView::~MapBgfxMapView()
 {
