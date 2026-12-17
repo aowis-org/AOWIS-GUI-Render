@@ -350,7 +350,7 @@ endif()
 # (aowis/model/gis.h); GeographicLib stays an implementation detail. Host
 # targets are reused when present, see cmake/aowis_render_dependencies.cmake.
 option(AOWIS_RENDER_BUILD_GEO
-    "Build the geodesy library (Qt6 Gui, GeographicLib, AOWIS-SERVER-MODEL)"
+    "Build the geodesy library (Qt6 Gui, GeographicLib, AOWIS-MODEL)"
     ${AOWIS_RENDER_BUILD_MAP_CORE})
 # The terrain service's normalized DEM tile and dataset-catalog formats,
 # decoded identically by every host. Transport stays with the host.

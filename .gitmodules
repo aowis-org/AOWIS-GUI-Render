@@ -11,5 +11,5 @@
 	path = external/GeographicLib
 	url = https://github.com/geographiclib/geographiclib.git
 [submodule "external/AOWIS-SERVER-MODEL"]
-	path = external/AOWIS-SERVER-MODEL
+	path = external/AOWIS-MODEL
 	url = https://github.com/aowis-org/AOWIS-SERVER-MODEL.git

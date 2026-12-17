@@ -1,15 +1,30 @@
 # Geodesy and MODEL dependencies of the Render geo / terrain-data targets.
 #
 # Same rule as bgfx: exactly one copy of each library per process. A host
-# (GUI, Mobile) that already added GeographicLib or AOWIS-SERVER-MODEL keeps
+# (GUI, Mobile) that already added GeographicLib or AOWIS-MODEL keeps
 # ownership, and Render links the host's targets. Only a standalone Render
 # checkout, or a host without its own copy, builds Render's pinned
 # submodules. Nothing is fetched during configure.
 
 set(AOWIS_RENDER_GEOGRAPHICLIB_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/external/GeographicLib"
     CACHE PATH "Pinned GeographicLib checkout, used only when no GeographicLib_STATIC target exists")
-set(AOWIS_RENDER_MODEL_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/external/AOWIS-SERVER-MODEL"
-    CACHE PATH "Pinned AOWIS-SERVER-MODEL checkout, used only when no AOWIS::Model target exists")
+set(_aowis_render_model_default "${CMAKE_CURRENT_SOURCE_DIR}/external/AOWIS-MODEL")
+set(_aowis_render_model_description
+    "Pinned AOWIS-MODEL checkout, used only when no AOWIS::Model target exists")
+# Update a cache from the repository rename, but preserve explicit external
+# model source overrides and do not touch the host's AOWIS::Model target.
+if(DEFINED CACHE{AOWIS_RENDER_MODEL_SOURCE_DIR} AND
+   "${AOWIS_RENDER_MODEL_SOURCE_DIR}" STREQUAL
+       "${CMAKE_CURRENT_SOURCE_DIR}/external/AOWIS-SERVER-MODEL" AND
+   "$CACHE{AOWIS_RENDER_MODEL_SOURCE_DIR}" STREQUAL
+       "${CMAKE_CURRENT_SOURCE_DIR}/external/AOWIS-SERVER-MODEL")
+    set(AOWIS_RENDER_MODEL_SOURCE_DIR "${_aowis_render_model_default}"
+        CACHE PATH "${_aowis_render_model_description}" FORCE)
+endif()
+set(AOWIS_RENDER_MODEL_SOURCE_DIR "${_aowis_render_model_default}"
+    CACHE PATH "${_aowis_render_model_description}")
+unset(_aowis_render_model_default)
+unset(_aowis_render_model_description)
 
 # A function scope keeps GeographicLib's build switches away from the host:
 # CMP0077 (GeographicLib requires CMake 3.17) lets these normal variables
@@ -58,12 +73,12 @@ endfunction()
 if(NOT TARGET AOWIS::Model)
     if(NOT EXISTS "${AOWIS_RENDER_MODEL_SOURCE_DIR}/CMakeLists.txt")
         message(FATAL_ERROR
-            "AOWIS-SERVER-MODEL is missing at ${AOWIS_RENDER_MODEL_SOURCE_DIR}.\n"
-            "Run ./git_submodule_init.sh, or add AOWIS-SERVER-MODEL in the host "
+            "AOWIS-MODEL is missing at ${AOWIS_RENDER_MODEL_SOURCE_DIR}.\n"
+            "Run ./git_submodule_init.sh, or add AOWIS-MODEL in the host "
             "before AOWIS-GUI-Render.")
     endif()
     aowis_render_add_model()
 endif()
 if(NOT TARGET AOWIS::Model)
-    message(FATAL_ERROR "AOWIS-SERVER-MODEL did not define AOWIS::Model")
+    message(FATAL_ERROR "AOWIS-MODEL did not define AOWIS::Model")
 endif()

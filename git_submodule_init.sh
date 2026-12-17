@@ -6,7 +6,7 @@ if [[ ! -f "$root/.gitmodules" ]]; then
     printf 'Run: ./tools/bootstrap_vendor_submodules.sh /path/to/AOWIS-SERVER-GUI\n' >&2
     exit 1
 fi
-deps=(bx bimg bgfx GeographicLib AOWIS-SERVER-MODEL)
+deps=(bx bimg bgfx GeographicLib AOWIS-MODEL)
 paths=()
 for dep in "${deps[@]}"; do
     if ! git -C "$root" ls-files --stage -- "external/$dep" | grep -q '^160000 '; then

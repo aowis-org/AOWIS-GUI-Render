@@ -21,7 +21,7 @@ or application settings.
 ## Build on Linux
 
 A fresh clone needs its pinned `bx`, `bimg`, `bgfx`, `GeographicLib` and
-`AOWIS-SERVER-MODEL` submodules:
+`AOWIS-MODEL` submodules:
 
 ```sh
 ./git_submodule_init.sh

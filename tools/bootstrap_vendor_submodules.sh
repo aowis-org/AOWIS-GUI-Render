@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # One-time registration of Render's own pinned vendor gitlinks (bx, bimg,
-# bgfx, GeographicLib, AOWIS-SERVER-MODEL). Copies the exact revisions
+# bgfx, GeographicLib, AOWIS-MODEL). Copies the exact revisions
 # recorded in an existing GUI checkout; subsequent Render builds/clones do
 # not depend on that checkout. Already registered gitlinks are left as they
 # are, so the script also adds dependencies introduced later.
@@ -22,7 +22,7 @@ if [[ "$(git -C "$gui" rev-parse --show-toplevel 2>/dev/null)" != "$gui" ]]; the
     exit 1
 fi
 
-deps=(bx bimg bgfx GeographicLib AOWIS-SERVER-MODEL)
+deps=(bx bimg bgfx GeographicLib AOWIS-MODEL)
 
 # Check all vendor gitlinks before modifying anything.
 declare -A revisions=()
@@ -41,7 +41,7 @@ default_url() {
     case "$1" in
         bx|bimg|bgfx) printf 'https://github.com/bkaradzic/%s.git\n' "$1" ;;
         GeographicLib) printf 'https://github.com/geographiclib/geographiclib.git\n' ;;
-        AOWIS-SERVER-MODEL) printf 'https://github.com/aowis-org/AOWIS-SERVER-MODEL.git\n' ;;
+        AOWIS-MODEL) printf 'https://github.com/aowis-org/AOWIS-MODEL.git\n' ;;
     esac
 }
 url_base="${AOWIS_RENDER_VENDOR_URL_BASE:-}"
