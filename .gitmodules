@@ -10,6 +10,6 @@
 [submodule "external/GeographicLib"]
 	path = external/GeographicLib
 	url = https://github.com/geographiclib/geographiclib.git
-[submodule "external/AOWIS-SERVER-MODEL"]
+[submodule "external/AOWIS-MODEL"]
 	path = external/AOWIS-MODEL
-	url = https://github.com/aowis-org/AOWIS-SERVER-MODEL.git
+	url = https://github.com/aowis-org/AOWIS-MODEL.git
