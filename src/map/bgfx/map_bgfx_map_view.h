@@ -206,6 +206,10 @@ public:
     // frame. No independent 3D editing camera or terrain calculation.
     bool globeCoordinateToScreen(const CoordinateWGS84 &coordinate,
                                  QPointF *screen_position) const;
+    // Valid while building the globe overlay. Project a true metre distance
+    // above the exact drawn surface, without the hydraulic network lift.
+    bool globeCoordinateAboveGroundToScreen(const CoordinateWGS84 &coordinate,
+                                            double height_m, QPointF *screen_position) const;
     bool cachedTerrainElevationAtCoordinate(const CoordinateWGS84 &coordinate,
                                             double *elevation_m) const;
     bool globeSurfaceRayHitAtScreen(const QPointF &screen_position,
@@ -642,6 +646,8 @@ private:
     // The projector owns copies of the last drawn camera values, never
     // references to renderGlobeOverlay() stack locals.
     GlobeProjector globe_interaction_projector;
+    // Frame-local, shared by annotations and any terrain-relative overlay.
+    GlobeElevatedProjector globe_height_above_ground_projector;
     bool globe_flat_entity_icons_enabled = false;
     MapBgfxHudTextCache overlay_text_cache{2048};
     MapBgfxHudCanvas overlay_canvas;

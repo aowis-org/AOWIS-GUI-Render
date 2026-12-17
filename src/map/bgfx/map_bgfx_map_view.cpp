@@ -848,6 +848,14 @@ bool MapBgfxMapView::globeCoordinateToScreen(const CoordinateWGS84 &coordinate,
                                              coordinate.latitude_deg, screen_position, nullptr);
 }
 
+bool MapBgfxMapView::globeCoordinateAboveGroundToScreen(const CoordinateWGS84 &coordinate,
+                                                       double height_m, QPointF *screen_position) const
+{
+    return this->globe_height_above_ground_projector
+        && this->globe_height_above_ground_projector(coordinate.longitude_deg,
+            coordinate.latitude_deg, height_m, screen_position, nullptr);
+}
+
 bool MapBgfxMapView::cachedTerrainElevationAtCoordinate(const CoordinateWGS84 &coordinate,
                                                         double *elevation_m) const
 {
@@ -2125,13 +2133,11 @@ void MapBgfxMapView::renderGlobeOverlay(const QSizeF &logical)
         }
         return true;
     };
-    const GlobeProjector projector =
-        [this, ray_start_height_m, vertical_exaggeration, project_at_height](
-            double longitude_deg, double latitude_deg,
-            QPointF *screen_position, double *distance_m) -> bool
+    // Both the draped and raised overlay use this exact same cached height.
+    const auto ground_height_at =
+        [this, ray_start_height_m, vertical_exaggeration](
+            double longitude_deg, double latitude_deg) -> double
     {
-        if (!std::isfinite(longitude_deg) || !std::isfinite(latitude_deg))
-            return false;
         const MapGlobeSurfacePreparation &preparation = this->globe_surface->preparation();
         const MapGlobeTerrainNavigation &navigation = this->terrain_navigation;
         // On the surface as drawn: the relief (vertical exaggeration
@@ -2176,10 +2182,29 @@ void MapBgfxMapView::renderGlobeOverlay(const QSizeF &logical)
             *sampled_height_m = elevation_m * vertical_exaggeration;
             return std::isfinite(*sampled_height_m);
         });
-        if (!height_known)
-            height_m = 0.0; // the drawn surface is the ellipsoid without relief
-        return project_at_height(longitude_deg, latitude_deg, height_m,
-                                 screen_position, distance_m);
+        return height_known ? height_m : 0.0; // ellipsoid without relief
+    };
+    const GlobeProjector projector =
+        [ground_height_at, project_at_height](double longitude_deg, double latitude_deg,
+                                              QPointF *screen_position, double *distance_m) -> bool
+    {
+        if (!std::isfinite(longitude_deg) || !std::isfinite(latitude_deg))
+            return false;
+        return project_at_height(longitude_deg, latitude_deg,
+            ground_height_at(longitude_deg, latitude_deg), screen_position, distance_m);
+    };
+    this->globe_height_above_ground_projector =
+        [ground_height_at, project_at_height](double longitude_deg, double latitude_deg,
+            double height_m, QPointF *screen_position, double *distance_m) -> bool
+    {
+        if (!std::isfinite(longitude_deg) || !std::isfinite(latitude_deg)
+            || !std::isfinite(height_m) || height_m < 0.0)
+            return false;
+        // A flag is presentation geometry, not hydraulic elevation. Its
+        // physical metre length stays independent of network lift and terrain
+        // exaggeration; its base follows the exaggerated drawn surface.
+        return project_at_height(longitude_deg, latitude_deg,
+            ground_height_at(longitude_deg, latitude_deg) + height_m, screen_position, distance_m);
     };
     const MapGlobeVerticalTransform vertical_transform(
         vertical_exaggeration, this->map_model->view3dNetworkGroundOffsetM());
@@ -2236,6 +2261,7 @@ void MapBgfxMapView::renderGlobeOverlay(const QSizeF &logical)
     MapBgfxOverlayGlyphs glyphs = beginOverlayGlyphs();
     this->globe_overlay_builder(&this->overlay_canvas, &this->overlay_text_cache, &glyphs,
                                 projector, elevated_projector, logical, frustum);
+    this->globe_height_above_ground_projector = {};
     MapRenderDiagnostics::add(MapRenderDiagnostics::Counter::GlobeTerrainHeightCacheHit,
                               quint64(this->globe_overlay_height_cache.hits() - cache_hits_before));
     MapRenderDiagnostics::add(MapRenderDiagnostics::Counter::GlobeTerrainHeightSample,
