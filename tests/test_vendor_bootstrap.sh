@@ -52,11 +52,21 @@ while read -r dep pin; do
     [[ "$(git -C "$tmp/render/external/$dep" rev-parse HEAD)" == "$pin" ]]
 done < "$tmp/pins"
 
+# Jolt is owned by Render, not copied from the GUI. Use a local fixture.
+mkdir -p "$tmp/work/JoltPhysics"
+git -C "$tmp/work/JoltPhysics" init -q
+printf 'jolt-pin\n' > "$tmp/work/JoltPhysics/version"
+git -C "$tmp/work/JoltPhysics" add version
+git -C "$tmp/work/JoltPhysics" commit -qm pinned
+git -C "$tmp/render" -c protocol.file.allow=always submodule add -q \
+    "file://$tmp/work/JoltPhysics" external/JoltPhysics
+jolt_pin="$(git -C "$tmp/render/external/JoltPhysics" rev-parse HEAD)"
+printf 'JoltPhysics %s\n' "$jolt_pin" >> "$tmp/pins"
 # Once committed, a fresh Render checkout must restore its own dependencies
 # without reference to the GUI checkout.
 git -C "$tmp/render" commit -qm 'Pin Render vendors'
 git -c protocol.file.allow=always clone -q "$tmp/render" "$tmp/render-clone"
-(cd "$tmp/render-clone" && git -c protocol.file.allow=always submodule update --init --recursive -q)
+GIT_ALLOW_PROTOCOL=file "$tmp/render-clone/git_submodule_init.sh"
 while read -r dep pin; do
     [[ "$(git -C "$tmp/render-clone/external/$dep" rev-parse HEAD)" == "$pin" ]]
 done < "$tmp/pins"

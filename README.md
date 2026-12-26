@@ -20,8 +20,8 @@ or application settings.
 
 ## Build on Linux
 
-A fresh clone needs its pinned `bx`, `bimg`, `bgfx`, `GeographicLib` and
-`AOWIS-MODEL` submodules:
+A fresh clone needs its pinned `bx`, `bimg`, `bgfx`, `GeographicLib`,
+`AOWIS-MODEL` and `JoltPhysics` (v5.7.0) submodules:
 
 ```sh
 ./git_submodule_init.sh
@@ -50,7 +50,10 @@ committed, so a normal build needs no shader compiler.
 No dependency is fetched during configuration. `tools/bootstrap_vendor_submodules.sh`
 registers missing vendor gitlinks from a GUI checkout
 (`./tools/bootstrap_vendor_submodules.sh ../AOWIS-SERVER-GUI`); ordinary clones
-and builds never run it.
+and builds never run it. JoltPhysics is pinned independently in Render and
+is initialized by `git_submodule_init.sh`; it is not copied from a host.
+Hosts can initialize nested dependencies with `git submodule update --init --recursive`.
+Source snapshot ZIPs omit vendor submodule contents. Jolt is not linked yet.
 
 ## Libraries
 

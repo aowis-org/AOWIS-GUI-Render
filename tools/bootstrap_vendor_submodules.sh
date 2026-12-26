@@ -5,7 +5,8 @@ set -euo pipefail
 # bgfx, GeographicLib, AOWIS-MODEL). Copies the exact revisions
 # recorded in an existing GUI checkout; subsequent Render builds/clones do
 # not depend on that checkout. Already registered gitlinks are left as they
-# are, so the script also adds dependencies introduced later.
+# are. Render-owned dependencies such as JoltPhysics are registered separately
+# in Render and are not copied from the GUI checkout.
 if (( $# != 1 )); then
     printf 'Usage: %s /path/to/AOWIS-SERVER-GUI\n' "${0##*/}" >&2
     exit 2
