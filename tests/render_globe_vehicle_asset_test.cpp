@@ -110,6 +110,12 @@ int main(int argc, char **argv)
     reject(makeGlb(malformed,bin),"accessor outside view");
     malformed=root; QJsonArray nodes=root.value("nodes").toArray(); QJsonObject child=nodes.at(1).toObject(); child.insert("children",QJsonArray{0}); nodes[1]=child; malformed.insert("nodes",nodes);
     reject(makeGlb(malformed,bin),"cyclic node hierarchy");
+    malformed=root; nodes=root.value("nodes").toArray();
+    QJsonObject parent=nodes.at(0).toObject(); parent.insert("children",QJsonArray{1,1}); nodes[0]=parent;
+    malformed.insert("nodes",nodes);
+    reject(makeGlb(malformed,bin),"duplicate node reference");
+    bad=bin; bad[0]=char(0); bad[1]=char(0); bad[2]=char(0x80); bad[3]=char(0x7f);
+    reject(makeGlb(root,bad),"infinite vertex position");
     expect(load(valid),"reload after failure"); expect(error.isEmpty(),"reload clears error");
     return failures ? 1 : 0;
 }

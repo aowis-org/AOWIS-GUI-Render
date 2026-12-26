@@ -2084,10 +2084,14 @@ void MapBgfxMapView::renderGlobe(const QSizeF &logical, bool camera_moving)
             this->vehicle_upload_attempted = true;
             MapGlobeVehicleAsset asset;
             QString error;
-            this->vehicle_ready = mapGlobeLoadVehicleAsset(QStringLiteral(":/vehicles/sherp.glb"), asset, error)
-                && this->vehicle_gpu.upload(asset);
-            if (!this->vehicle_ready)
-                qWarning() << "SHERP vehicle upload failed" << error;
+            if (!mapGlobeLoadVehicleAsset(QStringLiteral(":/vehicles/sherp.glb"), asset, error))
+                qWarning() << "SHERP vehicle asset loading failed:" << error;
+            else
+            {
+                this->vehicle_ready = this->vehicle_gpu.upload(asset);
+                if (!this->vehicle_ready)
+                    qWarning() << "SHERP vehicle GPU upload failed";
+            }
         }
         if (this->vehicle_ready)
         {

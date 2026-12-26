@@ -91,6 +91,12 @@ bool mapGlobeLoadVehicleAsset(const QString &path, MapGlobeVehicleAsset &asset, 
                 const char *v=pos.data+i*pos.stride, *n=norm.data+i*norm.stride;
                 MapGlobeVehicleVertex vertex{QVector3D(f32(v),f32(v+4),f32(v+8)),QVector3D(f32(n),f32(n+4),f32(n+8)),{}};
                 if(hasUv) { const char *u=uv.data+i*uv.stride; vertex.uv=QVector2D(f32(u),f32(u+4)); }
+                const auto finite3 = [](const QVector3D &value) {
+                    return std::isfinite(value.x()) && std::isfinite(value.y()) && std::isfinite(value.z());
+                };
+                if (!finite3(vertex.position) || !finite3(vertex.normal)
+                    || !std::isfinite(vertex.uv.x()) || !std::isfinite(vertex.uv.y()))
+                    return fail(QStringLiteral("Non-finite vehicle vertex"));
                 primitive.vertices.append(vertex);
             }
             if(p.contains("indices")) {
@@ -103,10 +109,10 @@ bool mapGlobeLoadVehicleAsset(const QString &path, MapGlobeVehicleAsset &asset, 
         result.meshes.append(std::move(primitives));
     }
     const QJsonArray nodes=root.value("nodes").toArray(), scenes=root.value("scenes").toArray();
-    QVector<bool> active(nodes.size(),false);
+    QVector<bool> visited(nodes.size(),false);
     std::function<bool(int,const QMatrix4x4 &,int)> visit = [&](int i,const QMatrix4x4 &parent,int depth) {
-        if(i<0 || i>=nodes.size() || active.at(i) || depth>256) return false;
-        active[i]=true; const QJsonObject n=nodes.at(i).toObject(); QMatrix4x4 local;
+        if(i<0 || i>=nodes.size() || visited.at(i) || depth>256) return false;
+        visited[i]=true; const QJsonObject n=nodes.at(i).toObject(); QMatrix4x4 local;
         const QJsonArray matrix=n.value("matrix").toArray(), t=n.value("translation").toArray(), r=n.value("rotation").toArray(), s=n.value("scale").toArray();
         if(matrix.size()==16) { for(int col=0;col<4;++col) for(int row=0;row<4;++row) local(row,col)=matrix.at(col*4+row).toDouble(); }
         else { if(t.size()==3) local.translate(t.at(0).toDouble(),t.at(1).toDouble(),t.at(2).toDouble()); if(r.size()==4) local.rotate(QQuaternion(r.at(3).toDouble(),r.at(0).toDouble(),r.at(1).toDouble(),r.at(2).toDouble())); if(s.size()==3) local.scale(s.at(0).toDouble(),s.at(1).toDouble(),s.at(2).toDouble()); }
@@ -114,7 +120,7 @@ bool mapGlobeLoadVehicleAsset(const QString &path, MapGlobeVehicleAsset &asset, 
         if(mesh < -1 || mesh>=result.meshes.size()) return false;
         result.nodes.append(MapGlobeVehicleNode{n.value("name").toString(),mesh,world});
         for(const QJsonValue &child:n.value("children").toArray()) if(!visit(child.toInt(-1),world,depth+1)) return false;
-        active[i]=false; return true;
+        return true;
     };
     const int scene=root.value("scene").toInt(0);
     if(scene<0 || scene>=scenes.size()) return fail(QStringLiteral("Invalid scene"));
