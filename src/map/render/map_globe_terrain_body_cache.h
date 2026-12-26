@@ -1,0 +1,94 @@
+#ifndef MAP_GLOBE_TERRAIN_BODY_CACHE_H
+#define MAP_GLOBE_TERRAIN_BODY_CACHE_H
+
+#include "map/render/map_globe_collision_mesh.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <unordered_map>
+
+// Body lifetime reconciliation without any Qt or Jolt implementation
+// dependency. The caller supplies unique tile keys in nearest-first order.
+// A zero body records a failed build for that revision (no retry loop).
+class MapGlobeTerrainBodyCache
+{
+public:
+    struct Tile
+    {
+        std::uint64_t key;
+        std::uint64_t revision;
+        std::size_t source_index;
+    };
+
+    static constexpr std::size_t MaximumBodies = 64;
+    static constexpr std::size_t BuildBudget = 8;
+
+    // WorldLike exposes World::addTerrainMesh/remove; meshFor supplies the
+    // current geometry by source_index. True means budget-deferred work,
+    // not a permanently invalid mesh. Revisions must never be reused.
+    template <typename WorldLike, typename MeshFor>
+    bool sync(WorldLike &world, std::span<const Tile> desired, MeshFor meshFor)
+    {
+        desired = desired.first(std::min(desired.size(), MaximumBodies));
+        // Remove absent or outdated bodies first. A failed replacement must
+        // not leave stale terrain, and transient duplicates are not created.
+        for (auto it = this->entries.begin(); it != this->entries.end();)
+        {
+            const auto match = std::find_if(desired.begin(), desired.end(),
+                [&](const Tile &tile) { return tile.key == it->first && tile.revision == it->second.revision; });
+            if (match == desired.end())
+            {
+                if (it->second.body != 0)
+                    world.remove(it->second.body);
+                it = this->entries.erase(it);
+            }
+            else
+                ++it;
+        }
+
+        std::size_t builds = 0;
+        bool pending = false;
+        for (const Tile &tile : desired)
+        {
+            if (tile.revision == 0 || this->entries.contains(tile.key))
+                continue;
+            if (builds == BuildBudget)
+            {
+                pending = true;
+                continue;
+            }
+            ++builds;
+            const auto mesh = meshFor(tile.source_index);
+            const auto body = mesh ? world.addTerrainMesh(mesh->origin, mesh->vertices, mesh->indices) : 0;
+            this->entries.emplace(tile.key, Entry{tile.revision, body});
+        }
+        return pending;
+    }
+
+    template <typename WorldLike>
+    void clear(WorldLike &world)
+    {
+        for (const auto &entry : this->entries)
+            if (entry.second.body != 0)
+                world.remove(entry.second.body);
+        this->entries.clear();
+    }
+
+    std::size_t bodyCount() const
+    {
+        return std::count_if(this->entries.begin(), this->entries.end(),
+            [](const auto &entry) { return entry.second.body != 0; });
+    }
+
+private:
+    struct Entry
+    {
+        std::uint64_t revision;
+        aowis::physics::World::Body body;
+    };
+    std::unordered_map<std::uint64_t, Entry> entries;
+};
+
+#endif // MAP_GLOBE_TERRAIN_BODY_CACHE_H

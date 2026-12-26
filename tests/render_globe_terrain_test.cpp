@@ -579,7 +579,14 @@ void testAdaptiveTerrainWorkerTopology()
     expectTrue(tile.surfaceIndexCount() == adaptive.adaptive_surface_index_count,
         "retained tile exposes adaptive surface range");
     MapGlobeSurfacePreparation preparation(nullptr);
+    tile.collision_revision = 777;
     preparation.restoreRegularTopology(&tile);
+    expectTrue(tile.collision_revision != 0 && tile.collision_revision != 777,
+               "adaptive fallback invalidates the collision body revision");
+    const quint64 regular_revision = tile.collision_revision;
+    preparation.restoreRegularTopology(&tile);
+    expectTrue(tile.collision_revision == regular_revision,
+               "already regular topology retains its collision body revision");
     expectTrue(tile.adaptive_indices.isEmpty() && tile.adaptive_index_revision == 0
         && tile.index_count == mapGlobeTileIndexCount(64)
         && tile.surfaceIndexCount() == mapGlobeTileGridIndexCount(64),

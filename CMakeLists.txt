@@ -150,6 +150,11 @@ if(AOWIS_RENDER_BUILD_GEOMETRY_TESTS)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/mock_qt")
     add_test(NAME aowis-render-globe-collision-mesh COMMAND aowis-render-globe-collision-mesh-tests)
     set_tests_properties(aowis-render-globe-collision-mesh PROPERTIES LABELS "aowis;geometry")
+    add_executable(aowis-render-globe-terrain-body-cache-tests
+        tests/render_globe_terrain_body_cache_test.cpp)
+    target_link_libraries(aowis-render-globe-terrain-body-cache-tests PRIVATE AOWIS::RenderGeometry)
+    add_test(NAME aowis-render-globe-terrain-body-cache COMMAND aowis-render-globe-terrain-body-cache-tests)
+    set_tests_properties(aowis-render-globe-terrain-body-cache PROPERTIES LABELS "aowis;geometry")
     add_executable(aowis-render-globe-tile-index-pool-mock-tests
         src/map/bgfx/map_bgfx_globe_tile_index_pool.cpp
         src/map/render/map_globe_tile_topology.cpp
@@ -610,6 +615,9 @@ if(AOWIS_RENDER_BUILD_GLOBE_TERRAIN)
         src/map/render/map_globe_surface_scene.h
         src/map/render/map_globe_surface_scene.cpp
         src/map/render/map_globe_collision_mesh.h
+        src/map/render/map_globe_terrain_body_cache.h
+        src/map/render/map_globe_terrain_physics.h
+        src/map/render/map_globe_terrain_physics.cpp
         src/map/render/map_globe_surface_preparation.h
         src/map/render/map_globe_surface_preparation.cpp
         src/map/render/map_terrain_mesh_scheduler.h
@@ -622,6 +630,10 @@ if(AOWIS_RENDER_BUILD_GLOBE_TERRAIN)
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src>)
     target_link_libraries(aowis-render-globe-terrain PUBLIC
         Qt6::Core Qt6::Gui AOWIS::RenderView AOWIS::RenderTerrainData AOWIS::RenderGlobe)
+    if(AOWIS_RENDER_BUILD_PHYSICS)
+        target_compile_definitions(aowis-render-globe-terrain PRIVATE AOWIS_RENDER_HAS_PHYSICS)
+        target_link_libraries(aowis-render-globe-terrain PRIVATE AOWIS::RenderPhysics)
+    endif()
 
     if(AOWIS_RENDER_BUILD_GEOMETRY_TESTS AND NOT CMAKE_CROSSCOMPILING)
         add_executable(aowis-render-benchmark-adaptive-terrain tools/benchmark_adaptive_terrain.cpp)
@@ -634,6 +646,13 @@ if(AOWIS_RENDER_BUILD_GLOBE_TERRAIN)
         add_test(NAME aowis-render-globe-terrain COMMAND aowis-render-globe-terrain-tests)
         set_tests_properties(aowis-render-globe-terrain PROPERTIES
             LABELS "aowis;integration" ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+        if(AOWIS_RENDER_BUILD_PHYSICS)
+            add_executable(aowis-render-globe-terrain-physics-tests tests/render_globe_terrain_physics_test.cpp)
+            target_link_libraries(aowis-render-globe-terrain-physics-tests PRIVATE AOWIS::RenderGlobeTerrain)
+            add_test(NAME aowis-render-globe-terrain-physics COMMAND aowis-render-globe-terrain-physics-tests)
+            set_tests_properties(aowis-render-globe-terrain-physics PROPERTIES
+                LABELS "aowis;physics;integration" ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30)
+        endif()
     endif()
 endif()
 

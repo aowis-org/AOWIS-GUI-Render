@@ -1129,6 +1129,7 @@ void MapBgfxMapView::synchronizeHighlights()
 
 void MapBgfxMapView::releaseGpuResources()
 {
+    this->terrain_physics.reset();
     this->globe_interaction_projector = GlobeProjector();
     this->entity_style.release();
     this->vehicle_gpu.clear();
@@ -2062,6 +2063,19 @@ void MapBgfxMapView::renderGlobe(const QSizeF &logical, bool camera_moving)
     // The atlas' frame (LRU, budget trim) advances in either mode.
     this->imagery_gpu.endFrame();
     this->globe_pending = result.pending;
+    // The surface has resolved its final CPU topology (including fallback).
+    // Only walking sessions retain physics terrain; no dynamics yet.
+    const std::optional<MapGlobeEyePose> &walking_pose = this->map_model->globeEyePose();
+    if (walking_pose && walking_pose->ground_walk)
+    {
+        const bool collision_pending = this->terrain_physics.sync(
+            this->globe_surface->preparation(), *walking_pose);
+        this->globe_pending = this->globe_pending || collision_pending;
+        if (collision_pending)
+            requestRedraw();
+    }
+    else
+        this->terrain_physics.reset();
     this->imagery_quad_count = result.tiles_drawn;
     // The network on top of the terrain, in the same view (its depth
     // tests run against the terrain's depth).
@@ -2592,6 +2606,7 @@ void MapBgfxMapView::beginInitialization()
 
 void MapBgfxMapView::handleHostHidden()
 {
+    this->terrain_physics.reset();
     finishGlobeBenchmark(QStringLiteral("map hidden"));
     stopFrameLoop();
 #if defined(Q_OS_LINUX) && !defined(Q_OS_WASM)
@@ -3150,6 +3165,7 @@ void MapBgfxMapView::renderFrameAt(double elapsed_seconds)
     ++this->frame_callback_count;
     if (!this->initialized || !this->host->mapViewVisible())
     {
+        this->terrain_physics.reset();
         finishGlobeBenchmark(QStringLiteral("map no longer visible"));
         return;
     }
@@ -3180,6 +3196,9 @@ void MapBgfxMapView::renderFrameAt(double elapsed_seconds)
     const bool size_changed = pixels != this->presented_pixels
         || logical != this->presented_logical;
     const bool globe_shown = this->globe_ready && this->camera_state.mode == MapViewMode::Globe;
+    const std::optional<MapGlobeEyePose> &walking_pose = this->map_model->globeEyePose();
+    if (!globe_shown || panoramaShown() || !walking_pose || !walking_pose->ground_walk)
+        this->terrain_physics.reset();
     updateGlobeBenchmark(globe_shown);
 #if defined(Q_OS_LINUX) && !defined(Q_OS_WASM)
     // The diagnostic animates to prove both swapchains present continuously.

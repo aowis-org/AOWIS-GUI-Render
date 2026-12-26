@@ -26,6 +26,7 @@
 #include "map/render/map_globe_benchmark_sequence.h"
 #include "map/render/map_globe_camera.h"
 #include "map/render/map_globe_terrain_navigation.h"
+#include "map/render/map_globe_terrain_physics.h"
 #include "map/render/map_network_render_symbology.h"
 #include "map/render/map_render_types.h"
 #include "map/render/map_retained_network_scene.h"
@@ -619,6 +620,7 @@ private:
     MapTerrainRepository *terrain_repository = nullptr;
     // Terrain-aware navigation over globe_surface's retained DEM meshes.
     MapGlobeTerrainNavigation terrain_navigation;
+    MapGlobeTerrainPhysics terrain_physics;
     // Cache stable drawn-terrain heights, never screen-space icon positions.
     MapBgfxGlobeHeightCache globe_overlay_height_cache;
     // The network on the globe (slice 3); its inputs are applied lazily on

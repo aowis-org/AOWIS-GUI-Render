@@ -56,6 +56,9 @@ struct MapGlobeSurfaceTile
     // Cells per side of the tile's grid; vertex_count and index_count
     // include the skirt below its edges (mapGlobeTileVertexCount()).
     int grid_cell_count = 0;
+    // Unique for each retained collision geometry revision, including vertex
+    // replacements and adaptive-to-regular fallback. Pool moves preserve it.
+    quint64 collision_revision = 0;
     // Immutable topology for the applied mesh, relative to first_vertex.
     // A zero revision identifies the ordinary shared regular grid.
     quint64 adaptive_index_revision = 0;
@@ -282,6 +285,7 @@ private:
 
     std::unique_ptr<MapTerrainMeshScheduler> terrain_mesh_scheduler;
     quint64 next_terrain_mesh_request_id = 1;
+    quint64 next_collision_revision = 1;
     bool reported_orthometric_datum_warning = false;
     bool reported_unusable_datum_warning = false;
 };

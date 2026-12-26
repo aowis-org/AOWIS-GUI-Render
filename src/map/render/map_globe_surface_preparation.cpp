@@ -227,6 +227,8 @@ const QVector<quint16> &MapGlobeSurfaceTile::meshIndices() const
 
 void MapGlobeSurfacePreparation::restoreRegularTopology(MapGlobeSurfaceTile *tile)
 {
+    if (!tile->adaptive_indices.isEmpty())
+        tile->collision_revision = this->next_collision_revision++;
     tile->adaptive_indices.clear();
     tile->adaptive_index_revision = 0;
     tile->adaptive_surface_index_count = 0;
@@ -891,6 +893,7 @@ void MapGlobeSurfacePreparation::rebuildWindow(
         tile.first_vertex = allocateWindowSlot(tile.vertex_count);
         this->buildWindowTileVertices(&tile, tile.grid_cell_count,
                                       mesh_budget.nsecsElapsed() < GlobeWindowMeshBudgetNs);
+        tile.collision_revision = this->next_collision_revision++;
         this->updateTerrainRayBounds(&tile);
         if (!this->window_full_upload)
         {
@@ -1405,6 +1408,7 @@ bool MapGlobeSurfacePreparation::applyReadyTerrainMeshes(
                 tile.adaptive_index_revision = result.request_id;
                 tile.index_count = int(tile.adaptive_indices.size());
             }
+            tile.collision_revision = this->next_collision_revision++;
             this->updateTerrainRayBounds(&tile);
             geometry_changed = true;
             if (vertex_patches != nullptr)
