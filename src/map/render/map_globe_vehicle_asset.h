@@ -1,6 +1,8 @@
 #ifndef MAP_GLOBE_VEHICLE_ASSET_H
 #define MAP_GLOBE_VEHICLE_ASSET_H
 
+#include "map/render/map_globe_vehicle_collision.h"
+
 #include <QImage>
 #include <QMatrix4x4>
 #include <QString>
@@ -40,4 +42,7 @@ struct MapGlobeVehicleAsset {
 // Loads embedded, uncompressed GLB 2.0 triangle meshes. Node transforms are
 // accumulated in asset space; mesh data is shared between node instances.
 bool mapGlobeLoadVehicleAsset(const QString &path, MapGlobeVehicleAsset &asset, QString &error);
+// Exact bounds of the indexed, node-transformed model vertices; unreferenced
+// vertices and non-mesh scene nodes cannot enlarge the collider.
+std::optional<MapGlobeVehicleBounds> mapGlobeVehicleBounds(const MapGlobeVehicleAsset &asset);
 #endif

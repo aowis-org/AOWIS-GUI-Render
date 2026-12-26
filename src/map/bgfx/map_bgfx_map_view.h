@@ -197,7 +197,8 @@ public:
     // Temporary scene vehicles; height is the rendered ellipsoid height in metres.
     bool addSherpVehicle(double longitude_deg, double latitude_deg, double height_m, double heading_deg = 0.0);
     // Spawn on the rendered terrain ahead of the active walking eye.
-    // Returns false if walking is inactive or terrain height is unavailable.
+    // Returns false if walking is inactive, terrain height is unavailable,
+    // or the temporary vehicle inventory is full.
     bool spawnSherpAhead(double distance_m = 8.0);
     void setVehicleMenu(bool open, bool failed)
     {
@@ -629,8 +630,10 @@ private:
     // The network on the globe (slice 3); its inputs are applied lazily on
     // globe frames. Ready: its programs exist on this device. Mutable:
     // hitTest() (const) applies pending inputs before picking (slice 4).
-    struct VehiclePlacement { double longitude, latitude, height, heading; };
-    QVector<VehiclePlacement> vehicles;
+    static constexpr qsizetype MaximumVehicles = 256;
+    QVector<MapGlobeVehiclePlacement> vehicles;
+    std::uint64_t next_vehicle_id = 1;
+    std::optional<MapGlobeVehicleBounds> vehicle_bounds;
     MapBgfxGlobeVehicleGpu vehicle_gpu;
     bool vehicle_upload_attempted = false;
     bool vehicle_ready = false;

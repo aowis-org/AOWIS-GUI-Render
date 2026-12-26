@@ -2,6 +2,7 @@
 #define MAP_GLOBE_TERRAIN_PHYSICS_H
 
 #include "map/render/map_globe_walking.h"
+#include "map/render/map_globe_vehicle_collision.h"
 
 #include <cstddef>
 #include <memory>
@@ -29,6 +30,13 @@ public:
     // retained terrain. No time is accumulated while coverage is incomplete.
     MapGlobeWalkingStep advanceWalking(const MapGlobeSurfacePreparation &surface,
         MapGlobeWalking &walking, double right, double forward, double seconds, bool running);
+    // Reconcile nearby static vehicle bodies in the same world as the
+    // character. Call before movement; a null bounds value removes all
+    // colliders (e.g. asset not rendered). Placement IDs must not be reused.
+    void syncVehicleColliders(std::span<const MapGlobeVehiclePlacement> vehicles,
+        const std::optional<MapGlobeVehicleBounds> &bounds, const MapGlobeEyePose &eye);
+    void clearVehicleColliders();
+    std::size_t vehicleColliderCount() const;
     void reset();
     std::size_t bodyCount() const;
     // True only when the complete reserved footprint has colliders and

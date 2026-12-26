@@ -22,7 +22,8 @@ public:
     ~World();
     World(const World &) = delete;
     World &operator=(const World &) = delete;
-    Body addBox(Vector center, Vector halfExtent, bool dynamic);
+    // Y-axis rotation in right-handed local physics coordinates (radians).
+    Body addBox(Vector center, Vector halfExtent, bool dynamic, double yawRadians = 0.0);
     // Static triangle mesh, local metres relative to origin; winding faces the collidable side.
     Body addTerrainMesh(Vector origin, const std::vector<Vector> &vertices,
                         const std::vector<std::uint32_t> &indices);

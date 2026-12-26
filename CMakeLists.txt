@@ -65,6 +65,10 @@ if(AOWIS_RENDER_BUILD_GEOMETRY_TESTS)
         add_test(NAME aowis-render-${AOWIS_GEOMETRY_TEST}
             COMMAND aowis-render-${AOWIS_GEOMETRY_TEST}-tests)
     endforeach()
+    add_executable(aowis-render-globe-vehicle-collision-tests tests/render_globe_vehicle_collision_test.cpp)
+    target_link_libraries(aowis-render-globe-vehicle-collision-tests PRIVATE AOWIS::RenderGeometry)
+    add_test(NAME aowis-render-globe-vehicle-collision COMMAND aowis-render-globe-vehicle-collision-tests)
+    set_tests_properties(aowis-render-globe-vehicle-collision PROPERTIES LABELS "aowis;geometry")
     add_executable(aowis-render-globe-walking-motion-tests tests/render_globe_walking_motion_test.cpp)
     target_link_libraries(aowis-render-globe-walking-motion-tests PRIVATE AOWIS::RenderGeometry)
     add_test(NAME aowis-render-globe-walking-motion COMMAND aowis-render-globe-walking-motion-tests)
@@ -312,6 +316,7 @@ if(AOWIS_RENDER_BUILD_GLOBE_MODELS)
         src/map/render/map_globe_tank_model.h
         src/map/render/map_globe_tank_model.cpp
         src/map/render/map_globe_reservoir_model.h
+        src/map/render/map_globe_vehicle_collision.h
         src/map/render/map_globe_vehicle_asset.h
         src/map/render/map_globe_vehicle_asset.cpp
         src/map/render/map_globe_reservoir_model.cpp)

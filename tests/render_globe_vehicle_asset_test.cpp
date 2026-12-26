@@ -95,6 +95,25 @@ int main(int argc, char **argv)
     expect(asset.nodes.at(2).transform.map(QVector3D())==QVector3D(10,0,3),"second instance transform");
     expect(asset.materials.at(0).alphaMode==QStringLiteral("BLEND") && asset.materials.at(0).doubleSided && asset.materials.at(0).baseColorImage==0 && asset.materials.at(0).baseColor.w()==0.5f,"material metadata");
     expect(asset.images.at(0).pixelColor(0,0)==QColor(Qt::red),"embedded PNG");
+    const auto bounds = mapGlobeVehicleBounds(asset);
+    expect(bounds.has_value(), "scene has collision bounds");
+    if (bounds)
+    {
+        expect(bounds->minimum.x == 10 && bounds->minimum.y == 0 && bounds->minimum.z == 0,
+               "bounds include accumulated node translations");
+        expect(bounds->maximum.x == 11 && bounds->maximum.y == 3 && bounds->maximum.z == 3,
+               "bounds include both instances");
+    }
+    MapGlobeVehicleAsset extra = asset;
+    MapGlobeVehicleVertex unused;
+    unused.position = QVector3D(1000,1000,1000);
+    extra.meshes[0][0].vertices.append(unused);
+    const auto indexed_bounds = mapGlobeVehicleBounds(extra);
+    expect(indexed_bounds && indexed_bounds->maximum.x == 11,
+           "unreferenced vertex must not enlarge collider");
+    extra.meshes[0][0].indices.append(10000);
+    expect(!mapGlobeVehicleBounds(extra), "invalid index rejected by collision bounds");
+    expect(!mapGlobeVehicleBounds(MapGlobeVehicleAsset{}), "empty scene has no bounds");
     const auto reject = [&](const QByteArray &bytes, const char *message) {
         expect(!load(bytes),message); expect(!error.isEmpty(),"failure diagnostic");
         expect(asset.nodes.size()==3 && asset.meshes.size()==1,"failed load preserves asset");

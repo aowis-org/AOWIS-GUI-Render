@@ -120,10 +120,13 @@ struct World::Impl {
 };
 World::World() : impl(std::make_unique<Impl>()) {}
 World::~World() = default;
-World::Body World::addBox(Vector center, Vector halfExtent, bool dynamic) {
-    if (!valid(center) || !valid(halfExtent) || std::min({halfExtent.x, halfExtent.y, halfExtent.z}) < 0.001) return 0;
+World::Body World::addBox(Vector center, Vector halfExtent, bool dynamic, double yawRadians) {
+    if (!valid(center) || !valid(halfExtent) || !std::isfinite(yawRadians) ||
+        std::min({halfExtent.x, halfExtent.y, halfExtent.z}) < 0.001) return 0;
     const JPH::Vec3 extent(static_cast<float>(halfExtent.x), static_cast<float>(halfExtent.y), static_cast<float>(halfExtent.z));
-    JPH::BodyCreationSettings settings(new JPH::BoxShape(extent, std::min(0.05f, 0.5f * std::min({extent.GetX(), extent.GetY(), extent.GetZ()}))), JPH::RVec3(center.x, center.y, center.z), JPH::Quat::sIdentity(), dynamic ? JPH::EMotionType::Dynamic : JPH::EMotionType::Static, dynamic ? 1 : 0);
+    const JPH::Quat rotation = JPH::Quat::sRotation(JPH::Vec3::sAxisY(),
+        static_cast<float>(std::remainder(yawRadians, 6.2831853071795864769)));
+    JPH::BodyCreationSettings settings(new JPH::BoxShape(extent, std::min(0.05f, 0.5f * std::min({extent.GetX(), extent.GetY(), extent.GetZ()}))), JPH::RVec3(center.x, center.y, center.z), rotation, dynamic ? JPH::EMotionType::Dynamic : JPH::EMotionType::Static, dynamic ? 1 : 0);
     JPH::BodyInterface &interface = this->impl->system.GetBodyInterface();
     const JPH::BodyID id = interface.CreateAndAddBody(settings, dynamic ? JPH::EActivation::Activate : JPH::EActivation::DontActivate);
     if (id.IsInvalid()) return 0;

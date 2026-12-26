@@ -56,6 +56,7 @@ int main() {
     require(!world.setCharacterVelocity(character, {nan,0,0}), "Nonfinite command accepted");
     require(!world.setCharacterVelocity(character, {15,0,15}), "Excessive speed accepted");
     require(!world.advance(-1) && !world.advance(nan), "Invalid time accepted");
+    require(world.addBox({24,5,0}, {1,1,1}, false, nan) == 0, "Invalid rotation accepted");
     require(world.advance(0), "Zero time rejected");
     CharacterState falling = state(world, character);
     require(std::abs(falling.feet.y - 6.0) < 0.001 && falling.ground == CharacterGroundState::InAir,

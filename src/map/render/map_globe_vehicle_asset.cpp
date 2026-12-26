@@ -1,4 +1,5 @@
 #include "map/render/map_globe_vehicle_asset.h"
+#include <algorithm>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -127,4 +128,41 @@ bool mapGlobeLoadVehicleAsset(const QString &path, MapGlobeVehicleAsset &asset, 
     for(const QJsonValue &node:scenes.at(scene).toObject().value("nodes").toArray()) if(!visit(node.toInt(-1),QMatrix4x4(),0)) return fail(QStringLiteral("Invalid node hierarchy"));
     if(result.meshes.isEmpty() || result.nodes.isEmpty()) return fail(QStringLiteral("Empty vehicle scene"));
     asset=std::move(result); error.clear(); return true;
+}
+
+std::optional<MapGlobeVehicleBounds> mapGlobeVehicleBounds(const MapGlobeVehicleAsset &asset)
+{
+    MapGlobeVehicleBounds bounds;
+    bool found = false;
+    for (const MapGlobeVehicleNode &node : asset.nodes)
+    {
+        if (node.mesh < 0)
+            continue;
+        if (node.mesh >= asset.meshes.size())
+            return std::nullopt;
+        for (const MapGlobeVehiclePrimitive &primitive : asset.meshes.at(node.mesh))
+        {
+            for (quint32 index : primitive.indices)
+            {
+                if (index >= static_cast<quint64>(primitive.vertices.size()))
+                    return std::nullopt;
+                const QVector3D p = node.transform.map(primitive.vertices.at(qsizetype(index)).position);
+                if (!std::isfinite(p.x()) || !std::isfinite(p.y()) || !std::isfinite(p.z()))
+                    return std::nullopt;
+                if (!found)
+                {
+                    bounds.minimum = bounds.maximum = {p.x(), p.y(), p.z()};
+                    found = true;
+                    continue;
+                }
+                bounds.minimum.x = std::min(bounds.minimum.x, double(p.x()));
+                bounds.minimum.y = std::min(bounds.minimum.y, double(p.y()));
+                bounds.minimum.z = std::min(bounds.minimum.z, double(p.z()));
+                bounds.maximum.x = std::max(bounds.maximum.x, double(p.x()));
+                bounds.maximum.y = std::max(bounds.maximum.y, double(p.y()));
+                bounds.maximum.z = std::max(bounds.maximum.z, double(p.z()));
+            }
+        }
+    }
+    return found ? std::optional<MapGlobeVehicleBounds>(bounds) : std::nullopt;
 }

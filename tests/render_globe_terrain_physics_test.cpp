@@ -158,13 +158,64 @@ int main()
     CHECK(physics.advanceWalking(surface, walking, 0, 1, 1.0/60.0, true) != Step::Waiting);
     CHECK(distance(before_pause, walking.feetPosition()) < 0.2);
 
+    // A real Jolt body for a spawned vehicle, with heading 90 degrees:
+    // asset length is now along east. The walker must stop at its end.
+    const MapGlobeVehicleBounds bounds{{-0.8,0,-2},{0.8,2.4,2}};
+    const auto before_vehicle = walking.feetPosition();
+    double vehicle_lon = 0.0, vehicle_lat = 0.0;
+    CHECK(GeoWgs84Ellipsoid::offsetGeodetic(walking.longitudeDeg(), walking.latitudeDeg(),
+        5.0, 0.0, &vehicle_lon, &vehicle_lat));
+    double far_lon = 0.0, far_lat = 0.0;
+    CHECK(GeoWgs84Ellipsoid::offsetGeodetic(walking.longitudeDeg(), walking.latitudeDeg(),
+        500.0, 0.0, &far_lon, &far_lat));
+    const std::vector<MapGlobeVehiclePlacement> vehicles{
+        {1, vehicle_lon, vehicle_lat, 0, 90}, {2, far_lon, far_lat, 0, 90}};
+    eye = walking.eyePose();
+    physics.syncVehicleColliders(vehicles, bounds, eye);
+    CHECK(physics.vehicleColliderCount() == 1);
+    // Repeated inventory sync must retain exactly one nearby body.
+    physics.syncVehicleColliders(vehicles, bounds, eye);
+    CHECK(physics.vehicleColliderCount() == 1);
+    // A render-origin rebase drops stale terrain geometry, not the
+    // fixed-world vehicle body. No duplicate is made after rebuilding.
+    model.setGlobeEyePose(eye);
+    CHECK(surface.setRenderOriginEcef({eye.eye.x + 5.0, eye.eye.y, eye.eye.z}));
+    CHECK(!physics.sync(surface, eye) && !physics.coverageReady());
+    CHECK(physics.vehicleColliderCount() == 1);
+    CHECK(surface.prepareVisibleWindow(viewport));
+    CHECK(settle() && physics.coverageReady());
+    physics.syncVehicleColliders(vehicles, bounds, eye);
+    CHECK(physics.vehicleColliderCount() == 1);
+    for (int i = 0; i < 120; ++i)
+        CHECK(physics.advanceWalking(surface, walking, 0, 1, 1.0/60.0, true) != Step::Waiting);
+    const double blocked_distance = distance(before_vehicle, walking.feetPosition());
+    CHECK(blocked_distance > 2.2 && blocked_distance < 2.85);
+    CHECK(std::abs(walking.groundHeightM()) < 0.2);
+
+    // Clearing the placement removes the blocking body before the next step.
+    physics.clearVehicleColliders();
+    CHECK(physics.vehicleColliderCount() == 0);
+    for (int i = 0; i < 90; ++i)
+        CHECK(physics.advanceWalking(surface, walking, 0, 1, 1.0/60.0, true) != Step::Waiting);
+    CHECK(distance(before_vehicle, walking.feetPosition()) > 7.5);
+    // Recreate from geographic placement, then verify walking-session reset.
+    physics.syncVehicleColliders(vehicles, bounds, walking.eyePose());
+    CHECK(physics.vehicleColliderCount() == 1);
+    physics.syncVehicleColliders({}, bounds, walking.eyePose());
+    CHECK(physics.vehicleColliderCount() == 0);
+    physics.syncVehicleColliders(vehicles, bounds, walking.eyePose());
+    CHECK(physics.vehicleColliderCount() == 1);
+
     eye.ground_walk = false;
     CHECK(!physics.sync(surface, eye) && physics.bodyCount() == 0 && !physics.coverageReady());
+    CHECK(physics.vehicleColliderCount() == 0);
     CHECK(physics.advanceWalking(surface, walking, 0, 1, 1.0, false) == Step::Waiting);
     eye.ground_walk = true;
     CHECK(settle() && physics.bodyCount() > 0);
+    physics.syncVehicleColliders(vehicles, bounds, eye);
+    CHECK(physics.vehicleColliderCount() == 1);
     physics.reset();
-    CHECK(physics.bodyCount() == 0 && !physics.coverageReady());
+    CHECK(physics.bodyCount() == 0 && !physics.coverageReady() && physics.vehicleColliderCount() == 0);
 
     // A highly magnified, high-latitude view crossing the date line must
     // retain the whole footprint without overlapping ordinary leaves.

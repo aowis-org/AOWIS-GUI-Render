@@ -12,12 +12,17 @@
 #include <exception>
 #include <QDebug>
 #include <vector>
+#include <unordered_map>
+#include <unordered_set>
 
 namespace
 {
 // Rebuild the local frame after a long walk, preserving the published feet.
 // Other dynamic bodies will need explicit migration in a later step.
 constexpr double PhysicsFrameRadiusM = 2000.0;
+// A margin beyond the reserved 250 m terrain footprint prevents nearby
+// vehicle colliders being created just as the walker reaches them.
+constexpr double VehicleColliderRadiusM = MapGlobeWalkCoverage::RadiusM + 50.0;
 }
 
 struct MapGlobeTerrainPhysics::Impl
@@ -26,6 +31,10 @@ struct MapGlobeTerrainPhysics::Impl
     MapGlobePhysicsFrame frame;
     aowis::physics::World world;
     MapGlobeTerrainBodyCache cache;
+    // Stable placement IDs map to bodies owned by this particular world.
+    // Zero remembers an unsuccessful creation until the vehicle leaves range
+    // or the world is rebuilt, avoiding a warning/retry on every tick.
+    std::unordered_map<std::uint64_t, aowis::physics::World::Body> vehicle_bodies;
     aowis::physics::World::Character character = 0;
     bool check_spawn_height = true;
 };
@@ -247,6 +256,83 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advanceWalking(
     (void)running;
     return MapGlobeWalkingStep::Unavailable;
 #endif
+}
+
+void MapGlobeTerrainPhysics::syncVehicleColliders(
+    std::span<const MapGlobeVehiclePlacement> vehicles,
+    const std::optional<MapGlobeVehicleBounds> &bounds, const MapGlobeEyePose &eye)
+{
+#ifdef AOWIS_RENDER_HAS_PHYSICS
+    if (!this->impl)
+        return;
+    if (!eye.ground_walk || !bounds || vehicles.empty())
+    {
+        clearVehicleColliders();
+        return;
+    }
+
+    const auto player = this->impl->frame.toLocal({eye.eye.x, eye.eye.y, eye.eye.z});
+    std::unordered_set<std::uint64_t> desired;
+    desired.reserve(vehicles.size());
+    for (const MapGlobeVehiclePlacement &vehicle : vehicles)
+    {
+        const auto ecef = GeoWgs84Ellipsoid::geodeticToEcefD(
+            vehicle.longitude, vehicle.latitude, vehicle.height);
+        const auto box = mapGlobeVehicleCollisionBox(this->impl->frame, {ecef.x, ecef.y, ecef.z},
+            vehicle.longitude, vehicle.latitude, vehicle.heading, *bounds);
+        if (!box || std::hypot(box->center.x - player.x, box->center.y - player.y,
+                              box->center.z - player.z) >
+                VehicleColliderRadiusM + std::hypot(box->half_extent.x, box->half_extent.y,
+                                                   box->half_extent.z))
+            continue;
+
+        desired.insert(vehicle.id);
+        if (this->impl->vehicle_bodies.contains(vehicle.id))
+            continue;
+        const auto body = this->impl->world.addBox(box->center, box->half_extent, false, box->yaw_rad);
+        this->impl->vehicle_bodies.emplace(vehicle.id, body);
+        if (body == 0)
+            qWarning() << "SHERP collision body creation failed";
+    }
+
+    for (auto it = this->impl->vehicle_bodies.begin(); it != this->impl->vehicle_bodies.end();)
+    {
+        if (desired.contains(it->first))
+        {
+            ++it;
+            continue;
+        }
+        if (it->second != 0)
+            this->impl->world.remove(it->second);
+        it = this->impl->vehicle_bodies.erase(it);
+    }
+#else
+    (void)vehicles;
+    (void)bounds;
+    (void)eye;
+#endif
+}
+
+void MapGlobeTerrainPhysics::clearVehicleColliders()
+{
+#ifdef AOWIS_RENDER_HAS_PHYSICS
+    if (!this->impl)
+        return;
+    for (const auto &entry : this->impl->vehicle_bodies)
+        if (entry.second != 0)
+            this->impl->world.remove(entry.second);
+    this->impl->vehicle_bodies.clear();
+#endif
+}
+
+std::size_t MapGlobeTerrainPhysics::vehicleColliderCount() const
+{
+#ifdef AOWIS_RENDER_HAS_PHYSICS
+    if (this->impl)
+        return std::count_if(this->impl->vehicle_bodies.begin(), this->impl->vehicle_bodies.end(),
+            [](const auto &entry) { return entry.second != 0; });
+#endif
+    return 0;
 }
 
 void MapGlobeTerrainPhysics::reset()

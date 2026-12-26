@@ -879,6 +879,15 @@ MapGlobeWalkingStep MapBgfxMapView::advanceWalkingPhysics(
         || this->map_model->viewMode() != MapViewMode::Globe
         || !this->map_model->globeEyePose() || !this->map_model->globeEyePose()->ground_walk)
         return MapGlobeWalkingStep::Waiting;
+    // Reconcile before the fixed physics step, including additions from the
+    // spawn HUD since the last frame. Only successfully uploaded assets
+    // can provide colliders, so a failed draw does not create invisible walls.
+    if (this->vehicle_ready && this->globe_network_ready)
+        this->terrain_physics.syncVehicleColliders(
+            std::span(this->vehicles.constData(), std::size_t(this->vehicles.size())),
+            this->vehicle_bounds, *this->map_model->globeEyePose());
+    else
+        this->terrain_physics.clearVehicleColliders();
     return this->terrain_physics.advanceWalking(this->globe_surface->preparation(),
         walking, right, forward, seconds, running);
 }
@@ -1151,6 +1160,7 @@ void MapBgfxMapView::releaseGpuResources()
     this->globe_interaction_projector = GlobeProjector();
     this->entity_style.release();
     this->vehicle_gpu.clear();
+    this->vehicle_bounds.reset();
     this->vehicle_upload_attempted = false;
     this->vehicle_ready = false;
     this->globe_network.release();
@@ -2124,12 +2134,21 @@ void MapBgfxMapView::renderGlobe(const QSizeF &logical, bool camera_moving)
                 this->vehicle_ready = this->vehicle_gpu.upload(asset);
                 if (!this->vehicle_ready)
                     qWarning() << "SHERP vehicle GPU upload failed";
+                else
+                {
+                    this->vehicle_bounds = mapGlobeVehicleBounds(asset);
+                    if (!this->vehicle_bounds || !mapGlobeVehicleHalfExtent(*this->vehicle_bounds))
+                    {
+                        this->vehicle_bounds.reset();
+                        qWarning() << "SHERP vehicle has no valid collision bounds";
+                    }
+                }
             }
         }
         if (this->vehicle_ready)
         {
             const MapBgfxGlobeGpu::Input resources = this->globe_network.vehicleDrawResources();
-            for (const VehiclePlacement &vehicle : this->vehicles)
+            for (const MapGlobeVehiclePlacement &vehicle : this->vehicles)
             {
                 const GeoWgs84Ellipsoid::EcefPositionD origin = GeoWgs84Ellipsoid::geodeticToEcefD(
                     vehicle.longitude, vehicle.latitude, vehicle.height);
@@ -4357,9 +4376,11 @@ bool MapBgfxMapView::addSherpVehicle(double longitude_deg, double latitude_deg, 
 {
     if (!std::isfinite(longitude_deg) || !std::isfinite(latitude_deg) || !std::isfinite(height_m)
         || !std::isfinite(heading_deg) || longitude_deg < -180.0 || longitude_deg > 180.0
-        || latitude_deg < -90.0 || latitude_deg > 90.0)
+        || latitude_deg < -90.0 || latitude_deg > 90.0
+        || this->vehicles.size() >= MaximumVehicles)
         return false;
-    this->vehicles.append(VehiclePlacement{longitude_deg, latitude_deg, height_m, std::fmod(heading_deg, 360.0)});
+    this->vehicles.append(MapGlobeVehiclePlacement{this->next_vehicle_id++, longitude_deg,
+        latitude_deg, height_m, std::fmod(heading_deg, 360.0)});
     requestRedraw();
     return true;
 }
@@ -4393,5 +4414,6 @@ bool MapBgfxMapView::spawnSherpAhead(double distance_m)
 void MapBgfxMapView::clearVehicles()
 {
     this->vehicles.clear();
+    this->terrain_physics.clearVehicleColliders();
     requestRedraw();
 }
