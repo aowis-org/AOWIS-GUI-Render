@@ -704,6 +704,8 @@ if(AOWIS_RENDER_BUILD_MAP_CORE)
         src/map/bgfx/map_bgfx_globe_draw_plan.h
         src/map/bgfx/map_bgfx_globe_gpu.h
         src/map/bgfx/map_bgfx_globe_gpu.cpp
+        src/map/bgfx/map_bgfx_globe_vehicle_gpu.h
+        src/map/bgfx/map_bgfx_globe_vehicle_gpu.cpp
         src/map/bgfx/map_bgfx_globe_tile_index_pool.h
         src/map/bgfx/map_bgfx_globe_tile_index_pool.cpp
         src/map/bgfx/map_bgfx_globe_terrain_buffer_pool.h

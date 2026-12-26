@@ -1,0 +1,99 @@
+#include "map/bgfx/map_bgfx_globe_vehicle_gpu.h"
+#include <algorithm>
+#include <cmath>
+#include <limits>
+
+namespace {
+struct Vertex { float x,y,z,nx,ny,nz,u,v,selected; };
+QVector3D enu(const QVector3D &v) { return {v.x(), v.z(), v.y()}; }
+QImage materialImage(const MapGlobeVehicleAsset &asset, const MapGlobeVehicleMaterial &material)
+{
+    QImage image;
+    if (material.baseColorImage >= 0 && material.baseColorImage < asset.images.size())
+        image = asset.images[material.baseColorImage].convertToFormat(QImage::Format_RGBA8888);
+    if (image.isNull()) {
+        image = QImage(1,1,QImage::Format_RGBA8888);
+        image.fill(Qt::white);
+    }
+    for (int y=0; y<image.height(); ++y) {
+        uchar *row = image.scanLine(y);
+        for (int x=0; x<image.width(); ++x) {
+            uchar *pixel = row + 4*x;
+            for (int c=0; c<4; ++c)
+                pixel[c] = static_cast<uchar>(std::lround(pixel[c] * std::clamp(material.baseColor[c],0.0f,1.0f)));
+            if (material.alphaMode == QStringLiteral("OPAQUE")) pixel[3]=255;
+            else if (material.alphaMode == QStringLiteral("MASK"))
+                pixel[3] = pixel[3]/255.0f >= material.alphaCutoff ? 255 : 0;
+        }
+    }
+    return image;
+}
+}
+MapBgfxGlobeVehicleGpu::~MapBgfxGlobeVehicleGpu() { clear(); }
+void MapBgfxGlobeVehicleGpu::clear()
+{
+    for (const Batch &batch : this->batches) {
+        if (bgfx::isValid(batch.vertices)) bgfx::destroy(batch.vertices);
+        if (bgfx::isValid(batch.texture)) bgfx::destroy(batch.texture);
+    }
+    this->batches.clear();
+}
+bool MapBgfxGlobeVehicleGpu::upload(const MapGlobeVehicleAsset &asset)
+{
+    clear();
+    bgfx::VertexLayout layout;
+    layout.begin().add(bgfx::Attrib::Position,3,bgfx::AttribType::Float)
+        .add(bgfx::Attrib::Normal,3,bgfx::AttribType::Float)
+        .add(bgfx::Attrib::TexCoord5,2,bgfx::AttribType::Float)
+        .add(bgfx::Attrib::TexCoord2,1,bgfx::AttribType::Float).end();
+    for (const MapGlobeVehicleNode &node : asset.nodes) {
+        if (node.mesh < 0 || node.mesh >= asset.meshes.size()) continue;
+        const QMatrix3x3 normal = node.transform.normalMatrix();
+        for (const MapGlobeVehiclePrimitive &primitive : asset.meshes[node.mesh]) {
+            std::vector<Vertex> vertices;
+            for (quint32 index : primitive.indices) {
+                if (index >= static_cast<quint64>(primitive.vertices.size())) { clear(); return false; }
+                const MapGlobeVehicleVertex &v = primitive.vertices[index];
+                const QVector3D p = enu(node.transform.map(v.position));
+                const QVector3D n = enu(QVector3D(
+                    normal(0,0)*v.normal.x()+normal(0,1)*v.normal.y()+normal(0,2)*v.normal.z(),
+                    normal(1,0)*v.normal.x()+normal(1,1)*v.normal.y()+normal(1,2)*v.normal.z(),
+                    normal(2,0)*v.normal.x()+normal(2,1)*v.normal.y()+normal(2,2)*v.normal.z())).normalized();
+                vertices.push_back({p.x(),p.y(),p.z(),n.x(),n.y(),n.z(),v.uv.x(),v.uv.y(),0});
+            }
+            if (vertices.empty()) continue;
+            MapGlobeVehicleMaterial material;
+            if (primitive.material >= 0 && primitive.material < asset.materials.size()) material = asset.materials[primitive.material];
+            const QImage image = materialImage(asset, material);
+            if (image.isNull() || image.width()>65535 || image.height()>65535 ||
+                image.sizeInBytes()>std::numeric_limits<uint32_t>::max() ||
+                vertices.size()>std::numeric_limits<uint32_t>::max()/sizeof(Vertex)) { clear(); return false; }
+            this->batches.emplace_back();
+            Batch &batch = this->batches.back();
+            batch.blend = material.alphaMode == QStringLiteral("BLEND");
+            batch.vertices = bgfx::createVertexBuffer(bgfx::copy(vertices.data(),static_cast<uint32_t>(vertices.size()*sizeof(Vertex))),layout);
+            batch.texture = bgfx::createTexture2D(static_cast<uint16_t>(image.width()),static_cast<uint16_t>(image.height()),false,1,bgfx::TextureFormat::RGBA8,0,bgfx::copy(image.constBits(),static_cast<uint32_t>(image.sizeInBytes())));
+            if (!bgfx::isValid(batch.vertices) || !bgfx::isValid(batch.texture)) { clear(); return false; }
+        }
+    }
+    return !this->batches.empty();
+}
+unsigned MapBgfxGlobeVehicleGpu::draw(bgfx::ViewId view, bgfx::ProgramHandle program,
+    bgfx::UniformHandle viewProjection, bgfx::UniformHandle sampler, const QMatrix4x4 &clipFromVehicle) const
+{
+    if (!bgfx::isValid(program) || !bgfx::isValid(viewProjection) || !bgfx::isValid(sampler)) return 0;
+    unsigned count=0;
+    for (bool blend : {false,true}) {
+        for (const Batch &batch : this->batches) {
+            if (batch.blend != blend) continue;
+            bgfx::setVertexBuffer(0,batch.vertices);
+            bgfx::setUniform(viewProjection,clipFromVehicle.constData());
+            bgfx::setTexture(0,sampler,batch.texture);
+            bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_DEPTH_TEST_LEQUAL | BGFX_STATE_MSAA |
+                (blend ? BGFX_STATE_BLEND_ALPHA : BGFX_STATE_WRITE_Z));
+            bgfx::submit(view,program);
+            ++count;
+        }
+    }
+    return count;
+}
