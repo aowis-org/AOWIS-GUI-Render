@@ -17,12 +17,61 @@
 
 namespace
 {
-// Rebuild the local frame after a long walk, preserving the published feet.
-// Other dynamic bodies will need explicit migration in a later step.
+// Rebuild the local frame after a long walk, preserving the published feet
+// and Earth-fixed vehicle states stored by the map view.
 constexpr double PhysicsFrameRadiusM = 2000.0;
-// A margin beyond the reserved 250 m terrain footprint prevents nearby
-// vehicle colliders being created just as the walker reaches them.
-constexpr double VehicleColliderRadiusM = MapGlobeWalkCoverage::RadiusM + 50.0;
+// Dynamic bodies must fit inside the terrain collision footprint. Leave
+// room for streaming and for motion during the next bounded physics tick.
+constexpr double VehicleSimulationRadiusM = MapGlobeWalkCoverage::RadiusM - 50.0;
+constexpr double VehicleClearanceM = 0.15;
+constexpr double VehicleMassKg = 1500.0; // Provisional box-body mass, not a vehicle specification.
+
+bool liftNewVehicleAboveTerrain(const MapGlobeSurfacePreparation &surface,
+    const MapGlobePhysicsFrame &frame, aowis::physics::Vector extent,
+    aowis::physics::BodyState &state)
+{
+    using Vector = aowis::physics::Vector;
+    const auto sample = [&](double sx, double sz, double &lift) {
+        const Vector bottom{
+            state.center.x + sx * extent.x * state.axisX.x + sz * extent.z * state.axisZ.x - extent.y * state.axisY.x,
+            state.center.y + sx * extent.x * state.axisX.y + sz * extent.z * state.axisZ.y - extent.y * state.axisY.y,
+            state.center.z + sx * extent.x * state.axisX.z + sz * extent.z * state.axisZ.z - extent.y * state.axisY.z};
+        const Vector ecef = frame.toEcef(bottom);
+        CoordinateWGS84 coordinate;
+        double bottom_height = 0.0, ground_height = 0.0;
+        if (!GeoWgs84Ellipsoid::ecefToGeodetic(
+                GeoWgs84Ellipsoid::EcefPositionD{ecef.x, ecef.y, ecef.z},
+                &coordinate.longitude_deg, &coordinate.latitude_deg, &bottom_height))
+            return false;
+        constexpr double ray_start = 9000.0 * MapModel::MaxView3dVerticalExaggeration + 1000.0;
+        const auto kind = surface.drawnSurfaceHeightAt(coordinate, ray_start, &ground_height);
+        if (kind == MapGlobeSurfacePreparation::DrawnSurfaceHeight::Unknown ||
+            !std::isfinite(bottom_height) || !std::isfinite(ground_height))
+            return false;
+        if (kind == MapGlobeSurfacePreparation::DrawnSurfaceHeight::Flat)
+            ground_height = 0.0;
+        lift = std::max(lift, ground_height + VehicleClearanceM - bottom_height);
+        return true;
+    };
+    // Never lower an intentionally elevated placement. Prevent initially
+    // embedding the box in uphill terrain by checking its corners and centre.
+    double lift = 0.0;
+    for (double x : {-1.0, 0.0, 1.0})
+        for (double z : {-1.0, 0.0, 1.0})
+            if (!sample(x, z, lift))
+                return false;
+    state.center.y += lift;
+    return true;
+}
+
+bool poseChanged(const aowis::physics::BodyState &a, const aowis::physics::BodyState &b)
+{
+    const auto distance = [](aowis::physics::Vector x, aowis::physics::Vector y) {
+        return std::hypot(x.x-y.x, x.y-y.y, x.z-y.z);
+    };
+    return distance(a.center,b.center) > 1e-5 || distance(a.axisX,b.axisX) > 1e-6 ||
+        distance(a.axisY,b.axisY) > 1e-6 || distance(a.axisZ,b.axisZ) > 1e-6;
+}
 }
 
 struct MapGlobeTerrainPhysics::Impl
@@ -259,6 +308,7 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advanceWalking(
 }
 
 void MapGlobeTerrainPhysics::syncVehicleColliders(
+    const MapGlobeSurfacePreparation &surface,
     std::span<const MapGlobeVehiclePlacement> vehicles,
     const std::optional<MapGlobeVehicleBounds> &bounds, const MapGlobeEyePose &eye)
 {
@@ -270,29 +320,54 @@ void MapGlobeTerrainPhysics::syncVehicleColliders(
         clearVehicleColliders();
         return;
     }
+    const auto extent = mapGlobeVehicleHalfExtent(*bounds);
+    if (!extent)
+    {
+        clearVehicleColliders();
+        return;
+    }
+    if (!this->coverage_ready || surface.windowDirty())
+        return;
 
     const auto player = this->impl->frame.toLocal({eye.eye.x, eye.eye.y, eye.eye.z});
     std::unordered_set<std::uint64_t> desired;
     desired.reserve(vehicles.size());
     for (const MapGlobeVehiclePlacement &vehicle : vehicles)
     {
-        const auto ecef = GeoWgs84Ellipsoid::geodeticToEcefD(
-            vehicle.longitude, vehicle.latitude, vehicle.height);
-        const auto box = mapGlobeVehicleCollisionBox(this->impl->frame, {ecef.x, ecef.y, ecef.z},
-            vehicle.longitude, vehicle.latitude, vehicle.heading, *bounds);
-        if (!box || std::hypot(box->center.x - player.x, box->center.y - player.y,
-                              box->center.z - player.z) >
-                VehicleColliderRadiusM + std::hypot(box->half_extent.x, box->half_extent.y,
-                                                   box->half_extent.z))
+        aowis::physics::BodyState initial;
+        if (vehicle.physical_state)
+            initial = mapGlobeVehicleBodyToLocal(this->impl->frame, *vehicle.physical_state);
+        else
+        {
+            const auto ecef = GeoWgs84Ellipsoid::geodeticToEcefD(
+                vehicle.longitude, vehicle.latitude, vehicle.height);
+            const auto box = mapGlobeVehicleCollisionBox(this->impl->frame, {ecef.x, ecef.y, ecef.z},
+                vehicle.longitude, vehicle.latitude, vehicle.heading, *bounds);
+            if (!box)
+                continue;
+            initial = mapGlobeVehicleInitialBodyState(*box);
+        }
+
+        // Use the live body centre if present; never stream according to the
+        // original spawn point after a vehicle has moved under gravity.
+        const auto existing = this->impl->vehicle_bodies.find(vehicle.id);
+        if (existing != this->impl->vehicle_bodies.end() && existing->second != 0)
+            this->impl->world.bodyState(existing->second, initial);
+        if (std::hypot(initial.center.x - player.x, initial.center.y - player.y,
+                      initial.center.z - player.z) +
+                std::hypot(extent->x, extent->y, extent->z) > VehicleSimulationRadiusM)
             continue;
 
         desired.insert(vehicle.id);
-        if (this->impl->vehicle_bodies.contains(vehicle.id))
+        if (existing != this->impl->vehicle_bodies.end())
             continue;
-        const auto body = this->impl->world.addBox(box->center, box->half_extent, false, box->yaw_rad);
+        if (!vehicle.physical_state && !liftNewVehicleAboveTerrain(surface, this->impl->frame, *extent, initial))
+            continue;
+
+        const auto body = this->impl->world.addDynamicBox(*extent, initial, VehicleMassKg);
         this->impl->vehicle_bodies.emplace(vehicle.id, body);
         if (body == 0)
-            qWarning() << "SHERP collision body creation failed";
+            qWarning() << "SHERP dynamic body creation failed";
     }
 
     for (auto it = this->impl->vehicle_bodies.begin(); it != this->impl->vehicle_bodies.end();)
@@ -307,9 +382,36 @@ void MapGlobeTerrainPhysics::syncVehicleColliders(
         it = this->impl->vehicle_bodies.erase(it);
     }
 #else
+    (void)surface;
     (void)vehicles;
     (void)bounds;
     (void)eye;
+#endif
+}
+
+bool MapGlobeTerrainPhysics::captureVehicleStates(std::span<MapGlobeVehiclePlacement> vehicles)
+{
+#ifdef AOWIS_RENDER_HAS_PHYSICS
+    if (!this->impl)
+        return false;
+    bool changed = false;
+    for (MapGlobeVehiclePlacement &vehicle : vehicles)
+    {
+        const auto it = this->impl->vehicle_bodies.find(vehicle.id);
+        if (it == this->impl->vehicle_bodies.end() || it->second == 0)
+            continue;
+        aowis::physics::BodyState local;
+        if (!this->impl->world.bodyState(it->second, local))
+            continue;
+        const auto ecef = mapGlobeVehicleBodyToEcef(this->impl->frame, local);
+        if (!vehicle.physical_state || poseChanged(*vehicle.physical_state, ecef))
+            changed = true;
+        vehicle.physical_state = ecef;
+    }
+    return changed;
+#else
+    (void)vehicles;
+    return false;
 #endif
 }
 

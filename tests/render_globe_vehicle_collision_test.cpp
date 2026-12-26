@@ -55,6 +55,32 @@ int main()
     CHECK(rebased);
     CHECK(near(rebased_frame->toEcef(rebased->center), frame->toEcef(east->center)));
 
+    // The model's original origin must stay fixed when the centred box
+    // is first created, including at a nonzero heading.
+    const auto initial = mapGlobeVehicleInitialBodyState(*east);
+    CHECK(near(mapGlobeVehicleModelOrigin(initial,bounds), {0,0,0}));
+    // A tilted body must export all three axes and both velocities through
+    // an ECEF round trip, including after changing its local physics frame.
+    aowis::physics::BodyState tilted;
+    tilted.center = {5,4,-3};
+    tilted.axisX = {1,0,0};
+    tilted.axisY = {0,0,1};
+    tilted.axisZ = {0,-1,0};
+    tilted.linearVelocity = {3,-2,1};
+    tilted.angularVelocity = {0.5,0.1,-0.2};
+    const auto absolute = mapGlobeVehicleBodyToEcef(*frame,tilted);
+    const auto migrated = mapGlobeVehicleBodyToLocal(*rebased_frame,absolute);
+    const auto restored = mapGlobeVehicleBodyToEcef(*rebased_frame,migrated);
+    CHECK(near(restored.center,absolute.center));
+    CHECK(near(restored.axisX,absolute.axisX) && near(restored.axisY,absolute.axisY)
+          && near(restored.axisZ,absolute.axisZ));
+    CHECK(near(restored.linearVelocity,absolute.linearVelocity));
+    CHECK(near(restored.angularVelocity,absolute.angularVelocity));
+    const auto local_model_origin = mapGlobeVehicleModelOrigin(tilted,bounds);
+    CHECK(near(local_model_origin,{4.5,3,-4.2}));
+    CHECK(near(mapGlobeVehicleModelOrigin(absolute,bounds),frame->toEcef(local_model_origin)));
+    CHECK(near(mapGlobeVehicleModelOrigin(absolute,bounds),mapGlobeVehicleModelOrigin(restored,bounds)));
+
     const double nan = std::numeric_limits<double>::quiet_NaN();
     CHECK(!mapGlobeVehicleCollisionBox(*frame, origin, 0, 0, nan, bounds));
     CHECK(!mapGlobeVehicleCollisionBox(*frame, origin, 0, 91, 0, bounds));

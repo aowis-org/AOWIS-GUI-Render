@@ -883,13 +883,19 @@ MapGlobeWalkingStep MapBgfxMapView::advanceWalkingPhysics(
     // spawn HUD since the last frame. Only successfully uploaded assets
     // can provide colliders, so a failed draw does not create invisible walls.
     if (this->vehicle_ready && this->globe_network_ready)
-        this->terrain_physics.syncVehicleColliders(
+        this->terrain_physics.syncVehicleColliders(this->globe_surface->preparation(),
             std::span(this->vehicles.constData(), std::size_t(this->vehicles.size())),
             this->vehicle_bounds, *this->map_model->globeEyePose());
     else
         this->terrain_physics.clearVehicleColliders();
-    return this->terrain_physics.advanceWalking(this->globe_surface->preparation(),
+    const auto step = this->terrain_physics.advanceWalking(this->globe_surface->preparation(),
         walking, right, forward, seconds, running);
+    // The player may be stationary while a vehicle drops, rolls or settles.
+    // Publish both before another frame can rebase or destroy the world.
+    if (this->terrain_physics.captureVehicleStates(
+            std::span(this->vehicles.data(), std::size_t(this->vehicles.size()))))
+        requestRedraw();
+    return step;
 }
 
 bool MapBgfxMapView::cachedTerrainElevationAtCoordinate(const CoordinateWGS84 &coordinate,
@@ -2150,15 +2156,31 @@ void MapBgfxMapView::renderGlobe(const QSizeF &logical, bool camera_moving)
             const MapBgfxGlobeGpu::Input resources = this->globe_network.vehicleDrawResources();
             for (const MapGlobeVehiclePlacement &vehicle : this->vehicles)
             {
-                const GeoWgs84Ellipsoid::EcefPositionD origin = GeoWgs84Ellipsoid::geodeticToEcefD(
-                    vehicle.longitude, vehicle.latitude, vehicle.height);
-                const GeoWgs84Ellipsoid::LocalFrame frame = GeoWgs84Ellipsoid::localFrameAtGeodetic(
-                    vehicle.longitude, vehicle.latitude, vehicle.height);
+                GeoWgs84Ellipsoid::EcefPositionD origin;
                 QMatrix4x4 basis;
-                basis.setColumn(0, QVector4D(frame.east, 0.0f));
-                basis.setColumn(1, QVector4D(frame.north, 0.0f));
-                basis.setColumn(2, QVector4D(frame.up, 0.0f));
-                basis.rotate(-float(vehicle.heading), 0.0f, 0.0f, 1.0f);
+                if (vehicle.physical_state && this->vehicle_bounds)
+                {
+                    const auto &state = *vehicle.physical_state;
+                    const auto model_origin = mapGlobeVehicleModelOrigin(state, *this->vehicle_bounds);
+                    origin = {model_origin.x, model_origin.y, model_origin.z};
+                    const auto axis = [](aowis::physics::Vector v) {
+                        return QVector4D(float(v.x), float(v.y), float(v.z), 0.0f);
+                    };
+                    basis.setColumn(0, axis(state.axisX)); // right
+                    basis.setColumn(1, axis({-state.axisZ.x, -state.axisZ.y, -state.axisZ.z})); // forward
+                    basis.setColumn(2, axis(state.axisY)); // up, including roll and pitch
+                }
+                else
+                {
+                    origin = GeoWgs84Ellipsoid::geodeticToEcefD(
+                        vehicle.longitude, vehicle.latitude, vehicle.height);
+                    const GeoWgs84Ellipsoid::LocalFrame frame = GeoWgs84Ellipsoid::localFrameAtGeodetic(
+                        vehicle.longitude, vehicle.latitude, vehicle.height);
+                    basis.setColumn(0, QVector4D(frame.east, 0.0f));
+                    basis.setColumn(1, QVector4D(frame.north, 0.0f));
+                    basis.setColumn(2, QVector4D(frame.up, 0.0f));
+                    basis.rotate(-float(vehicle.heading), 0.0f, 0.0f, 1.0f);
+                }
                 QMatrix4x4 clip = this->globe_camera.viewProjectionMatrixForOrigin(origin) * basis;
                 const bgfx::Caps *caps = bgfx::getCaps();
                 if (caps != nullptr && !caps->homogeneousDepth)

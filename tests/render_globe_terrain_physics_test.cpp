@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <iostream>
 #include <cmath>
+#include <limits>
 #include <numbers>
 #include <unordered_map>
 
@@ -168,13 +169,35 @@ int main()
     double far_lon = 0.0, far_lat = 0.0;
     CHECK(GeoWgs84Ellipsoid::offsetGeodetic(walking.longitudeDeg(), walking.latitudeDeg(),
         500.0, 0.0, &far_lon, &far_lat));
-    const std::vector<MapGlobeVehiclePlacement> vehicles{
+    std::vector<MapGlobeVehiclePlacement> vehicles{
         {1, vehicle_lon, vehicle_lat, 0, 90}, {2, far_lon, far_lat, 0, 90}};
     eye = walking.eyePose();
-    physics.syncVehicleColliders(vehicles, bounds, eye);
+    physics.syncVehicleColliders(surface, vehicles, bounds, eye);
     CHECK(physics.vehicleColliderCount() == 1);
+    CHECK(physics.captureVehicleStates(vehicles));
+    CHECK(vehicles[0].physical_state.has_value() && !vehicles[1].physical_state);
+    const auto heightOf = [](const aowis::physics::BodyState &state) {
+        double lon = 0, lat = 0, height = 0;
+        const auto center = state.center;
+        if (!GeoWgs84Ellipsoid::ecefToGeodetic(
+            GeoWgs84Ellipsoid::EcefPositionD{center.x,center.y,center.z}, &lon,&lat,&height))
+            return std::numeric_limits<double>::quiet_NaN();
+        return height;
+    };
+    const double spawn_height = heightOf(*vehicles[0].physical_state);
+    CHECK(spawn_height > 1.3);
+    // With no movement input the car is still advanced and published.
+    for (int i = 0; i < 180; ++i)
+    {
+        CHECK(physics.advanceWalking(surface, walking, 0, 0, 1.0/60.0, false) != Step::Waiting);
+        physics.captureVehicleStates(vehicles);
+    }
+    const double rest_height = heightOf(*vehicles[0].physical_state);
+    CHECK(rest_height < spawn_height - 0.05);
+    CHECK(std::abs(rest_height - 1.2) < 0.2);
+    CHECK(!vehicles[1].physical_state); // outside the simulated footprint
     // Repeated inventory sync must retain exactly one nearby body.
-    physics.syncVehicleColliders(vehicles, bounds, eye);
+    physics.syncVehicleColliders(surface, vehicles, bounds, eye);
     CHECK(physics.vehicleColliderCount() == 1);
     // A render-origin rebase drops stale terrain geometry, not the
     // fixed-world vehicle body. No duplicate is made after rebuilding.
@@ -182,14 +205,21 @@ int main()
     CHECK(surface.setRenderOriginEcef({eye.eye.x + 5.0, eye.eye.y, eye.eye.z}));
     CHECK(!physics.sync(surface, eye) && !physics.coverageReady());
     CHECK(physics.vehicleColliderCount() == 1);
+    const auto paused_vehicle = *vehicles[0].physical_state;
+    CHECK(physics.advanceWalking(surface, walking, 0, 0, 1.0, false) == Step::Waiting);
+    CHECK(!physics.captureVehicleStates(vehicles));
+    CHECK(distance(paused_vehicle.center,vehicles[0].physical_state->center) < 1e-6);
     CHECK(surface.prepareVisibleWindow(viewport));
     CHECK(settle() && physics.coverageReady());
-    physics.syncVehicleColliders(vehicles, bounds, eye);
+    physics.syncVehicleColliders(surface, vehicles, bounds, eye);
     CHECK(physics.vehicleColliderCount() == 1);
     for (int i = 0; i < 120; ++i)
+    {
         CHECK(physics.advanceWalking(surface, walking, 0, 1, 1.0/60.0, true) != Step::Waiting);
+        physics.captureVehicleStates(vehicles);
+    }
     const double blocked_distance = distance(before_vehicle, walking.feetPosition());
-    CHECK(blocked_distance > 2.2 && blocked_distance < 2.85);
+    CHECK(blocked_distance > 2.1 && blocked_distance < 3.2);
     CHECK(std::abs(walking.groundHeightM()) < 0.2);
 
     // Clearing the placement removes the blocking body before the next step.
@@ -198,12 +228,13 @@ int main()
     for (int i = 0; i < 90; ++i)
         CHECK(physics.advanceWalking(surface, walking, 0, 1, 1.0/60.0, true) != Step::Waiting);
     CHECK(distance(before_vehicle, walking.feetPosition()) > 7.5);
-    // Recreate from geographic placement, then verify walking-session reset.
-    physics.syncVehicleColliders(vehicles, bounds, walking.eyePose());
+    // Recreate from the retained physical state, not the original spawn.
+    const auto saved_vehicle = *vehicles[0].physical_state;
+    physics.syncVehicleColliders(surface, vehicles, bounds, walking.eyePose());
     CHECK(physics.vehicleColliderCount() == 1);
-    physics.syncVehicleColliders({}, bounds, walking.eyePose());
+    physics.syncVehicleColliders(surface, {}, bounds, walking.eyePose());
     CHECK(physics.vehicleColliderCount() == 0);
-    physics.syncVehicleColliders(vehicles, bounds, walking.eyePose());
+    physics.syncVehicleColliders(surface, vehicles, bounds, walking.eyePose());
     CHECK(physics.vehicleColliderCount() == 1);
 
     eye.ground_walk = false;
@@ -212,8 +243,12 @@ int main()
     CHECK(physics.advanceWalking(surface, walking, 0, 1, 1.0, false) == Step::Waiting);
     eye.ground_walk = true;
     CHECK(settle() && physics.bodyCount() > 0);
-    physics.syncVehicleColliders(vehicles, bounds, eye);
+    physics.syncVehicleColliders(surface, vehicles, bounds, eye);
     CHECK(physics.vehicleColliderCount() == 1);
+    physics.captureVehicleStates(vehicles);
+    CHECK(distance(vehicles[0].physical_state->center,saved_vehicle.center) < 0.002);
+    CHECK(distance(vehicles[0].physical_state->axisY,saved_vehicle.axisY) < 0.001);
+    CHECK(distance(vehicles[0].physical_state->linearVelocity,saved_vehicle.linearVelocity) < 0.001);
     physics.reset();
     CHECK(physics.bodyCount() == 0 && !physics.coverageReady() && physics.vehicleColliderCount() == 0);
 

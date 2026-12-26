@@ -5,6 +5,7 @@
 #include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Core/JobSystemSingleThreaded.h>
 #include <Jolt/Physics/PhysicsSystem.h>
+#include <Jolt/Math/Mat44.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
@@ -135,6 +136,77 @@ World::Body World::addBox(Vector center, Vector halfExtent, bool dynamic, double
     this->impl->characterContactsDirty = true;
     return handle;
 }
+World::Body World::addDynamicBox(Vector halfExtent, const BodyState &initial, double massKg) {
+    if (!valid(halfExtent) || std::min({halfExtent.x, halfExtent.y, halfExtent.z}) < 0.001 ||
+        !valid(initial.center) || !valid(initial.axisX) || !valid(initial.axisY) || !valid(initial.axisZ) ||
+        !valid(initial.linearVelocity) || !valid(initial.angularVelocity) ||
+        std::hypot(initial.linearVelocity.x, initial.linearVelocity.y, initial.linearVelocity.z) > 50.01 ||
+        std::hypot(initial.angularVelocity.x, initial.angularVelocity.y, initial.angularVelocity.z) > 20.01 ||
+        !std::isfinite(massKg) || massKg < 0.1 || massKg > 1e6) return 0;
+
+    const auto vec3 = [](Vector v) {
+        return JPH::Vec3(static_cast<float>(v.x), static_cast<float>(v.y), static_cast<float>(v.z));
+    };
+    const JPH::Vec3 x = vec3(initial.axisX), y = vec3(initial.axisY), z = vec3(initial.axisZ);
+    // Reject malformed/reflected axes before constructing a quaternion.
+    if (std::abs(x.LengthSq() - 1.0f) > 0.001f || std::abs(y.LengthSq() - 1.0f) > 0.001f ||
+        std::abs(z.LengthSq() - 1.0f) > 0.001f || std::abs(x.Dot(y)) > 0.001f ||
+        std::abs(x.Dot(z)) > 0.001f || std::abs(y.Dot(z)) > 0.001f ||
+        x.Cross(y).Dot(z) < 0.999f) return 0;
+    JPH::Mat44 rotation = JPH::Mat44::sIdentity();
+    rotation.SetAxisX(x);
+    rotation.SetAxisY(y);
+    rotation.SetAxisZ(z);
+    const JPH::Vec3 extent = vec3(halfExtent);
+    JPH::BodyCreationSettings settings(
+        new JPH::BoxShape(extent, std::min(0.05f, 0.5f * std::min({extent.GetX(), extent.GetY(), extent.GetZ()}))),
+        JPH::RVec3(initial.center.x, initial.center.y, initial.center.z),
+        rotation.GetQuaternion().Normalized(), JPH::EMotionType::Dynamic, 1);
+    settings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
+    settings.mMassPropertiesOverride.mMass = static_cast<float>(massKg);
+    settings.mLinearVelocity = vec3(initial.linearVelocity);
+    settings.mAngularVelocity = vec3(initial.angularVelocity);
+    settings.mFriction = 0.8f;
+    settings.mRestitution = 0.0f;
+    settings.mAngularDamping = 0.2f;
+    settings.mMotionQuality = JPH::EMotionQuality::LinearCast;
+    // Conservative limit for the undriven prototype, and for streaming.
+    settings.mMaxLinearVelocity = 50.0f;
+    settings.mMaxAngularVelocity = 20.0f;
+    JPH::BodyInterface &interface = this->impl->system.GetBodyInterface();
+    const JPH::BodyID id = interface.CreateAndAddBody(settings, JPH::EActivation::Activate);
+    if (id.IsInvalid()) return 0;
+    const Body handle = this->impl->next++;
+    this->impl->bodies.emplace(handle, id);
+    this->impl->characterContactsDirty = true;
+    return handle;
+}
+
+bool World::bodyState(Body body, BodyState &result) const {
+    const auto it = this->impl->bodies.find(body);
+    if (it == this->impl->bodies.end()) return false;
+    const JPH::BodyInterface &interface = this->impl->system.GetBodyInterface();
+    JPH::RVec3 position;
+    JPH::Quat rotation;
+    JPH::Vec3 linear, angular;
+    interface.GetPositionAndRotation(it->second, position, rotation);
+    interface.GetLinearAndAngularVelocity(it->second, linear, angular);
+    const auto vector = [](JPH::Vec3 value) {
+        return Vector{value.GetX(), value.GetY(), value.GetZ()};
+    };
+    BodyState state;
+    state.center = {position.GetX(), position.GetY(), position.GetZ()};
+    state.axisX = vector(rotation * JPH::Vec3::sAxisX());
+    state.axisY = vector(rotation * JPH::Vec3::sAxisY());
+    state.axisZ = vector(rotation * JPH::Vec3::sAxisZ());
+    state.linearVelocity = vector(linear);
+    state.angularVelocity = vector(angular);
+    if (!valid(state.center) || !valid(state.axisX) || !valid(state.axisY) || !valid(state.axisZ) ||
+        !valid(state.linearVelocity) || !valid(state.angularVelocity)) return false;
+    result = state;
+    return true;
+}
+
 World::Body World::addTerrainMesh(Vector origin, const std::vector<Vector> &vertices,
                                   const std::vector<std::uint32_t> &indices) {
     if (!valid(origin) || vertices.size() < 3 || indices.empty() || indices.size() % 3 != 0 ||

@@ -30,11 +30,15 @@ public:
     // retained terrain. No time is accumulated while coverage is incomplete.
     MapGlobeWalkingStep advanceWalking(const MapGlobeSurfacePreparation &surface,
         MapGlobeWalking &walking, double right, double forward, double seconds, bool running);
-    // Reconcile nearby static vehicle bodies in the same world as the
+    // Reconcile nearby dynamic vehicle bodies in the same world as the
     // character. Call before movement; a null bounds value removes all
-    // colliders (e.g. asset not rendered). Placement IDs must not be reused.
-    void syncVehicleColliders(std::span<const MapGlobeVehiclePlacement> vehicles,
+    // bodies (e.g. asset not rendered). Placement IDs must not be reused.
+    void syncVehicleColliders(const MapGlobeSurfacePreparation &surface,
+        std::span<const MapGlobeVehiclePlacement> vehicles,
         const std::optional<MapGlobeVehicleBounds> &bounds, const MapGlobeEyePose &eye);
+    // Publish the full ECEF pose and velocities after a physics tick, before
+    // the world can be destroyed/rebased. True means a visible pose changed.
+    bool captureVehicleStates(std::span<MapGlobeVehiclePlacement> vehicles);
     void clearVehicleColliders();
     std::size_t vehicleColliderCount() const;
     void reset();

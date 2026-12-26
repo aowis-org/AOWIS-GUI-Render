@@ -6,6 +6,13 @@
 namespace aowis::physics {
 // Local metric coordinates, Y up. Handles are scoped to one world.
 struct Vector { double x = 0, y = 0, z = 0; };
+// A rigid transform in world coordinates. Axes are an orthonormal,
+// right-handed basis of the body, velocities are m/s and radians/s.
+struct BodyState {
+    Vector center;
+    Vector axisX{1,0,0}, axisY{0,1,0}, axisZ{0,0,1};
+    Vector linearVelocity, angularVelocity;
+};
 enum class CharacterGroundState { OnGround, OnSteepGround, NotSupported, InAir };
 struct CharacterState {
     Vector feet;
@@ -24,6 +31,9 @@ public:
     World &operator=(const World &) = delete;
     // Y-axis rotation in right-handed local physics coordinates (radians).
     Body addBox(Vector center, Vector halfExtent, bool dynamic, double yawRadians = 0.0);
+    // A dynamic box with an explicit initial pose, velocities and mass.
+    Body addDynamicBox(Vector halfExtent, const BodyState &initial, double massKg);
+    bool bodyState(Body body, BodyState &result) const;
     // Static triangle mesh, local metres relative to origin; winding faces the collidable side.
     Body addTerrainMesh(Vector origin, const std::vector<Vector> &vertices,
                         const std::vector<std::uint32_t> &indices);

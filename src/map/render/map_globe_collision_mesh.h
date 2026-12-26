@@ -51,13 +51,19 @@ public:
                                  ecef.z - this->origin.z});
     }
 
-    Vector toEcef(Vector local) const
+    Vector toEcefDirection(Vector local) const
     {
         return {
-            this->origin.x + this->east.x * local.x + this->up.x * local.y + this->south.x * local.z,
-            this->origin.y + this->east.y * local.x + this->up.y * local.y + this->south.y * local.z,
-            this->origin.z + this->east.z * local.x + this->up.z * local.y + this->south.z * local.z
+            this->east.x * local.x + this->up.x * local.y + this->south.x * local.z,
+            this->east.y * local.x + this->up.y * local.y + this->south.y * local.z,
+            this->east.z * local.x + this->up.z * local.y + this->south.z * local.z
         };
+    }
+
+    Vector toEcef(Vector local) const
+    {
+        const Vector delta = toEcefDirection(local);
+        return {this->origin.x + delta.x, this->origin.y + delta.y, this->origin.z + delta.z};
     }
 
     // Subtract the Earth-scale origins in double before adding the retained
