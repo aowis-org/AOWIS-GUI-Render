@@ -16,6 +16,7 @@
 #define BGFX_BUFFER_INDEX32 2u
 #define BGFX_TEXTURE_RT (std::uint64_t(1) << 24)
 #define BGFX_CLEAR_NONE 0u
+#define BGFX_STATE_BLEND_ALPHA (std::uint64_t(1) << 26)
 #define BGFX_STATE_BLEND_ADD (std::uint64_t(1) << 25)
 #define BGFX_SAMPLER_U_CLAMP (std::uint64_t(1) << 22)
 #define BGFX_SAMPLER_V_CLAMP (std::uint64_t(1) << 23)
@@ -128,6 +129,7 @@ inline unsigned int texture_mips = 0;
 inline std::uint64_t texture_flags = 0;
 inline int fail_uniform_after = -1;
 inline int fail_texture_after = -1;
+inline int fail_static_vertex_after = -1;
 inline std::uint16_t next_handle = 100;
 inline void reset()
 {
@@ -171,14 +173,18 @@ inline void reset()
     texture_flags = 0;
     fail_uniform_after = -1;
     fail_texture_after = -1;
+    fail_static_vertex_after = -1;
     next_handle = 100;
 }
 }
 
 inline VertexBufferHandle createVertexBuffer(const Memory *memory, const VertexLayout &)
 {
-    ++mock::created_static_vertex_buffers;
     delete memory;
+    if (mock::fail_static_vertex_after >= 0 &&
+        mock::created_static_vertex_buffers >= static_cast<unsigned>(mock::fail_static_vertex_after))
+        return {0xffff};
+    ++mock::created_static_vertex_buffers;
     return {mock::next_handle++};
 }
 inline FrameBufferHandle createFrameBuffer(std::uint8_t, const TextureHandle *, bool)

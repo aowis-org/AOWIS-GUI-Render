@@ -353,6 +353,14 @@ if(AOWIS_RENDER_BUILD_GLOBE_MODELS)
         target_link_libraries(aowis-render-globe-vehicle-asset-tests PRIVATE AOWIS::RenderGlobe)
         add_test(NAME aowis-render-globe-vehicle-asset COMMAND aowis-render-globe-vehicle-asset-tests)
         set_tests_properties(aowis-render-globe-vehicle-asset PROPERTIES LABELS "aowis;geometry")
+        add_executable(aowis-render-globe-vehicle-gpu-mock-tests
+            src/map/bgfx/map_bgfx_globe_vehicle_gpu.cpp
+            tests/render_globe_vehicle_gpu_mock_test.cpp)
+        target_include_directories(aowis-render-globe-vehicle-gpu-mock-tests BEFORE PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/mock_bgfx")
+        target_link_libraries(aowis-render-globe-vehicle-gpu-mock-tests PRIVATE AOWIS::RenderGlobe)
+        add_test(NAME aowis-render-globe-vehicle-gpu-mock COMMAND aowis-render-globe-vehicle-gpu-mock-tests)
+        set_tests_properties(aowis-render-globe-vehicle-gpu-mock PROPERTIES LABELS "aowis;rendering")
     endif()
 endif()
 
