@@ -88,6 +88,9 @@ inline std::uint16_t current_vertex = 0xffff;
 inline std::uint64_t current_state = 0;
 inline bool current_indexed = false;
 inline unsigned int uniform_calls = 0;
+// Opt-in only: other tests pass uniforms of different sizes.
+inline std::uint16_t capture_matrix_uniform = 0xffff;
+inline std::vector<std::array<float, 16>> captured_matrices;
 inline unsigned int texture_calls = 0;
 inline unsigned int index_calls = 0;
 inline unsigned int created_vertex_buffers = 0;
@@ -138,6 +141,8 @@ inline void reset()
     current_state = 0;
     current_indexed = false;
     uniform_calls = 0;
+    capture_matrix_uniform = 0xffff;
+    captured_matrices.clear();
     texture_calls = 0;
     index_calls = 0;
     created_vertex_buffers = 0;
@@ -335,7 +340,14 @@ inline void setIndexBuffer(DynamicIndexBufferHandle, std::uint32_t, std::uint32_
     mock::current_indexed = true;
     ++mock::index_calls;
 }
-inline void setUniform(UniformHandle, const void *) { ++mock::uniform_calls; }
+inline void setUniform(UniformHandle handle, const void *value) {
+    ++mock::uniform_calls;
+    if (handle.idx == mock::capture_matrix_uniform && value) {
+        std::array<float,16> matrix;
+        std::memcpy(matrix.data(), value, sizeof(matrix));
+        mock::captured_matrices.push_back(matrix);
+    }
+}
 inline void setTexture(std::uint8_t, UniformHandle, TextureHandle, std::uint32_t = 0xffffffffu) { ++mock::texture_calls; }
 inline void setState(std::uint64_t state) { mock::current_state = state; }
 inline void submit(ViewId, ProgramHandle program)

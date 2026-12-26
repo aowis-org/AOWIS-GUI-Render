@@ -1,5 +1,6 @@
 #include "map/render/map_globe_vehicle_collision.h"
 #include "map/render/map_globe_vehicle_access.h"
+#include "map/render/map_globe_vehicle_wheels.h"
 
 #include <cmath>
 #include <cstdlib>
@@ -124,6 +125,34 @@ int main()
     CHECK(short_shape && std::abs(short_shape->wheels[0].center.z) > short_shape->wheels[0].radius);
     CHECK(!mapGlobeSherpCollisionShape({{0,0,0},{1,0,1}}));
     CHECK(!mapGlobeSherpCollisionShape({{0,0,0},{0.002,1,1}}));
+
+    // Raw Jolt wheel phases are forward-positive. In the baked ENU
+    // mesh frame forward rolling is a negative rotation about +X.
+    const auto travel = aowis::physics::vehicleWheelSuspension(0.8);
+    aowis::physics::VehicleWheelState wheel;
+    wheel.suspensionLength = travel.nominalLength;
+    wheel.rotationAngle = std::numbers::pi / 2;
+    auto motion = mapGlobeWheelMotion(0.8, wheel);
+    CHECK(motion && near(motion->up_m,0) && near(motion->radians,-std::numbers::pi/2));
+    wheel.suspensionLength = travel.minLength;
+    wheel.rotationAngle = -std::numbers::pi / 2;
+    motion = mapGlobeWheelMotion(0.8, wheel);
+    CHECK(motion && near(motion->up_m,travel.nominalLength-travel.minLength)
+          && near(motion->radians,std::numbers::pi/2));
+    wheel.suspensionLength = travel.maxLength;
+    wheel.rotationAngle = 6.0 * std::numbers::pi;
+    motion = mapGlobeWheelMotion(0.8, wheel);
+    CHECK(motion && motion->up_m < 0 && near(motion->radians,0));
+    aowis::physics::VehicleWheelStates a{}, b{};
+    CHECK(!mapGlobeWheelPoseChanged(a,b));
+    b[3].rotationAngle = 0.1;
+    CHECK(mapGlobeWheelPoseChanged(a,b));
+    b = a;
+    b[1].suspensionLength = 0.1;
+    CHECK(mapGlobeWheelPoseChanged(a,b));
+    CHECK(!mapGlobeWheelMotion(0.0, wheel));
+    wheel.rotationAngle = std::numeric_limits<double>::quiet_NaN();
+    CHECK(!mapGlobeWheelMotion(0.8, wheel));
 
     // Chase camera and access distances operate in metric tangent axes.
     aowis::physics::BodyState access;

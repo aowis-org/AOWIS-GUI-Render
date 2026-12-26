@@ -16,16 +16,20 @@ public:
     MapBgfxGlobeVehicleGpu &operator=(const MapBgfxGlobeVehicleGpu &) = delete;
     bool upload(const MapGlobeVehicleAsset &asset);
     void clear();
+    const std::optional<MapGlobeVehicleWheelRig> &wheelRig() const { return this->wheel_rig; }
     // Matrix maps vehicle-local east/north/up metres to clip space.
     unsigned draw(bgfx::ViewId view, bgfx::ProgramHandle program,
                   bgfx::UniformHandle viewProjection, bgfx::UniformHandle sampler,
-                  const QMatrix4x4 &clipFromVehicle) const;
+                  const QMatrix4x4 &clipFromVehicle,
+                  const aowis::physics::VehicleWheelStates *wheels = nullptr) const;
 private:
     struct Batch {
         bgfx::VertexBufferHandle vertices = BGFX_INVALID_HANDLE;
         bgfx::TextureHandle texture = BGFX_INVALID_HANDLE;
         bool blend = false;
+        int wheel = -1;
     };
     std::vector<Batch> batches;
+    std::optional<MapGlobeVehicleWheelRig> wheel_rig;
 };
 #endif

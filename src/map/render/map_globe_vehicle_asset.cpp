@@ -111,7 +111,7 @@ bool mapGlobeLoadVehicleAsset(const QString &path, MapGlobeVehicleAsset &asset, 
     }
     const QJsonArray nodes=root.value("nodes").toArray(), scenes=root.value("scenes").toArray();
     QVector<bool> visited(nodes.size(),false);
-    std::function<bool(int,const QMatrix4x4 &,int)> visit = [&](int i,const QMatrix4x4 &parent,int depth) {
+    std::function<bool(int,const QMatrix4x4 &,int,int)> visit = [&](int i,const QMatrix4x4 &parent,int depth,int parentIndex) {
         if(i<0 || i>=nodes.size() || visited.at(i) || depth>256) return false;
         visited[i]=true; const QJsonObject n=nodes.at(i).toObject(); QMatrix4x4 local;
         const QJsonArray matrix=n.value("matrix").toArray(), t=n.value("translation").toArray(), r=n.value("rotation").toArray(), s=n.value("scale").toArray();
@@ -119,13 +119,14 @@ bool mapGlobeLoadVehicleAsset(const QString &path, MapGlobeVehicleAsset &asset, 
         else { if(t.size()==3) local.translate(t.at(0).toDouble(),t.at(1).toDouble(),t.at(2).toDouble()); if(r.size()==4) local.rotate(QQuaternion(r.at(3).toDouble(),r.at(0).toDouble(),r.at(1).toDouble(),r.at(2).toDouble())); if(s.size()==3) local.scale(s.at(0).toDouble(),s.at(1).toDouble(),s.at(2).toDouble()); }
         const QMatrix4x4 world=parent*local; const int mesh=n.value("mesh").toInt(-1);
         if(mesh < -1 || mesh>=result.meshes.size()) return false;
-        result.nodes.append(MapGlobeVehicleNode{n.value("name").toString(),mesh,world});
-        for(const QJsonValue &child:n.value("children").toArray()) if(!visit(child.toInt(-1),world,depth+1)) return false;
+        const int nodeIndex = int(result.nodes.size());
+        result.nodes.append(MapGlobeVehicleNode{n.value("name").toString(),mesh,world,parentIndex});
+        for(const QJsonValue &child:n.value("children").toArray()) if(!visit(child.toInt(-1),world,depth+1,nodeIndex)) return false;
         return true;
     };
     const int scene=root.value("scene").toInt(0);
     if(scene<0 || scene>=scenes.size()) return fail(QStringLiteral("Invalid scene"));
-    for(const QJsonValue &node:scenes.at(scene).toObject().value("nodes").toArray()) if(!visit(node.toInt(-1),QMatrix4x4(),0)) return fail(QStringLiteral("Invalid node hierarchy"));
+    for(const QJsonValue &node:scenes.at(scene).toObject().value("nodes").toArray()) if(!visit(node.toInt(-1),QMatrix4x4(),0,-1)) return fail(QStringLiteral("Invalid node hierarchy"));
     if(result.meshes.isEmpty() || result.nodes.isEmpty()) return fail(QStringLiteral("Empty vehicle scene"));
     asset=std::move(result); error.clear(); return true;
 }
@@ -165,4 +166,62 @@ std::optional<MapGlobeVehicleBounds> mapGlobeVehicleBounds(const MapGlobeVehicle
         }
     }
     return found ? std::optional<MapGlobeVehicleBounds>(bounds) : std::nullopt;
+}
+
+std::optional<MapGlobeVehicleWheelRig> mapGlobeVehicleWheelRig(const MapGlobeVehicleAsset &asset)
+{
+    const auto bounds = mapGlobeVehicleBounds(asset);
+    if (!bounds) return std::nullopt;
+    const auto fallback = mapGlobeSherpCollisionShape(*bounds);
+    if (!fallback) return std::nullopt;
+    MapGlobeVehicleWheelRig rig;
+    rig.collisionShape = *fallback; // hull remains a provisional box
+    const std::array<QString, 4> names{QStringLiteral("wheel_FL"), QStringLiteral("wheel_FR"),
+        QStringLiteral("wheel_RL"), QStringLiteral("wheel_RR")};
+    std::array<bool, 4> found{};
+    std::array<double, 4> radius{}, halfWidth{};
+    for (qsizetype i = 0; i < asset.nodes.size(); ++i)
+    {
+        const MapGlobeVehicleNode &node = asset.nodes.at(i);
+        if (node.parent < -1 || node.parent >= i) return std::nullopt;
+        int slot = node.parent < 0 ? -1 : rig.nodeWheel.at(node.parent);
+        for (int j = 0; j < int(names.size()); ++j)
+        {
+            if (node.name != names[j]) continue;
+            if (slot != -1 || found[j]) return std::nullopt; // nested or duplicate wheel roots
+            slot = j;
+            found[j] = true;
+            rig.pivots[j] = node.transform.map(QVector3D{});
+            const QVector3D axle = node.transform.mapVector(QVector3D(1,0,0)).normalized();
+            if (!(std::abs(axle.x()) > 0.999f)) return std::nullopt; // right-axis wheel
+        }
+        rig.nodeWheel.append(slot);
+        if (slot < 0 || node.mesh < 0) continue;
+        // The entire named subtree (including hub and tread primitives)
+        // rotates about the root pivot, not the mesh's bounding-box centre.
+        for (const MapGlobeVehiclePrimitive &primitive : asset.meshes.at(node.mesh))
+            for (quint32 index : primitive.indices)
+            {
+                const QVector3D d = node.transform.map(primitive.vertices.at(qsizetype(index)).position)
+                    - rig.pivots[slot];
+                radius[slot] = std::max(radius[slot], std::hypot(double(d.y()), double(d.z())));
+                halfWidth[slot] = std::max(halfWidth[slot], std::abs(double(d.x())));
+            }
+    }
+    const aowis::physics::Vector center{(bounds->minimum.x + bounds->maximum.x)*0.5,
+        (bounds->minimum.y + bounds->maximum.y)*0.5, (bounds->minimum.z + bounds->maximum.z)*0.5};
+    for (std::size_t i = 0; i < names.size(); ++i)
+    {
+        if (!found[i] || !std::isfinite(radius[i]) || !std::isfinite(halfWidth[i])
+            || radius[i] < 0.001 || radius[i] > 50 || halfWidth[i] < 0.001 || halfWidth[i] > 50)
+            return std::nullopt;
+        const QVector3D p = rig.pivots[i];
+        const aowis::physics::Vector wheel{p.x()-center.x, p.y()-center.y, center.z-p.z()};
+        if (!std::isfinite(wheel.x) || !std::isfinite(wheel.y) || !std::isfinite(wheel.z)
+            || (i % 2 == 0 ? wheel.x >= 0 : wheel.x <= 0)
+            || (i < 2 ? wheel.z >= 0 : wheel.z <= 0))
+            return std::nullopt;
+        rig.collisionShape.wheels[i] = {wheel, radius[i], halfWidth[i]};
+    }
+    return rig;
 }

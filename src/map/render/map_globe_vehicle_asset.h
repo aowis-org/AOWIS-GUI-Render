@@ -3,6 +3,8 @@
 
 #include "map/render/map_globe_vehicle_collision.h"
 
+#include <array>
+
 #include <QImage>
 #include <QMatrix4x4>
 #include <QString>
@@ -32,6 +34,7 @@ struct MapGlobeVehicleNode {
     QString name;
     int mesh = -1;
     QMatrix4x4 transform;
+    int parent = -1; // index in flattened, parent-before-child scene
 };
 struct MapGlobeVehicleAsset {
     QVector<QVector<MapGlobeVehiclePrimitive>> meshes;
@@ -39,6 +42,14 @@ struct MapGlobeVehicleAsset {
     QVector<MapGlobeVehicleMaterial> materials;
     QVector<QImage> images;
 };
+// Full four-wheel rig, in physics order FL, FR, RL, RR. A missing or
+// ambiguous named wheel disables articulation for the whole asset.
+struct MapGlobeVehicleWheelRig {
+    QVector<int> nodeWheel; // -1 for chassis, otherwise wheel slot
+    std::array<QVector3D, 4> pivots; // accumulated GLB coordinates
+    aowis::physics::VehicleCollisionShape collisionShape;
+};
+std::optional<MapGlobeVehicleWheelRig> mapGlobeVehicleWheelRig(const MapGlobeVehicleAsset &asset);
 // Loads embedded, uncompressed GLB 2.0 triangle meshes. Node transforms are
 // accumulated in asset space; mesh data is shared between node instances.
 bool mapGlobeLoadVehicleAsset(const QString &path, MapGlobeVehicleAsset &asset, QString &error);

@@ -215,7 +215,11 @@ World::Body World::addDynamicBox(Vector halfExtent, const BodyState &initial, do
     return this->impl->addDynamicBody(shape.GetPtr(), initial, massKg);
 }
 
-World::Body World::addDynamicVehicleBody(const VehicleCollisionShape &shape, const BodyState &initial, double massKg) {
+World::Body World::addDynamicVehicleBody(const VehicleCollisionShape &shape, const BodyState &initial,
+    double massKg, const VehicleWheelStates *previousWheels) {
+    if (previousWheels)
+        for (const VehicleWheelState &wheel : *previousWheels)
+            if (!std::isfinite(wheel.rotationAngle)) return 0;
     const auto validPart = [](Vector v) {
         return valid(v) && std::min({v.x, v.y, v.z}) >= 0.001 &&
             std::max({v.x, v.y, v.z}) <= 50.0;
@@ -307,6 +311,15 @@ World::Body World::addDynamicVehicleBody(const VehicleCollisionShape &shape, con
         remove(handle);
         return 0;
     }
+    // Restore spin phase across local-world recreation. The new constraint
+    // starts parked, with fresh contacts and spring state, not old impulses.
+    if (previousWheels)
+        for (std::size_t i = 0; i < previousWheels->size(); ++i) {
+            constexpr double turn = 6.2831853071795864769;
+            double angle = std::fmod((*previousWheels)[i].rotationAngle, turn);
+            if (angle < 0) angle += turn;
+            constraint->GetWheel(static_cast<JPH::uint>(i))->SetRotationAngle(static_cast<float>(angle));
+        }
     // Cast the actual cylinder width and radius along each suspension, not
     // merely a vertical ray. Jolt excludes the owning body from the cast.
     constraint->SetVehicleCollisionTester(new JPH::VehicleCollisionTesterCastCylinder(1));

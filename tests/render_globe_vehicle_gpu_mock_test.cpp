@@ -1,6 +1,8 @@
 #include "map/bgfx/map_bgfx_globe_vehicle_gpu.h"
 #include <QCoreApplication>
 #include <iostream>
+#include <cmath>
+#include <numbers>
 
 namespace {
 int failures = 0;
@@ -26,6 +28,37 @@ MapGlobeVehicleAsset fixture()
     MapGlobeVehicleNode node;
     node.mesh = 0;
     asset.nodes = {node, node};
+    return asset;
+}
+MapGlobeVehicleAsset wheelFixture()
+{
+    MapGlobeVehicleAsset asset = fixture();
+    asset.meshes[0].removeFirst(); // opaque hull
+    asset.nodes.resize(1);
+    MapGlobeVehiclePrimitive tire;
+    tire.vertices = {{{0.3f,0.8f,0},{0,1,0},{}},
+                     {{-0.3f,-0.8f,0},{0,1,0},{}},
+                     {{0,0,0.8f},{0,1,0},{}}};
+    tire.indices = {0,1,2};
+    asset.meshes.append(QVector<MapGlobeVehiclePrimitive>{tire});
+    const std::array<QString, 4> names{QStringLiteral("wheel_FL"),QStringLiteral("wheel_FR"),
+        QStringLiteral("wheel_RL"),QStringLiteral("wheel_RR")};
+    // Deliberately use non-physics order in the scene. The mirrored left
+    // nodes and their mesh children must use their common axle pivot.
+    for (int i : {3,0,2,1})
+    {
+        MapGlobeVehicleNode root;
+        root.name = names[i];
+        root.transform.translate(i%2 ? 0.95f : -0.95f,0.8f,i<2 ? 0.9f : -0.9f);
+        if (i%2 == 0) root.transform.rotate(180,0,1,0);
+        const int parent = int(asset.nodes.size());
+        asset.nodes.append(root);
+        MapGlobeVehicleNode child;
+        child.mesh = 1;
+        child.parent = parent;
+        child.transform = root.transform;
+        asset.nodes.append(child);
+    }
     return asset;
 }
 void balanced()
@@ -93,6 +126,55 @@ int main(int argc, char **argv)
         expect(!gpu.upload(invalid), "invalid index rejected after partial upload");
         balanced();
         expect(draw(gpu) == 0, "invalid asset leaves no batches");
+    }
+    bgfx::mock::reset();
+    {
+        const auto model = wheelFixture();
+        const auto rig = mapGlobeVehicleWheelRig(model);
+        expect(bool(rig), "four named wheel subtrees recognized");
+        if (!rig) return 1;
+        expect(rig->nodeWheel[2] == 3 && rig->nodeWheel[4] == 0 &&
+            rig->nodeWheel[6] == 2 && rig->nodeWheel[8] == 1, "named wheel order independent of scene order");
+        expect(std::abs(rig->collisionShape.wheels[0].radius-0.8)<1e-5 &&
+            std::abs(rig->collisionShape.wheels[0].halfWidth-0.3)<1e-5, "tire geometry derived from indexed vertices");
+        MapGlobeVehicleAsset incomplete = model;
+        incomplete.nodes[1].name = QStringLiteral("missing");
+        expect(!mapGlobeVehicleWheelRig(incomplete), "incomplete rig is rigid fallback");
+        MapGlobeVehicleAsset duplicate = model;
+        duplicate.nodes[1].name = QStringLiteral("wheel_FL");
+        expect(!mapGlobeVehicleWheelRig(duplicate), "duplicate wheel name rejected");
+        MapBgfxGlobeVehicleGpu gpu;
+        expect(gpu.upload(model) && gpu.wheelRig().has_value(), "rigged GPU upload");
+        bgfx::mock::capture_matrix_uniform = 2;
+        aowis::physics::VehicleWheelStates wheels;
+        for (std::size_t i=0; i<wheels.size(); ++i)
+            wheels[i].suspensionLength = aowis::physics::vehicleWheelSuspension(rig->collisionShape.wheels[i].radius).nominalLength;
+        wheels[0].rotationAngle = std::numbers::pi / 2;
+        wheels[0].suspensionLength -= 0.05;
+        wheels[1].rotationAngle = -std::numbers::pi / 2;
+        expect(gpu.draw(0,{1},{2},{3},QMatrix4x4{},&wheels)==5,"one chassis and four independently submitted wheels");
+        const auto &matrices = bgfx::mock::captured_matrices;
+        expect(matrices.size()==5, "one matrix per batch");
+        if (matrices.size()==5)
+        {
+            const auto mapped = [](const std::array<float,16> &m, QVector3D p) {
+                return QVector3D(m[0]*p.x()+m[4]*p.y()+m[8]*p.z()+m[12],
+                    m[1]*p.x()+m[5]*p.y()+m[9]*p.z()+m[13],
+                    m[2]*p.x()+m[6]*p.y()+m[10]*p.z()+m[14]);
+            };
+            const QVector3D fl(-0.95f,0.9f,0.8f), fr(0.95f,0.9f,0.8f);
+            expect((mapped(matrices[2],fl)-fl-QVector3D(0,0,0.05f)).length()<1e-5f,"mirrored left pivot travels vertically");
+            expect((mapped(matrices[2],fl+QVector3D(0,0,0.8f))-fl-QVector3D(0,0.8f,0.05f)).length()<1e-5f,"forward rolling moves tire top forward");
+            expect((mapped(matrices[4],fr+QVector3D(0,0,0.8f))-fr-QVector3D(0,-0.8f,0)).length()<1e-5f,"reverse right wheel independently rotates");
+            expect(mapped(matrices[0],fl)==fl && mapped(matrices[1],fl)==fl,"chassis and stationary rear wheel stay fixed");
+        }
+        expect(draw(gpu)==5 && bgfx::mock::created_static_vertex_buffers==5,"per-vehicle transforms never reupload meshes");
+        // Drawing a different, unsimulated instance must not inherit the previous wheels.
+        expect(bgfx::mock::captured_matrices.back()[0]==1 &&
+               bgfx::mock::captured_matrices.back()[13]==0,"no wheel state means rest pose");
+        gpu.clear();
+        expect(!gpu.wheelRig(),"clear removes rig");
+        balanced();
     }
     return failures == 0 ? 0 : 1;
 }

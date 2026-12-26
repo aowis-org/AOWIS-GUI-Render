@@ -1,4 +1,5 @@
 #include "map/bgfx/map_bgfx_globe_vehicle_gpu.h"
+#include "map/render/map_globe_vehicle_wheels.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -37,16 +38,19 @@ void MapBgfxGlobeVehicleGpu::clear()
         if (bgfx::isValid(batch.texture)) bgfx::destroy(batch.texture);
     }
     this->batches.clear();
+    this->wheel_rig.reset();
 }
 bool MapBgfxGlobeVehicleGpu::upload(const MapGlobeVehicleAsset &asset)
 {
     clear();
+    this->wheel_rig = mapGlobeVehicleWheelRig(asset);
     bgfx::VertexLayout layout;
     layout.begin().add(bgfx::Attrib::Position,3,bgfx::AttribType::Float)
         .add(bgfx::Attrib::Normal,3,bgfx::AttribType::Float)
         .add(bgfx::Attrib::TexCoord5,2,bgfx::AttribType::Float)
         .add(bgfx::Attrib::TexCoord2,1,bgfx::AttribType::Float).end();
-    for (const MapGlobeVehicleNode &node : asset.nodes) {
+    for (qsizetype i = 0; i < asset.nodes.size(); ++i) {
+        const MapGlobeVehicleNode &node = asset.nodes.at(i);
         if (node.mesh < 0 || node.mesh >= asset.meshes.size()) continue;
         const QMatrix3x3 normal = node.transform.normalMatrix();
         for (const MapGlobeVehiclePrimitive &primitive : asset.meshes[node.mesh]) {
@@ -70,6 +74,7 @@ bool MapBgfxGlobeVehicleGpu::upload(const MapGlobeVehicleAsset &asset)
                 vertices.size()>std::numeric_limits<uint32_t>::max()/sizeof(Vertex)) { clear(); return false; }
             this->batches.emplace_back();
             Batch &batch = this->batches.back();
+            if (this->wheel_rig) batch.wheel = this->wheel_rig->nodeWheel.at(i);
             batch.blend = material.alphaMode == QStringLiteral("BLEND");
             batch.vertices = bgfx::createVertexBuffer(bgfx::copy(vertices.data(),static_cast<uint32_t>(vertices.size()*sizeof(Vertex))),layout);
             batch.texture = bgfx::createTexture2D(static_cast<uint16_t>(image.width()),static_cast<uint16_t>(image.height()),false,1,bgfx::TextureFormat::RGBA8,0,bgfx::copy(image.constBits(),static_cast<uint32_t>(image.sizeInBytes())));
@@ -79,15 +84,32 @@ bool MapBgfxGlobeVehicleGpu::upload(const MapGlobeVehicleAsset &asset)
     return !this->batches.empty();
 }
 unsigned MapBgfxGlobeVehicleGpu::draw(bgfx::ViewId view, bgfx::ProgramHandle program,
-    bgfx::UniformHandle viewProjection, bgfx::UniformHandle sampler, const QMatrix4x4 &clipFromVehicle) const
+    bgfx::UniformHandle viewProjection, bgfx::UniformHandle sampler, const QMatrix4x4 &clipFromVehicle,
+    const aowis::physics::VehicleWheelStates *wheels) const
 {
     if (!bgfx::isValid(program) || !bgfx::isValid(viewProjection) || !bgfx::isValid(sampler)) return 0;
+    std::array<QMatrix4x4, 4> wheelClip;
+    if (wheels && this->wheel_rig)
+        for (std::size_t i = 0; i < wheelClip.size(); ++i)
+        {
+            wheelClip[i] = clipFromVehicle;
+            const auto motion = mapGlobeWheelMotion(this->wheel_rig->collisionShape.wheels[i].radius, (*wheels)[i]);
+            if (!motion) continue;
+            const QVector3D pivot = enu(this->wheel_rig->pivots[i]);
+            QMatrix4x4 local;
+            local.translate(pivot + QVector3D(0,0,float(motion->up_m)));
+            local.rotate(float(motion->radians * 180.0 / std::numbers::pi), 1,0,0);
+            local.translate(-pivot);
+            wheelClip[i] = clipFromVehicle * local;
+        }
     unsigned count=0;
     for (bool blend : {false,true}) {
         for (const Batch &batch : this->batches) {
             if (batch.blend != blend) continue;
             bgfx::setVertexBuffer(0,batch.vertices);
-            bgfx::setUniform(viewProjection,clipFromVehicle.constData());
+            const QMatrix4x4 &clip = wheels && this->wheel_rig && batch.wheel >= 0
+                ? wheelClip[std::size_t(batch.wheel)] : clipFromVehicle;
+            bgfx::setUniform(viewProjection,clip.constData());
             bgfx::setTexture(0,sampler,batch.texture);
             bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_DEPTH_TEST_LEQUAL | BGFX_STATE_MSAA |
                 (blend ? BGFX_STATE_BLEND_ALPHA : BGFX_STATE_WRITE_Z));

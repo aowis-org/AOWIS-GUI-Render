@@ -75,5 +75,17 @@ int main()
         CHECK(!world.setVehicleDriveInput(vehicle,input));
         CHECK(world.advance(dt));
     }
+    // Rebuilding a local physics world preserves the wheel spin phase,
+    // but contacts and spring state are recomputed by the new constraint.
+    VehicleWheelStates retained{};
+    for (std::size_t i=0; i<retained.size(); ++i)
+        retained[i].rotationAngle = 0.4 + double(i);
+    const auto restored = world.addDynamicVehicleBody(shape,initial,1500,&retained);
+    CHECK(restored != 0);
+    VehicleWheelStates result;
+    CHECK(world.vehicleWheelStates(restored,result));
+    for (std::size_t i=0; i<result.size(); ++i)
+        CHECK(std::abs(result[i].rotationAngle-retained[i].rotationAngle) < 1e-5);
+    CHECK(world.remove(restored));
     return EXIT_SUCCESS;
 }

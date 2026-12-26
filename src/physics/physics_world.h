@@ -75,7 +75,10 @@ public:
     // A solid chassis with four independently cast wheel/suspension
     // constraints, parked with brakes applied. Preserves the supplied
     // shape origin. Wheels are not solid bodies for character collisions.
-    Body addDynamicVehicleBody(const VehicleCollisionShape &shape, const BodyState &initial, double massKg);
+    // Optional previous wheel snapshots restore spin phase only, not contact
+    // state, angular velocity or the drive command.
+    Body addDynamicVehicleBody(const VehicleCollisionShape &shape, const BodyState &initial, double massKg,
+                               const VehicleWheelStates *previousWheels = nullptr);
     bool bodyState(Body body, BodyState &result) const;
     // Returns false for a non-vehicle or removed body. Contact is a snapshot
     // of the last physics step, not a new collision query.

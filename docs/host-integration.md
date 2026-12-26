@@ -136,9 +136,11 @@ that region or after leaving walk mode, vehicles retain their latest
 Earth-fixed pose and velocities and resume from that state when the
 world is recreated. Clearing vehicles removes their bodies as well.
 Failed asset uploads do not create invisible obstacles. The view
-supports up to 256 temporary vehicles. The 1500 kg mass and tire/hull
-proportions are provisional approximations derived from the overall
-bounds, not measured wheel meshes or SHERP specifications. The tire
+supports up to 256 temporary vehicles. The 1500 kg mass and hull
+proportions are provisional approximations, not measured SHERP
+specifications. The four named wheel
+subtrees in the GLB supply their actual nominal axle centres, radii and widths;
+assets lacking a complete valid rig retain the bounds-based approximation. The tire
 axles run along the model's right axis, leaving clearance beneath the
 central hull and space between the axles. Each wheel has radius-scaled
 travel (0.10 to 0.32 times tire radius), with provisional 2.6 Hz springs
@@ -153,10 +155,16 @@ changes wake parked vehicles so support is recomputed, and removal
 detaches both constraint and step listener.
 Wheel casts handle tire/terrain and tire/body support, but are not solid
 wheel colliders for walking characters or arbitrary side impacts.
-The physics API can report wheel contact, travel and rotation after a
-step. The whole GLB still renders as one rigid mesh; individual wheel
-animation, tire deformation and parameter tuning remain
-separate. The physics shape origin remains at the overall bounds centre,
+The four GLB wheel nodes (`wheel_FL`, `wheel_FR`, `wheel_RL`, `wheel_RR`)
+and their descendants follow the matching Jolt wheel's rotation and
+suspension travel. Their accumulated axle pivots include parent transforms;
+mirrored left meshes use the same body-space rolling axis as the right.
+The renderer retains static GPU buffers and submits a per-wheel transform
+for each instance. Unsimulated placements without a snapshot use the rest
+pose. The last wheel pose remains visible outside the local physics world,
+and re-created constraints restore the spin phase while recomputing
+suspension/contact state. The model shader still shades from its baked
+mesh normals; tire deformation and parameter tuning remain separate. The physics shape origin remains at the overall bounds centre,
 distinct from its provisional lowered mass centre. Earth-fixed chassis
 pose and velocities are retained across rebases; wheel contacts and
 spring solver state are rebuilt in the new world. The desktop host calls

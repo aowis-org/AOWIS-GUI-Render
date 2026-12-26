@@ -18,6 +18,8 @@ struct MapGlobeVehiclePlacement
     // The latest simulated pose and velocities in ECEF, retained even when
     // this vehicle is outside the active local physics world.
     std::optional<aowis::physics::BodyState> physical_state = std::nullopt;
+    // The last simulated wheel pose in body space. Retained outside the world.
+    std::optional<aowis::physics::VehicleWheelStates> wheel_states = std::nullopt;
 };
 
 // Bounds in the transformed GLB asset's X/right, Y/up, Z/forward axes.

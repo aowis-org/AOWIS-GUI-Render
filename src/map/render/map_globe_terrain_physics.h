@@ -35,9 +35,11 @@ public:
     // bodies (e.g. asset not rendered). Placement IDs must not be reused.
     void syncVehicleColliders(const MapGlobeSurfacePreparation &surface,
         std::span<const MapGlobeVehiclePlacement> vehicles,
-        const std::optional<MapGlobeVehicleBounds> &bounds, const MapGlobeEyePose &eye);
-    // Publish the full ECEF pose and velocities after a physics tick, before
-    // the world can be destroyed/rebased. True means a visible pose changed.
+        const std::optional<MapGlobeVehicleBounds> &bounds, const MapGlobeEyePose &eye,
+        const aowis::physics::VehicleCollisionShape *rigShape = nullptr);
+    // Publish the full ECEF pose, velocities and wheel state after a physics
+    // tick, before the world can be destroyed/rebased. True means a visible
+    // chassis or wheel pose changed.
     bool captureVehicleStates(std::span<MapGlobeVehiclePlacement> vehicles);
     // Send normalized drive demand to one active placement (not a raw Jolt
     // handle). Parked on coverage loss or recreation; never queue commands

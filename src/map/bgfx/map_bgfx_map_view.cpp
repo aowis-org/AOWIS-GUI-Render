@@ -889,7 +889,8 @@ MapGlobeWalkingStep MapBgfxMapView::advanceWalkingPhysics(
     if (this->vehicle_ready && this->globe_network_ready)
         this->terrain_physics.syncVehicleColliders(this->globe_surface->preparation(),
             std::span(this->vehicles.constData(), std::size_t(this->vehicles.size())),
-            this->vehicle_bounds, *this->map_model->globeEyePose());
+            this->vehicle_bounds, *this->map_model->globeEyePose(),
+            this->vehicle_gpu.wheelRig() ? &this->vehicle_gpu.wheelRig()->collisionShape : nullptr);
     else
         this->terrain_physics.clearVehicleColliders();
     const auto step = this->terrain_physics.advanceWalking(this->globe_surface->preparation(),
@@ -2146,6 +2147,8 @@ void MapBgfxMapView::renderGlobe(const QSizeF &logical, bool camera_moving)
                     qWarning() << "SHERP vehicle GPU upload failed";
                 else
                 {
+                    if (!this->vehicle_gpu.wheelRig())
+                        qWarning() << "SHERP has no valid four-wheel rig; using rigid visual and approximate wheels";
                     this->vehicle_bounds = mapGlobeVehicleBounds(asset);
                     if (!this->vehicle_bounds || !mapGlobeVehicleHalfExtent(*this->vehicle_bounds))
                     {
@@ -2194,7 +2197,8 @@ void MapBgfxMapView::renderGlobe(const QSizeF &logical, bool camera_moving)
                 }
                 this->network_frame_stats.draw_calls += this->vehicle_gpu.draw(this->map_view_id,
                     resources.programs[static_cast<std::size_t>(MapBgfxGlobeProgram::Model)],
-                    resources.uniforms.view_projection, resources.albedo_sampler, clip);
+                    resources.uniforms.view_projection, resources.albedo_sampler, clip,
+                    vehicle.wheel_states ? &*vehicle.wheel_states : nullptr);
             }
         }
     }

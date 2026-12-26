@@ -176,6 +176,7 @@ int main()
     CHECK(physics.vehicleColliderCount() == 1);
     CHECK(physics.captureVehicleStates(vehicles));
     CHECK(vehicles[0].physical_state.has_value() && !vehicles[1].physical_state);
+    CHECK(vehicles[0].wheel_states.has_value() && !vehicles[1].wheel_states);
     const auto heightOf = [](const aowis::physics::BodyState &state) {
         double lon = 0, lat = 0, height = 0;
         const auto center = state.center;
@@ -268,12 +269,17 @@ int main()
     CHECK(physics.toggleDriving(surface,driver,bounds));
     CHECK(driver.drivingVehicle() && physics.drivingVehicle());
     const auto boarded = *vehicles[0].physical_state;
+    bool spun = false;
     for (int i=0; i<120; ++i)
     {
         CHECK(physics.advanceWalking(surface,driver,0,1,1.0/60.0,false) != Step::Waiting);
         physics.captureVehicleStates(vehicles);
+        CHECK(vehicles[0].wheel_states);
+        spun = spun || std::any_of(vehicles[0].wheel_states->begin(),vehicles[0].wheel_states->end(),
+            [](const aowis::physics::VehicleWheelState &wheel) { return std::abs(wheel.angularVelocity)>0.1; });
     }
     CHECK(distance(boarded.center,vehicles[0].physical_state->center) > 0.5);
+    CHECK(spun);
     for (int i=0; i<240; ++i)
     {
         CHECK(physics.advanceWalking(surface,driver,0,0,1.0/60.0,false) != Step::Waiting);

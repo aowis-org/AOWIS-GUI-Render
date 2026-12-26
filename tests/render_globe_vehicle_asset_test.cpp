@@ -90,6 +90,7 @@ int main(int argc, char **argv)
     expect(primitive.vertices.at(1).position == QVector3D(1,0,0),"position");
     expect(primitive.vertices.at(2).normal == QVector3D(0,0,1),"normal");
     expect(primitive.vertices.at(2).uv == QVector2D(0,1),"UV");
+    expect(asset.nodes.at(0).parent==-1 && asset.nodes.at(1).parent==0 && asset.nodes.at(2).parent==0,"flattened hierarchy retains parents");
     expect(asset.nodes.at(1).mesh==0 && asset.nodes.at(2).mesh==0,"shared mesh");
     expect(asset.nodes.at(1).transform.map(QVector3D())==QVector3D(10,2,0),"parent transform");
     expect(asset.nodes.at(2).transform.map(QVector3D())==QVector3D(10,0,3),"second instance transform");

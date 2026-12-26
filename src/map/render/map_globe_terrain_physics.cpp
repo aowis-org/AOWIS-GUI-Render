@@ -1,4 +1,5 @@
 #include "map/render/map_globe_terrain_physics.h"
+#include "map/render/map_globe_vehicle_wheels.h"
 
 #ifdef AOWIS_RENDER_HAS_PHYSICS
 #include "geo/geo_web_mercator.h"
@@ -375,7 +376,8 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advanceWalking(
 void MapGlobeTerrainPhysics::syncVehicleColliders(
     const MapGlobeSurfacePreparation &surface,
     std::span<const MapGlobeVehiclePlacement> vehicles,
-    const std::optional<MapGlobeVehicleBounds> &bounds, const MapGlobeEyePose &eye)
+    const std::optional<MapGlobeVehicleBounds> &bounds, const MapGlobeEyePose &eye,
+    const aowis::physics::VehicleCollisionShape *rigShape)
 {
 #ifdef AOWIS_RENDER_HAS_PHYSICS
     if (!this->impl)
@@ -386,7 +388,7 @@ void MapGlobeTerrainPhysics::syncVehicleColliders(
         return;
     }
     const auto extent = mapGlobeVehicleHalfExtent(*bounds);
-    const auto shape = mapGlobeSherpCollisionShape(*bounds);
+    const auto shape = rigShape ? std::optional(*rigShape) : mapGlobeSherpCollisionShape(*bounds);
     if (!extent || !shape)
     {
         clearVehicleColliders();
@@ -443,7 +445,8 @@ void MapGlobeTerrainPhysics::syncVehicleColliders(
         if (!vehicle.physical_state && !liftNewVehicleAboveTerrain(surface, this->impl->frame, collision_extent, initial))
             continue;
 
-        const auto body = this->impl->world.addDynamicVehicleBody(*shape, initial, VehicleMassKg);
+        const auto body = this->impl->world.addDynamicVehicleBody(*shape, initial, VehicleMassKg,
+            vehicle.wheel_states ? &*vehicle.wheel_states : nullptr);
         this->impl->vehicle_bodies.emplace(vehicle.id, body);
         if (body == 0)
             qWarning() << "SHERP dynamic body creation failed";
@@ -465,6 +468,7 @@ void MapGlobeTerrainPhysics::syncVehicleColliders(
     (void)vehicles;
     (void)bounds;
     (void)eye;
+    (void)rigShape;
 #endif
 }
 
@@ -486,6 +490,13 @@ bool MapGlobeTerrainPhysics::captureVehicleStates(std::span<MapGlobeVehiclePlace
         if (!vehicle.physical_state || poseChanged(*vehicle.physical_state, ecef))
             changed = true;
         vehicle.physical_state = ecef;
+        aowis::physics::VehicleWheelStates wheels;
+        if (this->impl->world.vehicleWheelStates(it->second, wheels))
+        {
+            if (!vehicle.wheel_states || mapGlobeWheelPoseChanged(*vehicle.wheel_states, wheels))
+                changed = true;
+            vehicle.wheel_states = wheels;
+        }
     }
     return changed;
 #else
