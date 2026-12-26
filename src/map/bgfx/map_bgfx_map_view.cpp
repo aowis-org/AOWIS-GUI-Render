@@ -4321,6 +4321,46 @@ bool MapBgfxMapView::addSherpVehicle(double longitude_deg, double latitude_deg, 
     return true;
 }
 
+bool MapBgfxMapView::spawnSherpAhead(double distance_m)
+{
+    if (!this->map_model || this->map_model->viewMode() != MapViewMode::Globe
+        || !std::isfinite(distance_m) || distance_m <= 0.0)
+        return false;
+
+    const std::optional<MapGlobeEyePose> &pose = this->map_model->globeEyePose();
+    if (!pose || !pose->ground_walk)
+        return false;
+
+    double longitude = 0.0;
+    double latitude = 0.0;
+    if (!GeoWgs84Ellipsoid::ecefToGeodetic(pose->eye, &longitude, &latitude))
+        return false;
+
+    const GeoWgs84Ellipsoid::LocalFrame frame =
+        GeoWgs84Ellipsoid::localFrameAtGeodetic(longitude, latitude, 0.0);
+    // The walking camera's right axis is horizontal even when looking up or down.
+    const QVector3D right = pose->orientation.rotatedVector(QVector3D(1.0f, 0.0f, 0.0f));
+    const double east = -QVector3D::dotProduct(right, frame.north);
+    const double north = QVector3D::dotProduct(right, frame.east);
+    const double length = std::hypot(east, north);
+    if (!std::isfinite(length) || length < 1e-6)
+        return false;
+
+    CoordinateWGS84 coordinate;
+    if (!GeoWgs84Ellipsoid::offsetGeodetic(longitude, latitude,
+            distance_m * east / length, distance_m * north / length,
+            &coordinate.longitude_deg, &coordinate.latitude_deg))
+        return false;
+
+    double height_m = 0.0;
+    if (!walkingGroundHeightAtCoordinate(coordinate, &height_m, true))
+        return false;
+
+    const double heading_deg = qRadiansToDegrees(std::atan2(east, north));
+    return addSherpVehicle(coordinate.longitude_deg, coordinate.latitude_deg,
+                           height_m, heading_deg);
+}
+
 void MapBgfxMapView::clearVehicles()
 {
     this->vehicles.clear();

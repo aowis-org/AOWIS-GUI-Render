@@ -195,6 +195,9 @@ public:
 
     // Temporary scene vehicles; height is the rendered ellipsoid height in metres.
     bool addSherpVehicle(double longitude_deg, double latitude_deg, double height_m, double heading_deg = 0.0);
+    // Spawn on the rendered terrain ahead of the active walking eye.
+    // Returns false if walking is inactive or terrain height is unavailable.
+    bool spawnSherpAhead(double distance_m = 8.0);
     void clearVehicles();
     QString graphicsApiName() const;
     // Picking with the QRhi rules at the model's current camera: 2D
