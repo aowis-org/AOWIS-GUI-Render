@@ -142,18 +142,31 @@ bounds, not measured wheel meshes or SHERP specifications. The tire
 axles run along the model's right axis, leaving clearance beneath the
 central hull and space between the axles. Each wheel has radius-scaled
 travel (0.10 to 0.32 times tire radius), with provisional 2.6 Hz springs
-and 0.8 damping ratio; the controller applies the brakes without drive
-torque or steering. Terrain changes wake parked vehicles so support is
-recomputed, and removal detaches both constraint and step listener.
+and 0.8 damping ratio. The Jolt tracked-vehicle controller couples the
+front and rear tires on each side, without adding a metal track mesh.
+Forward, reverse and counter-rotation are supported using signed drive
+demands in [-1, 1] (not target speeds). Zero/zero applies the parking
+brake; a single stationary side is approximated by a 0.1 relative speed
+ratio because Jolt's tracked controller requires nonzero ratios. Motor
+torque, single low-range transmission and grip are provisional. Terrain
+changes wake parked vehicles so support is recomputed, and removal
+detaches both constraint and step listener.
 Wheel casts handle tire/terrain and tire/body support, but are not solid
 wheel colliders for walking characters or arbitrary side impacts.
 The physics API can report wheel contact, travel and rotation after a
 step. The whole GLB still renders as one rigid mesh; individual wheel
-animation, skid steering, tire deformation and parameter tuning remain
+animation, driving input/seat selection, tire deformation and parameter tuning remain
 separate. The physics shape origin remains at the overall bounds centre,
 distinct from its provisional lowered mass centre. Earth-fixed chassis
 pose and velocities are retained across rebases; wheel contacts and
-spring solver state are rebuilt in the new world.
+spring solver state are rebuilt in the new world. Render provides
+`setSherpDriveInput(id, input)` for a selected active placement and
+`parkSherpVehicles()` to brake all. The host can use
+`vehicleDriveFromAxes(forward, turnRight)` to mix configurable movement
+actions into side demands. No GUI driving controls or seat selection
+are connected yet. Coverage interruption, focus loss and opening the
+spawn HUD park all vehicles; recreated bodies also start parked. A
+rejected input is not queued for a later body.
 
 ### Native window (`RenderTarget::NativeWindow`)
 

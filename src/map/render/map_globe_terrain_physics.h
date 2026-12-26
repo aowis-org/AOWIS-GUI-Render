@@ -39,6 +39,11 @@ public:
     // Publish the full ECEF pose and velocities after a physics tick, before
     // the world can be destroyed/rebased. True means a visible pose changed.
     bool captureVehicleStates(std::span<MapGlobeVehiclePlacement> vehicles);
+    // Send normalized drive demand to one active placement (not a raw Jolt
+    // handle). Parked on coverage loss or recreation; never queue commands
+    // for missing bodies. The host must submit fresh input on resume.
+    bool setVehicleDriveInput(std::uint64_t id, aowis::physics::VehicleDriveInput input);
+    void parkVehicles();
     void clearVehicleColliders();
     std::size_t vehicleColliderCount() const;
     void reset();

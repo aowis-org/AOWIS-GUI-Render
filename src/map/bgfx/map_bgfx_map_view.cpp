@@ -721,6 +721,7 @@ void MapBgfxMapView::handleFocusOut()
     if (focusLossIsInternalPointerRouting())
         return;
 #endif
+    parkSherpVehicles();
     if (this->navigation_cancel)
         this->navigation_cancel();
     this->hud.closePopup();
@@ -878,7 +879,10 @@ MapGlobeWalkingStep MapBgfxMapView::advanceWalkingPhysics(
         || !this->host->mapViewVisible() || panoramaShown()
         || this->map_model->viewMode() != MapViewMode::Globe
         || !this->map_model->globeEyePose() || !this->map_model->globeEyePose()->ground_walk)
+    {
+        this->terrain_physics.parkVehicles();
         return MapGlobeWalkingStep::Waiting;
+    }
     // Reconcile before the fixed physics step, including additions from the
     // spawn HUD since the last frame. Only successfully uploaded assets
     // can provide colliders, so a failed draw does not create invisible walls.
@@ -4431,6 +4435,26 @@ bool MapBgfxMapView::spawnSherpAhead(double distance_m)
 
     return addSherpVehicle(coordinate.longitude_deg, coordinate.latitude_deg,
                            height_m, spawn->heading_deg);
+}
+
+bool MapBgfxMapView::setSherpDriveInput(std::uint64_t id, aowis::physics::VehicleDriveInput input)
+{
+    if (!this->initialized || !this->globe_ready || !this->vehicle_ready
+        || !this->globe_network_ready || !this->globe_surface
+        || !this->host->mapViewVisible() || panoramaShown()
+        || this->map_model->viewMode() != MapViewMode::Globe
+        || !this->map_model->globeEyePose() || !this->map_model->globeEyePose()->ground_walk
+        || this->globe_surface->preparation().windowDirty())
+    {
+        parkSherpVehicles();
+        return false;
+    }
+    return this->terrain_physics.setVehicleDriveInput(id, input);
+}
+
+void MapBgfxMapView::parkSherpVehicles()
+{
+    this->terrain_physics.parkVehicles();
 }
 
 void MapBgfxMapView::clearVehicles()

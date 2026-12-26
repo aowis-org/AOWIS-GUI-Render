@@ -1,4 +1,5 @@
 #pragma once
+#include "physics/vehicle_skid_steer.h"
 #include <array>
 #include <memory>
 #include <cstdint>
@@ -38,6 +39,8 @@ inline WheelSuspensionGeometry vehicleWheelSuspension(double radius) {
 struct VehicleCollisionShape {
     Vector chassisCenter;
     Vector chassisHalfExtent;
+    // Front-left, front-right, rear-left, rear-right. Each side is driven
+    // together by the skid-steer transmission.
     std::array<WheelCollisionShape, 4> wheels{};
 };
 // Read-only state of the most recent vehicle simulation step. Lengths
@@ -77,6 +80,12 @@ public:
     // Returns false for a non-vehicle or removed body. Contact is a snapshot
     // of the last physics step, not a new collision query.
     bool vehicleWheelStates(Body body, VehicleWheelStates &result) const;
+    // Signed normalized left/right drive demand, held until replaced.
+    // Zero/zero applies the parking brake. Invalid input or a non-vehicle
+    // handle returns false without changing the existing command.
+    bool setVehicleDriveInput(Body body, VehicleDriveInput input);
+    // Brake every vehicle (on an input/coverage/session interruption).
+    void parkVehicles();
     // Static triangle mesh, local metres relative to origin; winding faces the collidable side.
     Body addTerrainMesh(Vector origin, const std::vector<Vector> &vertices,
                         const std::vector<std::uint32_t> &indices);

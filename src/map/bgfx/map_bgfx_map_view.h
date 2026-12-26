@@ -200,8 +200,14 @@ public:
     // Returns false if walking is inactive, terrain height is unavailable,
     // or the temporary vehicle inventory is full.
     bool spawnSherpAhead(double distance_m = 8.0);
+    // The future driver/seat selection supplies the stable placement ID.
+    // Input is ignored when the local physics world cannot support it.
+    bool setSherpDriveInput(std::uint64_t id, aowis::physics::VehicleDriveInput input);
+    void parkSherpVehicles();
     void setVehicleMenu(bool open, bool failed)
     {
+        if (open)
+            parkSherpVehicles();
         this->hud.setVehicleMenu(open, failed);
         requestRedraw();
     }

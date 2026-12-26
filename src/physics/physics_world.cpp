@@ -12,7 +12,7 @@
 #include <Jolt/Physics/Body/BodyLock.h>
 #include <Jolt/Physics/Vehicle/VehicleConstraint.h>
 #include <Jolt/Physics/Vehicle/VehicleCollisionTester.h>
-#include <Jolt/Physics/Vehicle/WheeledVehicleController.h>
+#include <Jolt/Physics/Vehicle/TrackedVehicleController.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
@@ -250,13 +250,31 @@ World::Body World::addDynamicVehicleBody(const VehicleCollisionShape &shape, con
     JPH::VehicleConstraintSettings settings;
     settings.mUp = JPH::Vec3::sAxisY();
     settings.mForward = -JPH::Vec3::sAxisZ();
-    // Four non-steering wheels. The prototype is parked; no drive torque
-    // is connected. Skid steering is a later controller step.
-    JPH::Ref<JPH::WheeledVehicleControllerSettings> controllerSettings = new JPH::WheeledVehicleControllerSettings();
-    controllerSettings->mDifferentials.clear();
+    // A SHERP has no steerable axles. Use Jolt's tracked controller as
+    // two coupled wheel groups, without adding any physical track shape.
+    JPH::Ref<JPH::TrackedVehicleControllerSettings> controllerSettings = new JPH::TrackedVehicleControllerSettings();
+    controllerSettings->mEngine.mMaxTorque = static_cast<float>(0.12 * massKg);
+    controllerSettings->mEngine.mMinRPM = 800.0f;
+    controllerSettings->mEngine.mMaxRPM = 3200.0f;
+    // A low-range prototype transmission, not a measured SHERP gearbox.
+    controllerSettings->mTransmission.mGearRatios = {5.0f};
+    controllerSettings->mTransmission.mReverseGearRatios = {-6.0f};
+    controllerSettings->mTransmission.mShiftUpRPM = 2800.0f;
+    controllerSettings->mTransmission.mShiftDownRPM = 1200.0f;
+    for (JPH::uint side = 0; side < 2; ++side) {
+        JPH::VehicleTrackSettings &track = controllerSettings->mTracks[side];
+        track.mDrivenWheel = side;
+        track.mWheels = {side, side + 2};
+        const double radius = shape.wheels[side].radius;
+        // Two wheels per side, each approximated as 5% of total mass.
+        // Inertia is reflected to the directly driven wheel.
+        track.mInertia = static_cast<float>(0.05 * massKg * radius * radius);
+        track.mMaxBrakeTorque = static_cast<float>(0.5 * massKg * 9.81 * radius);
+        track.mDifferentialRatio = 6.0f;
+    }
     settings.mController = controllerSettings.GetPtr();
     for (const WheelCollisionShape &part : shape.wheels) {
-        JPH::Ref<JPH::WheelSettingsWV> wheel = new JPH::WheelSettingsWV();
+        JPH::Ref<JPH::WheelSettingsTV> wheel = new JPH::WheelSettingsTV();
         // Scale suspension travel to the tire size, with nominal ride
         // height near the original GLB wheel centre at equilibrium.
         const WheelSuspensionGeometry suspension = vehicleWheelSuspension(part.radius);
@@ -270,10 +288,10 @@ World::Body World::addDynamicVehicleBody(const VehicleCollisionShape &shape, con
         wheel->mSuspensionMinLength = static_cast<float>(suspension.minLength);
         wheel->mSuspensionMaxLength = static_cast<float>(suspension.maxLength);
         wheel->mSuspensionSpring = JPH::SpringSettings(JPH::ESpringMode::FrequencyAndDamping, 2.6f, 0.8f);
-        wheel->mMaxSteerAngle = 0.0f;
-        // Assume 5% of total mass per wheel for rotational inertia only.
-        wheel->mInertia = static_cast<float>(0.5 * (0.05 * massKg) * part.radius * part.radius);
-        wheel->mMaxBrakeTorque = static_cast<float>(massKg * 9.81 * part.radius * 0.5);
+        // Longitudinal grip and lower lateral resistance for skid steering.
+        // These are tuning parameters, not measured tire coefficients.
+        wheel->mLongitudinalFriction = 2.0f;
+        wheel->mLateralFriction = 0.8f;
         settings.mWheels.push_back(wheel.GetPtr());
     }
 
@@ -294,9 +312,9 @@ World::Body World::addDynamicVehicleBody(const VehicleCollisionShape &shape, con
     constraint->SetVehicleCollisionTester(new JPH::VehicleCollisionTesterCastCylinder(1));
     constraint->SetNumStepsBetweenCollisionTestActive(1);
     constraint->SetNumStepsBetweenCollisionTestInactive(1);
-    JPH::WheeledVehicleController *controller =
-        static_cast<JPH::WheeledVehicleController *>(constraint->GetController());
-    controller->SetDriverInput(0.0f, 0.0f, 1.0f, 0.0f);
+    JPH::TrackedVehicleController *controller =
+        static_cast<JPH::TrackedVehicleController *>(constraint->GetController());
+    controller->SetDriverInput(0.0f, 1.0f, 1.0f, 1.0f);
     this->impl->vehicles.emplace(handle, constraint);
     this->impl->system.AddConstraint(constraint.GetPtr());
     this->impl->system.AddStepListener(constraint.GetPtr());
@@ -345,6 +363,28 @@ bool World::vehicleWheelStates(Body body, VehicleWheelStates &result) const {
     }
     result = states;
     return true;
+}
+
+bool World::setVehicleDriveInput(Body body, VehicleDriveInput input) {
+    const auto command = vehicleTrackedDrive(input);
+    const auto it = this->impl->vehicles.find(body);
+    if (!command || it == this->impl->vehicles.end()) return false;
+    JPH::TrackedVehicleController *controller =
+        static_cast<JPH::TrackedVehicleController *>(it->second->GetController());
+    if (controller->GetForwardInput() == command->throttle &&
+        controller->GetLeftRatio() == command->leftRatio &&
+        controller->GetRightRatio() == command->rightRatio &&
+        controller->GetBrakeInput() == command->brake) return true;
+    controller->SetDriverInput(command->throttle, command->leftRatio,
+        command->rightRatio, command->brake);
+    // A vehicle can be asleep when the driver starts or releases input.
+    this->impl->system.GetBodyInterface().ActivateBody(this->impl->bodies.at(body));
+    return true;
+}
+
+void World::parkVehicles() {
+    for (const auto &entry : this->impl->vehicles)
+        setVehicleDriveInput(entry.first, {});
 }
 
 World::Body World::addTerrainMesh(Vector origin, const std::vector<Vector> &vertices,

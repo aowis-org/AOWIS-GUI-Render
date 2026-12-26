@@ -199,12 +199,18 @@ int main()
     // Repeated inventory sync must retain exactly one nearby body.
     physics.syncVehicleColliders(surface, vehicles, bounds, eye);
     CHECK(physics.vehicleColliderCount() == 1);
+    CHECK(!physics.setVehicleDriveInput(2, {1,1})); // outside local world
+    CHECK(!physics.setVehicleDriveInput(1, {2,1})); // invalid demand
+    CHECK(physics.setVehicleDriveInput(1, {1,1}));
+    // Do not advance this command before the rebase. The interruption
+    // must park the vehicle; otherwise it will drive away on resume.
     // A render-origin rebase drops stale terrain geometry, not the
     // fixed-world vehicle body. No duplicate is made after rebuilding.
     model.setGlobeEyePose(eye);
     CHECK(surface.setRenderOriginEcef({eye.eye.x + 5.0, eye.eye.y, eye.eye.z}));
     CHECK(!physics.sync(surface, eye) && !physics.coverageReady());
     CHECK(physics.vehicleColliderCount() == 1);
+    CHECK(!physics.setVehicleDriveInput(1, {1,1})); // cannot queue drive
     const auto paused_vehicle = *vehicles[0].physical_state;
     CHECK(physics.advanceWalking(surface, walking, 0, 0, 1.0, false) == Step::Waiting);
     CHECK(!physics.captureVehicleStates(vehicles));
@@ -225,6 +231,7 @@ int main()
     // Clearing the placement removes the blocking body before the next step.
     physics.clearVehicleColliders();
     CHECK(physics.vehicleColliderCount() == 0);
+    CHECK(!physics.setVehicleDriveInput(1, {1,1}));
     for (int i = 0; i < 90; ++i)
         CHECK(physics.advanceWalking(surface, walking, 0, 1, 1.0/60.0, true) != Step::Waiting);
     CHECK(distance(before_vehicle, walking.feetPosition()) > 7.5);

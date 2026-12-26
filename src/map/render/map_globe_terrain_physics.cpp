@@ -128,6 +128,7 @@ bool MapGlobeTerrainPhysics::sync(const MapGlobeSurfacePreparation &surface, con
         // physics frame but drop its terrain bodies until the window is valid.
         if (this->impl)
             this->impl->cache.clear(this->impl->world);
+        parkVehicles();
         return false;
     }
 
@@ -204,6 +205,8 @@ bool MapGlobeTerrainPhysics::sync(const MapGlobeSurfacePreparation &surface, con
     if (!previously_ready || !this->coverage_ready ||
         body_generation != this->impl->cache.bodyGeneration())
         this->impl->check_spawn_height = true;
+    if (!this->coverage_ready)
+        parkVehicles();
     return pending;
 #else
     (void)surface;
@@ -230,7 +233,10 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advanceWalking(
     using aowis::physics::CharacterState;
     using aowis::physics::Vector;
     if (!this->coverage_ready || !this->impl || surface.windowDirty())
+    {
+        parkVehicles();
         return Step::Waiting;
+    }
     if (!std::isfinite(seconds) || seconds < 0.0 ||
         !std::isfinite(right) || !std::isfinite(forward))
         return Step::Unchanged;
@@ -248,7 +254,10 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advanceWalking(
         constexpr double ray_start = 9000.0 * MapModel::MaxView3dVerticalExaggeration + 1000.0;
         const auto kind = surface.drawnSurfaceHeightAt(coordinate, ray_start, &height);
         if (kind == MapGlobeSurfacePreparation::DrawnSurfaceHeight::Unknown || !std::isfinite(height))
+        {
+            parkVehicles();
             return Step::Waiting;
+        }
         // Flat terrain uses the ellipsoid; its tessellated collider may
         // sit slightly lower. Gravity will settle the capsule onto it.
         if (kind == MapGlobeSurfacePreparation::DrawnSurfaceHeight::Flat)
@@ -264,13 +273,19 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advanceWalking(
             this->impl->character = this->impl->world.addCharacter(
                 this->impl->frame.toLocal({feet.x, feet.y, feet.z}));
             if (this->impl->character == 0)
+            {
+                parkVehicles();
                 return Step::Waiting;
+            }
         }
         this->impl->check_spawn_height = false;
         this->walking_started = true;
     }
     if (this->impl->character == 0)
+    {
+        parkVehicles();
         return Step::Waiting;
+    }
 
     Vector velocity;
     // Reuse the existing configurable controls' speed/heading convention.
@@ -289,11 +304,17 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advanceWalking(
     }
     if (!this->impl->world.setCharacterVelocity(this->impl->character, velocity) ||
         !this->impl->world.advance(seconds))
+    {
+        parkVehicles();
         return Step::Waiting;
+    }
 
     CharacterState state;
     if (!this->impl->world.characterState(this->impl->character, state))
+    {
+        parkVehicles();
         return Step::Waiting;
+    }
     const Vector ecef = this->impl->frame.toEcef(state.feet);
     return walking.setFeetPosition({ecef.x, ecef.y, ecef.z}) ? Step::Moved : Step::Unchanged;
 #else
@@ -328,7 +349,10 @@ void MapGlobeTerrainPhysics::syncVehicleColliders(
         return;
     }
     if (!this->coverage_ready || surface.windowDirty())
+    {
+        parkVehicles();
         return;
+    }
 
     // Include maximum tire droop in both the terrain clearance and the
     // conservative streaming radius; the mesh bounds describe nominal ride.
@@ -423,6 +447,29 @@ bool MapGlobeTerrainPhysics::captureVehicleStates(std::span<MapGlobeVehiclePlace
 #else
     (void)vehicles;
     return false;
+#endif
+}
+
+bool MapGlobeTerrainPhysics::setVehicleDriveInput(std::uint64_t id, aowis::physics::VehicleDriveInput input)
+{
+#ifdef AOWIS_RENDER_HAS_PHYSICS
+    if (!this->impl || !this->coverage_ready)
+        return false;
+    const auto it = this->impl->vehicle_bodies.find(id);
+    return it != this->impl->vehicle_bodies.end() && it->second != 0 &&
+        this->impl->world.setVehicleDriveInput(it->second, input);
+#else
+    (void)id;
+    (void)input;
+    return false;
+#endif
+}
+
+void MapGlobeTerrainPhysics::parkVehicles()
+{
+#ifdef AOWIS_RENDER_HAS_PHYSICS
+    if (this->impl)
+        this->impl->world.parkVehicles();
 #endif
 }
 
