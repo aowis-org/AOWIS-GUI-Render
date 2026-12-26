@@ -82,7 +82,7 @@ bool updateDrivingCamera(const MapGlobePhysicsFrame &physics_frame,
     const auto body = mapGlobeVehicleBodyToLocal(*tangent,ecef);
     const auto chase = walking.cockpitCamera()
         ? mapGlobeVehicleCockpitCamera(body,bounds,walking.drivingYaw(),walking.drivingPitch())
-        : mapGlobeVehicleChaseCamera(body,*mapGlobeVehicleHalfExtent(bounds),walking.drivingYaw(),walking.drivingPitch());
+        : mapGlobeVehicleChaseCamera(body,*mapGlobeVehicleHalfExtent(bounds),walking.drivingYaw(),walking.drivingPitch(),walking.chaseDistanceScale());
     const auto eye = tangent->toEcef(chase.eye);
     return walking.setDrivingCamera({eye.x,eye.y,eye.z},chase.heading_deg,chase.elevation_deg);
 }
@@ -281,8 +281,9 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advanceWalking(
             parkVehicles();
             return Step::Waiting;
         }
-        return updateDrivingCamera(this->impl->frame,body,this->occupied_bounds,walking)
-            ? Step::Moved : Step::Unchanged;
+        const bool resetting = walking.advanceChaseCamera(seconds);
+        const bool camera_moved = updateDrivingCamera(this->impl->frame,body,this->occupied_bounds,walking);
+        return camera_moved || resetting ? Step::Moved : Step::Unchanged;
     }
     // A vanished vehicle/disabled render must not respawn the character
     // at a floating chase-camera location. Escape still leaves walk mode.

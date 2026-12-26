@@ -171,6 +171,8 @@ int main()
     access.axisZ = {-1,0,0};
     chase = mapGlobeVehicleChaseCamera(access,access_extent);
     CHECK(near(chase.heading_deg,90) && chase.eye.x < -5 && near(chase.eye.z,0));
+    const auto zoomed = mapGlobeVehicleChaseCamera(access,access_extent,0,0,2.0);
+    CHECK(near(zoomed.eye.x-access.center.x,2.0*(chase.eye.x-access.center.x)));
     const auto orbit = mapGlobeVehicleChaseCamera(access,access_extent,90,0);
     CHECK(near(orbit.heading_deg,180) && orbit.eye.z < -5);
     const MapGlobeVehicleBounds cockpit_bounds{{-0.8,0,-2},{0.8,2.4,2}};

@@ -39,6 +39,8 @@ bool MapGlobeWalking::look(double heading_delta_deg, double elevation_delta_deg)
         return false;
     if (this->driving_vehicle)
     {
+        if (heading_delta_deg != 0.0 || elevation_delta_deg != 0.0)
+            this->chase_reset_active = false;
         this->driving_yaw = std::remainder(this->driving_yaw + heading_delta_deg, 360.0);
         const double limit = this->cockpit_camera ? MaxElevationDeg : 55.0;
         this->driving_pitch = std::clamp(this->driving_pitch + elevation_delta_deg, -limit, limit);
@@ -51,6 +53,38 @@ bool MapGlobeWalking::look(double heading_delta_deg, double elevation_delta_deg)
         return false;
     this->heading_deg = heading;
     this->elevation_deg = elevation;
+    return true;
+}
+
+void MapGlobeWalking::zoomChaseCamera(double steps)
+{
+    if (!this->driving_vehicle || this->cockpit_camera || !std::isfinite(steps) || steps == 0.0)
+        return;
+    this->chase_reset_active = false;
+    this->chase_distance_scale = std::clamp(this->chase_distance_scale * std::exp(-0.15 * steps), 0.65, 4.0);
+}
+
+void MapGlobeWalking::resetChaseCamera()
+{
+    if (this->driving_vehicle && !this->cockpit_camera)
+        this->chase_reset_active = true;
+}
+
+bool MapGlobeWalking::advanceChaseCamera(double seconds)
+{
+    if (!this->chase_reset_active || this->cockpit_camera || !std::isfinite(seconds) || seconds <= 0.0)
+        return false;
+    const double decay = std::exp(-8.0 * seconds);
+    this->driving_yaw *= decay;
+    this->driving_pitch *= decay;
+    this->chase_distance_scale = 1.0 + (this->chase_distance_scale - 1.0) * decay;
+    if (std::abs(this->driving_yaw) < 0.05 && std::abs(this->driving_pitch) < 0.05
+        && std::abs(this->chase_distance_scale - 1.0) < 0.001)
+    {
+        this->driving_yaw = this->driving_pitch = 0.0;
+        this->chase_distance_scale = 1.0;
+        this->chase_reset_active = false;
+    }
     return true;
 }
 

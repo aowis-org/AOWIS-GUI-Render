@@ -47,10 +47,15 @@ public:
     bool cockpitCamera() const { return this->cockpit_camera; }
     double drivingYaw() const { return this->driving_yaw; }
     double drivingPitch() const { return this->driving_pitch; }
+    double chaseDistanceScale() const { return this->chase_distance_scale; }
+    void zoomChaseCamera(double steps);
+    void resetChaseCamera();
+    bool advanceChaseCamera(double seconds);
     void toggleDrivingCamera() {
         if (!this->driving_vehicle) return;
         this->cockpit_camera = !this->cockpit_camera;
         this->driving_yaw = this->driving_pitch = 0.0;
+        this->chase_reset_active = false;
     }
     void requestJump() { if (!this->driving_vehicle) this->jump_requested = true; }
     bool takeJumpRequest() { const bool requested = this->jump_requested; this->jump_requested = false; return requested; }
@@ -69,6 +74,8 @@ private:
     bool cockpit_camera = false;
     double driving_yaw = 0.0;
     double driving_pitch = 0.0;
+    double chase_distance_scale = 1.0;
+    bool chase_reset_active = false;
 };
 
 #endif // MAP_GLOBE_WALKING_H

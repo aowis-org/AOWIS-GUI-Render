@@ -112,7 +112,15 @@ int main()
     check(near(driving.headingDeg(),90) && near(driving.elevationDeg(),-25), "chase orientation");
     check(!driving.move(0,1,1,false) && driving.look(5,5), "seated state allows mouse-look only");
     check(near(driving.drivingYaw(),5) && near(driving.drivingPitch(),5), "driving look offsets");
+    driving.zoomChaseCamera(2);
+    check(driving.chaseDistanceScale() < 1.0, "wheel zoom moves chase camera closer");
+    driving.resetChaseCamera();
+    check(driving.advanceChaseCamera(0.1) && driving.drivingYaw() > 0 && driving.drivingYaw() < 5, "reset animates orbit");
+    driving.advanceChaseCamera(2.0);
+    check(near(driving.chaseDistanceScale(),1) && near(driving.drivingYaw(),0) && near(driving.drivingPitch(),0), "reset restores default chase pose");
     driving.toggleDrivingCamera();
+    driving.zoomChaseCamera(2);
+    check(near(driving.chaseDistanceScale(),1), "cockpit ignores chase zoom");
     check(driving.cockpitCamera() && near(driving.drivingYaw(),0), "cockpit toggle resets look");
     check(!driving.setDrivingCamera(chase_eye,90,-25), "unchanged chase pose");
     driving = origin;
