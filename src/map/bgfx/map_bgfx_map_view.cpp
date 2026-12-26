@@ -14,6 +14,7 @@
 #include "map/bgfx/map_bgfx_2d_picking.h"
 #include "map/bgfx/map_bgfx_layer_visibility.h"
 #include "map/render/map_globe_vertical_transform.h"
+#include "map/render/map_globe_vehicle_spawn.h"
 #include "map/render/map_terrain_mesh_scheduler.h"
 #include "map/render/map_render_diagnostics.h"
 #include "map/render/map_tile_streaming_policy.h"
@@ -4331,34 +4332,20 @@ bool MapBgfxMapView::spawnSherpAhead(double distance_m)
     if (!pose || !pose->ground_walk)
         return false;
 
-    double longitude = 0.0;
-    double latitude = 0.0;
-    if (!GeoWgs84Ellipsoid::ecefToGeodetic(pose->eye, &longitude, &latitude))
-        return false;
-
-    const GeoWgs84Ellipsoid::LocalFrame frame =
-        GeoWgs84Ellipsoid::localFrameAtGeodetic(longitude, latitude, 0.0);
-    // The walking camera's right axis is horizontal even when looking up or down.
-    const QVector3D right = pose->orientation.rotatedVector(QVector3D(1.0f, 0.0f, 0.0f));
-    const double east = -QVector3D::dotProduct(right, frame.north);
-    const double north = QVector3D::dotProduct(right, frame.east);
-    const double length = std::hypot(east, north);
-    if (!std::isfinite(length) || length < 1e-6)
+    const std::optional<MapGlobeVehicleSpawn> spawn = mapGlobeVehicleSpawnAhead(*pose, distance_m);
+    if (!spawn)
         return false;
 
     CoordinateWGS84 coordinate;
-    if (!GeoWgs84Ellipsoid::offsetGeodetic(longitude, latitude,
-            distance_m * east / length, distance_m * north / length,
-            &coordinate.longitude_deg, &coordinate.latitude_deg))
-        return false;
+    coordinate.longitude_deg = spawn->longitude_deg;
+    coordinate.latitude_deg = spawn->latitude_deg;
 
     double height_m = 0.0;
     if (!walkingGroundHeightAtCoordinate(coordinate, &height_m, true))
         return false;
 
-    const double heading_deg = qRadiansToDegrees(std::atan2(east, north));
     return addSherpVehicle(coordinate.longitude_deg, coordinate.latitude_deg,
-                           height_m, heading_deg);
+                           height_m, spawn->heading_deg);
 }
 
 void MapBgfxMapView::clearVehicles()

@@ -1,4 +1,5 @@
 #include "map/render/map_globe_walking.h"
+#include "map/render/map_globe_vehicle_spawn.h"
 
 #include <cmath>
 #include <cstdio>
@@ -93,6 +94,36 @@ int main()
     MapGlobeWalking antimeridian(179.99999, 0.0, 0.0, 90.0);
     check(antimeridian.move(0.0, 1.0, 1.0, true), "antimeridian step succeeds");
     check(antimeridian.longitudeDeg() < -179.9, "antimeridian wraps longitude");
+
+    for (double heading : {0.0, 90.0, -90.0, 180.0})
+    {
+        MapGlobeWalking player(8.0, 50.0, 400.0, heading);
+        const auto level = mapGlobeVehicleSpawnAhead(player.eyePose(), 8.0);
+        check(level.has_value(), "vehicle spawn resolves cardinal heading");
+        if (!level)
+            continue;
+        MapGlobeWalking destination(level->longitude_deg, level->latitude_deg, 0.0, 0.0);
+        check(near(displacementM(player, destination), 8.0, 0.002), "vehicle spawn distance");
+        check(near(std::remainder(level->heading_deg - heading, 360.0), 0.0, 0.001),
+              "vehicle spawn heading");
+        for (double pitch : {89.0, -89.0})
+        {
+            player.look(0.0, pitch - player.elevationDeg());
+            const auto tilted = mapGlobeVehicleSpawnAhead(player.eyePose(), 8.0);
+            check(tilted && near(tilted->longitude_deg, level->longitude_deg, 1e-8)
+                  && near(tilted->latitude_deg, level->latitude_deg, 1e-8),
+                  "vehicle spawn independent of camera pitch");
+        }
+    }
+    MapGlobeEyePose nonwalking = origin.eyePose();
+    nonwalking.ground_walk = false;
+    check(!mapGlobeVehicleSpawnAhead(nonwalking, 8.0), "nonwalking spawn rejected");
+    for (double distance : {0.0, -1.0, std::numeric_limits<double>::quiet_NaN(),
+                            std::numeric_limits<double>::infinity()})
+        check(!mapGlobeVehicleSpawnAhead(origin.eyePose(), distance), "invalid spawn distance rejected");
+    const MapGlobeWalking edge(179.99999, 0.0, 0.0, 90.0);
+    const auto across = mapGlobeVehicleSpawnAhead(edge.eyePose(), 8.0);
+    check(across && across->longitude_deg < -179.9, "vehicle spawn wraps antimeridian");
 
     if (failures == 0)
         std::puts("Globe walking tests passed");
