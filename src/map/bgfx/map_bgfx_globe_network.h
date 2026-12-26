@@ -70,6 +70,7 @@ public:
     bool initialize();
     void release();
     bool ready() const;
+    MapBgfxGlobeGpu::Input vehicleDrawResources() const;
 
     // --- Inputs (stored; applied by the next globe frame) -----------------
     void setNetworkSnapshot(const NetworkRenderSnapshot &snapshot);

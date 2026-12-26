@@ -840,3 +840,10 @@ MapRenderHit MapBgfxGlobeNetwork::hitTest(const QPointF &screen_position, const 
         return entityHit(best_link_type, best_link);
     return no_hit;
 }
+
+MapBgfxGlobeGpu::Input MapBgfxGlobeNetwork::vehicleDrawResources() const
+{
+    MapBgfxGlobeGpu::Input input;
+    this->gpu_resources.populateInput(&input);
+    return input;
+}

@@ -8,6 +8,7 @@
 #include "map/bgfx/map_bgfx_2d_imagery_gpu.h"
 #include "map/bgfx/map_bgfx_2d_symbology.h"
 #include "map/bgfx/map_bgfx_globe_network.h"
+#include "map/bgfx/map_bgfx_globe_vehicle_gpu.h"
 #include "map/bgfx/map_bgfx_globe_icon_index.h"
 #include "map/bgfx/map_bgfx_globe_height_cache.h"
 #include "map/bgfx/map_bgfx_globe_surface.h"
@@ -192,6 +193,9 @@ public:
     // keyboard focus on another receiver, e.g. the editor canvas).
     void setNativeWindowAcceptsFocus(bool accepts);
 
+    // Temporary scene vehicles; height is the rendered ellipsoid height in metres.
+    bool addSherpVehicle(double longitude_deg, double latitude_deg, double height_m, double heading_deg = 0.0);
+    void clearVehicles();
     QString graphicsApiName() const;
     // Picking with the QRhi rules at the model's current camera: 2D
     // (map_bgfx_2d_picking.h) and the globe (MapBgfxGlobeNetwork::hitTest()).
@@ -612,6 +616,11 @@ private:
     // The network on the globe (slice 3); its inputs are applied lazily on
     // globe frames. Ready: its programs exist on this device. Mutable:
     // hitTest() (const) applies pending inputs before picking (slice 4).
+    struct VehiclePlacement { double longitude, latitude, height, heading; };
+    QVector<VehiclePlacement> vehicles;
+    MapBgfxGlobeVehicleGpu vehicle_gpu;
+    bool vehicle_upload_attempted = false;
+    bool vehicle_ready = false;
     mutable MapBgfxGlobeNetwork globe_network;
     bool globe_network_ready = false;
     // X-Ray refresh wanted, and the generation of the pending quiet timer.

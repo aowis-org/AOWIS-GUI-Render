@@ -1130,6 +1130,9 @@ void MapBgfxMapView::releaseGpuResources()
 {
     this->globe_interaction_projector = GlobeProjector();
     this->entity_style.release();
+    this->vehicle_gpu.clear();
+    this->vehicle_upload_attempted = false;
+    this->vehicle_ready = false;
     this->globe_network.release();
     this->globe_network_ready = false;
     this->globe_surface->release();
@@ -2073,6 +2076,46 @@ void MapBgfxMapView::renderGlobe(const QSizeF &logical, bool camera_moving)
             this->entity_style);
         this->network_frame_stats.draw_calls += network.draw_calls;
     }
+    if (!this->vehicles.isEmpty() && this->globe_network_ready)
+    {
+        if (!this->vehicle_upload_attempted)
+        {
+            this->vehicle_upload_attempted = true;
+            MapGlobeVehicleAsset asset;
+            QString error;
+            this->vehicle_ready = mapGlobeLoadVehicleAsset(QStringLiteral(":/vehicles/sherp.glb"), asset, error)
+                && this->vehicle_gpu.upload(asset);
+            if (!this->vehicle_ready)
+                qWarning() << "SHERP vehicle upload failed" << error;
+        }
+        if (this->vehicle_ready)
+        {
+            const MapBgfxGlobeGpu::Input resources = this->globe_network.vehicleDrawResources();
+            for (const VehiclePlacement &vehicle : this->vehicles)
+            {
+                const GeoWgs84Ellipsoid::EcefPositionD origin = GeoWgs84Ellipsoid::geodeticToEcefD(
+                    vehicle.longitude, vehicle.latitude, vehicle.height);
+                const GeoWgs84Ellipsoid::LocalFrame frame = GeoWgs84Ellipsoid::localFrameAtGeodetic(
+                    vehicle.longitude, vehicle.latitude, vehicle.height);
+                QMatrix4x4 basis;
+                basis.setColumn(0, QVector4D(frame.east, 0.0f));
+                basis.setColumn(1, QVector4D(frame.north, 0.0f));
+                basis.setColumn(2, QVector4D(frame.up, 0.0f));
+                basis.rotate(-float(vehicle.heading), 0.0f, 0.0f, 1.0f);
+                QMatrix4x4 clip = this->globe_camera.viewProjectionMatrixForOrigin(origin) * basis;
+                const bgfx::Caps *caps = bgfx::getCaps();
+                if (caps != nullptr && !caps->homogeneousDepth)
+                {
+                    const QMatrix4x4 correction(1,0,0,0, 0,1,0,0, 0,0,0.5f,0.5f, 0,0,0,1);
+                    clip = correction * clip;
+                }
+                this->network_frame_stats.draw_calls += this->vehicle_gpu.draw(this->map_view_id,
+                    resources.programs[static_cast<std::size_t>(MapBgfxGlobeProgram::Model)],
+                    resources.uniforms.view_projection, resources.albedo_sampler, clip);
+            }
+        }
+    }
+
 }
 
 void MapBgfxMapView::renderGlobeOverlay(const QSizeF &logical)
@@ -4263,5 +4306,23 @@ void MapBgfxMapView::setHudScaleProvider(MapBgfxHud::ScaleProvider provider)
 void MapBgfxMapView::setGlobeHudStateProvider(GlobeHudStateProvider provider)
 {
     this->globe_hud_state_provider = std::move(provider);
+    requestRedraw();
+}
+
+
+bool MapBgfxMapView::addSherpVehicle(double longitude_deg, double latitude_deg, double height_m, double heading_deg)
+{
+    if (!std::isfinite(longitude_deg) || !std::isfinite(latitude_deg) || !std::isfinite(height_m)
+        || !std::isfinite(heading_deg) || longitude_deg < -180.0 || longitude_deg > 180.0
+        || latitude_deg < -90.0 || latitude_deg > 90.0)
+        return false;
+    this->vehicles.append(VehiclePlacement{longitude_deg, latitude_deg, height_m, std::fmod(heading_deg, 360.0)});
+    requestRedraw();
+    return true;
+}
+
+void MapBgfxMapView::clearVehicles()
+{
+    this->vehicles.clear();
     requestRedraw();
 }
