@@ -31,6 +31,11 @@ target_sources(aowis-render-geometry INTERFACE
 option(AOWIS_RENDER_BUILD_DEVICE "Build the bgfx-dependent renderer device" ON)
 option(AOWIS_RENDER_BUILD_MAP_CORE
     "Build AOWIS map GPU uploaders and embed its shader families" ON)
+option(AOWIS_RENDER_BUILD_PHYSICS "Build the Jolt physics dependency"
+    ${AOWIS_RENDER_BUILD_MAP_CORE})
+if(AOWIS_RENDER_BUILD_PHYSICS)
+    include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/aowis_render_jolt.cmake")
+endif()
 # Production 2D geometry is usable on Mobile with Qt6 Core only.
 option(AOWIS_RENDER_BUILD_NETWORK_SCENE
     "Build 2D network scene and mesh staging (Qt6 Core, no bgfx)"
@@ -756,6 +761,9 @@ if(AOWIS_RENDER_BUILD_MAP_CORE)
     target_link_libraries(aowis-render-core PUBLIC
         AOWIS::RenderDevice AOWIS::RenderGeometry AOWIS::RenderNetwork
         AOWIS::RenderGlobe Qt6::Gui)
+    if(AOWIS_RENDER_BUILD_PHYSICS)
+        target_link_libraries(aowis-render-core PRIVATE AOWIS::RenderPhysics)
+    endif()
 
     if(NOT AOWIS_BGFX_RENDERERS)
         message(FATAL_ERROR

@@ -53,7 +53,11 @@ registers missing vendor gitlinks from a GUI checkout
 and builds never run it. JoltPhysics is pinned independently in Render and
 is initialized by `git_submodule_init.sh`; it is not copied from a host.
 Hosts can initialize nested dependencies with `git submodule update --init --recursive`.
-Source snapshot ZIPs omit vendor submodule contents. Jolt is not linked yet.
+Source snapshot ZIPs omit vendor submodule contents. Jolt is built as a static
+CPU physics dependency by default when the map core is enabled. The
+`AOWIS::RenderPhysics` target exposes it to future physics modules.
+Use `-DAOWIS_RENDER_BUILD_PHYSICS=OFF` to disable it, or enable it independently
+of the map core for headless physics builds. No simulation is active yet.
 
 ## Libraries
 
