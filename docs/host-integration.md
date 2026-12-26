@@ -122,9 +122,9 @@ and mode exit. On Escape, focus loss or view switch it must release input
 and clear the explicit eye pose, restoring ordinary map navigation. Do
 not persist walking state as engineering-model data. Walking physics
 uses the retained DEM surface and a fixed 60 Hz simulation. Spawned
-SHERP vehicles are dynamic compound bodies with one chassis box and
-four wide cylindrical tires, sized from the loaded GLB's transformed,
-indexed geometry. Gravity, terrain contact and
+SHERP vehicles use a solid dynamic chassis with a Jolt vehicle
+constraint and four independent cylindrical wheel casts, sized from
+the loaded GLB's transformed, indexed geometry. Gravity, terrain contact and
 inter-body collisions use the same fixed-step world as the player. New
 bodies are placed clear of the sampled retained terrain beneath their
 footprint. The model follows the simulated position and full rotation,
@@ -140,11 +140,20 @@ supports up to 256 temporary vehicles. The 1500 kg mass and tire/hull
 proportions are provisional approximations derived from the overall
 bounds, not measured wheel meshes or SHERP specifications. The tire
 axles run along the model's right axis, leaving clearance beneath the
-central hull and space between the axles. All five colliders are fixed
-relative to one rigid body, so there is no wheel spin, tire deformation,
-suspension or driving yet. The physics shape origin remains at the
-overall bounds centre, distinct from its computed mass centre, so the
-visual pose and rebasing remain consistent.
+central hull and space between the axles. Each wheel has radius-scaled
+travel (0.10 to 0.32 times tire radius), with provisional 2.6 Hz springs
+and 0.8 damping ratio; the controller applies the brakes without drive
+torque or steering. Terrain changes wake parked vehicles so support is
+recomputed, and removal detaches both constraint and step listener.
+Wheel casts handle tire/terrain and tire/body support, but are not solid
+wheel colliders for walking characters or arbitrary side impacts.
+The physics API can report wheel contact, travel and rotation after a
+step. The whole GLB still renders as one rigid mesh; individual wheel
+animation, skid steering, tire deformation and parameter tuning remain
+separate. The physics shape origin remains at the overall bounds centre,
+distinct from its provisional lowered mass centre. Earth-fixed chassis
+pose and velocities are retained across rebases; wheel contacts and
+spring solver state are rebuilt in the new world.
 
 ### Native window (`RenderTarget::NativeWindow`)
 

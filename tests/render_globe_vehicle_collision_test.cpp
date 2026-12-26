@@ -98,6 +98,10 @@ int main()
         CHECK(near(std::abs(wheel.center.z) + wheel.radius, extent.z));
         CHECK(near(wheel.center.y - wheel.radius, -extent.y));
         CHECK(wheel.center.y + wheel.radius < extent.y);
+        const auto suspension = aowis::physics::vehicleWheelSuspension(wheel.radius);
+        CHECK(suspension.minLength > 0 && suspension.nominalLength > suspension.minLength);
+        CHECK(suspension.maxLength > suspension.nominalLength);
+        CHECK(suspension.maxLength - suspension.minLength < 0.48 * wheel.radius);
         CHECK(std::abs(wheel.center.z) > wheel.radius);
     }
     CHECK(near(front_left.center, {-front_right.center.x, front_right.center.y, front_right.center.z}));

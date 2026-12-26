@@ -8,8 +8,11 @@
 #include <Jolt/Math/Mat44.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
-#include <Jolt/Physics/Collision/Shape/CylinderShape.h>
-#include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
+#include <Jolt/Physics/Collision/Shape/OffsetCenterOfMassShape.h>
+#include <Jolt/Physics/Body/BodyLock.h>
+#include <Jolt/Physics/Vehicle/VehicleConstraint.h>
+#include <Jolt/Physics/Vehicle/VehicleCollisionTester.h>
+#include <Jolt/Physics/Vehicle/WheeledVehicleController.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
@@ -72,6 +75,24 @@ struct World::Impl {
     JPH::JobSystemSingleThreaded jobs{JPH::cMaxPhysicsJobs};
     JPH::PhysicsSystem system;
     std::unordered_map<Body, JPH::BodyID> bodies;
+    // Constraints refer to their chassis bodies and are also registered
+    // step listeners; detach both before removing/destroying a body.
+    std::unordered_map<Body, JPH::Ref<JPH::VehicleConstraint>> vehicles;
+    bool vehicleContactsDirty = false;
+    void detachVehicle(Body handle) {
+        const auto it = this->vehicles.find(handle);
+        if (it == this->vehicles.end()) return;
+        this->system.RemoveStepListener(it->second.GetPtr());
+        this->system.RemoveConstraint(it->second.GetPtr());
+        this->vehicles.erase(it);
+    }
+    void wakeVehiclesAfterGeometryChange() {
+        if (!this->vehicleContactsDirty) return;
+        JPH::BodyInterface &interface = this->system.GetBodyInterface();
+        for (const auto &entry : this->vehicles)
+            interface.ActivateBody(this->bodies.at(entry.first));
+        this->vehicleContactsDirty = false;
+    }
     JPH::Ref<JPH::CharacterVirtual> character;
     Character characterHandle = 0;
     Vector characterDesiredVelocity;
@@ -118,6 +139,7 @@ struct World::Impl {
     Body addDynamicBody(const JPH::Shape *shape, const BodyState &initial, double massKg);
     ~Impl() {
         this->character = nullptr;
+        while (!this->vehicles.empty()) detachVehicle(this->vehicles.begin()->first);
         JPH::BodyInterface &interface = this->system.GetBodyInterface();
         for (const auto &entry : this->bodies) { interface.RemoveBody(entry.second); interface.DestroyBody(entry.second); }
     }
@@ -137,6 +159,7 @@ World::Body World::addBox(Vector center, Vector halfExtent, bool dynamic, double
     const Body handle = this->impl->next++;
     this->impl->bodies.emplace(handle, id);
     this->impl->characterContactsDirty = true;
+    this->impl->vehicleContactsDirty = true;
     return handle;
 }
 World::Body World::Impl::addDynamicBody(const JPH::Shape *shape, const BodyState &initial, double massKg) {
@@ -180,6 +203,7 @@ World::Body World::Impl::addDynamicBody(const JPH::Shape *shape, const BodyState
     const Body handle = this->next++;
     this->bodies.emplace(handle, id);
     this->characterContactsDirty = true;
+    this->vehicleContactsDirty = true;
     return handle;
 }
 
@@ -206,27 +230,77 @@ World::Body World::addDynamicVehicleBody(const VehicleCollisionShape &shape, con
     const auto vec3 = [](Vector v) {
         return JPH::Vec3(static_cast<float>(v.x), static_cast<float>(v.y), static_cast<float>(v.z));
     };
+    if (!std::isfinite(massKg) || massKg < 0.1 || massKg > 1e6) return 0;
     const JPH::Vec3 extent = vec3(shape.chassisHalfExtent);
-    JPH::StaticCompoundShapeSettings compound;
     const JPH::RefConst<JPH::Shape> chassis = new JPH::BoxShape(extent,
         std::min(0.05f, 0.5f * std::min({extent.GetX(), extent.GetY(), extent.GetZ()})));
-    compound.AddShape(vec3(shape.chassisCenter), JPH::Quat::sIdentity(), chassis.GetPtr());
+    const JPH::RotatedTranslatedShapeSettings translated(vec3(shape.chassisCenter),
+        JPH::Quat::sIdentity(), chassis.GetPtr());
+    const JPH::ShapeSettings::ShapeResult translatedShape = translated.Create();
+    if (translatedShape.HasError()) return 0;
+    // The hull is above the tires; use a provisional lower mass centre for
+    // stable support without changing the model/physics shape origin.
+    const float lowerBy = static_cast<float>(std::min(0.2, 0.2 * shape.chassisHalfExtent.y));
+    const JPH::OffsetCenterOfMassShapeSettings offset(
+        JPH::Vec3(0, -lowerBy - static_cast<float>(shape.chassisCenter.y), 0),
+        translatedShape.Get().GetPtr());
+    const JPH::ShapeSettings::ShapeResult hull = offset.Create();
+    if (hull.HasError()) return 0;
 
-    // Jolt cylinders use Y as their axial direction. Rotate their axle to X.
-    const JPH::Quat wheelRotation = JPH::Quat::sRotation(JPH::Vec3::sAxisZ(), JPH::DegreesToRadians(-90.0f));
-    for (const WheelCollisionShape &wheel : shape.wheels) {
-        const float halfWidth = static_cast<float>(wheel.halfWidth);
-        const float radius = static_cast<float>(wheel.radius);
-        const JPH::RefConst<JPH::Shape> tire = new JPH::CylinderShape(halfWidth, radius,
-            std::min(0.05f, 0.5f * std::min(halfWidth, radius)));
-        compound.AddShape(vec3(wheel.center), wheelRotation, tire.GetPtr());
+    JPH::VehicleConstraintSettings settings;
+    settings.mUp = JPH::Vec3::sAxisY();
+    settings.mForward = -JPH::Vec3::sAxisZ();
+    // Four non-steering wheels. The prototype is parked; no drive torque
+    // is connected. Skid steering is a later controller step.
+    JPH::Ref<JPH::WheeledVehicleControllerSettings> controllerSettings = new JPH::WheeledVehicleControllerSettings();
+    controllerSettings->mDifferentials.clear();
+    settings.mController = controllerSettings.GetPtr();
+    for (const WheelCollisionShape &part : shape.wheels) {
+        JPH::Ref<JPH::WheelSettingsWV> wheel = new JPH::WheelSettingsWV();
+        // Scale suspension travel to the tire size, with nominal ride
+        // height near the original GLB wheel centre at equilibrium.
+        const WheelSuspensionGeometry suspension = vehicleWheelSuspension(part.radius);
+        wheel->mPosition = vec3({part.center.x, part.center.y + suspension.nominalLength, part.center.z});
+        wheel->mSuspensionDirection = -JPH::Vec3::sAxisY();
+        wheel->mSteeringAxis = JPH::Vec3::sAxisY();
+        wheel->mWheelUp = settings.mUp;
+        wheel->mWheelForward = settings.mForward;
+        wheel->mRadius = static_cast<float>(part.radius);
+        wheel->mWidth = static_cast<float>(2.0 * part.halfWidth);
+        wheel->mSuspensionMinLength = static_cast<float>(suspension.minLength);
+        wheel->mSuspensionMaxLength = static_cast<float>(suspension.maxLength);
+        wheel->mSuspensionSpring = JPH::SpringSettings(JPH::ESpringMode::FrequencyAndDamping, 2.6f, 0.8f);
+        wheel->mMaxSteerAngle = 0.0f;
+        // Assume 5% of total mass per wheel for rotational inertia only.
+        wheel->mInertia = static_cast<float>(0.5 * (0.05 * massKg) * part.radius * part.radius);
+        wheel->mMaxBrakeTorque = static_cast<float>(massKg * 9.81 * part.radius * 0.5);
+        settings.mWheels.push_back(wheel.GetPtr());
     }
-    // StaticCompoundShape means immutable child transforms, not a static
-    // body. The body's shape origin remains the original bounding-box
-    // centre even though the compound's centre of mass is offset.
-    const JPH::ShapeSettings::ShapeResult result = compound.Create();
-    if (result.HasError()) return 0;
-    return this->impl->addDynamicBody(result.Get().GetPtr(), initial, massKg);
+
+    const Body handle = this->impl->addDynamicBody(hull.Get().GetPtr(), initial, massKg);
+    if (handle == 0) return 0;
+    JPH::Ref<JPH::VehicleConstraint> constraint;
+    {
+        JPH::BodyLockWrite lock(this->impl->system.GetBodyLockInterface(), this->impl->bodies.at(handle));
+        if (lock.Succeeded())
+            constraint = new JPH::VehicleConstraint(lock.GetBody(), settings);
+    }
+    if (constraint.GetPtr() == nullptr) {
+        remove(handle);
+        return 0;
+    }
+    // Cast the actual cylinder width and radius along each suspension, not
+    // merely a vertical ray. Jolt excludes the owning body from the cast.
+    constraint->SetVehicleCollisionTester(new JPH::VehicleCollisionTesterCastCylinder(1));
+    constraint->SetNumStepsBetweenCollisionTestActive(1);
+    constraint->SetNumStepsBetweenCollisionTestInactive(1);
+    JPH::WheeledVehicleController *controller =
+        static_cast<JPH::WheeledVehicleController *>(constraint->GetController());
+    controller->SetDriverInput(0.0f, 0.0f, 1.0f, 0.0f);
+    this->impl->vehicles.emplace(handle, constraint);
+    this->impl->system.AddConstraint(constraint.GetPtr());
+    this->impl->system.AddStepListener(constraint.GetPtr());
+    return handle;
 }
 
 bool World::bodyState(Body body, BodyState &result) const {
@@ -251,6 +325,25 @@ bool World::bodyState(Body body, BodyState &result) const {
     if (!valid(state.center) || !valid(state.axisX) || !valid(state.axisY) || !valid(state.axisZ) ||
         !valid(state.linearVelocity) || !valid(state.angularVelocity)) return false;
     result = state;
+    return true;
+}
+
+bool World::vehicleWheelStates(Body body, VehicleWheelStates &result) const {
+    const auto it = this->impl->vehicles.find(body);
+    if (it == this->impl->vehicles.end()) return false;
+    VehicleWheelStates states{};
+    for (std::size_t i = 0; i < states.size(); ++i) {
+        const JPH::Wheel *wheel = it->second->GetWheel(static_cast<JPH::uint>(i));
+        VehicleWheelState state;
+        state.suspensionLength = wheel->GetSuspensionLength();
+        state.rotationAngle = wheel->GetRotationAngle();
+        state.angularVelocity = wheel->GetAngularVelocity();
+        state.grounded = wheel->HasContact();
+        if (!std::isfinite(state.suspensionLength) || !std::isfinite(state.rotationAngle) ||
+            !std::isfinite(state.angularVelocity)) return false;
+        states[i] = state;
+    }
+    result = states;
     return true;
 }
 
@@ -285,16 +378,19 @@ World::Body World::addTerrainMesh(Vector origin, const std::vector<Vector> &vert
     const Body handle = this->impl->next++;
     this->impl->bodies.emplace(handle, id);
     this->impl->characterContactsDirty = true;
+    this->impl->vehicleContactsDirty = true;
     return handle;
 }
 bool World::remove(Body body) {
     const auto it = this->impl->bodies.find(body);
     if (it == this->impl->bodies.end()) return false;
+    this->impl->detachVehicle(body);
     JPH::BodyInterface &interface = this->impl->system.GetBodyInterface();
     interface.RemoveBody(it->second);
     interface.DestroyBody(it->second);
     this->impl->bodies.erase(it);
     this->impl->characterContactsDirty = true;
+    this->impl->vehicleContactsDirty = true;
     return true;
 }
 bool World::position(Body body, Vector &result) const {
@@ -366,6 +462,7 @@ bool World::advance(double seconds) {
     this->impl->accumulator = std::min(this->impl->accumulator + seconds, 8 * step);
     for (int i = 0; i < 8 && this->impl->accumulator + 1e-12 >= step; ++i) {
         this->impl->accumulator = std::max(0.0, this->impl->accumulator - step);
+        this->impl->wakeVehiclesAfterGeometryChange();
         this->impl->advanceCharacter(static_cast<float>(step));
         if (this->impl->system.Update(static_cast<float>(step), 1, &this->impl->allocator, &this->impl->jobs) != JPH::EPhysicsUpdateError::None) return false;
     }

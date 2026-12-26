@@ -16,17 +16,39 @@ struct BodyState {
     Vector linearVelocity, angularVelocity;
 };
 // All part positions are relative to the body origin, in X/right, Y/up,
-// Z/backwards coordinates. Cylinders have their axle parallel to X.
+// Z/backwards coordinates. Each wheel centre describes its nominal ride
+// position; the suspension runs along -Y and the wheel axle along X.
 struct WheelCollisionShape {
     Vector center;
     double radius = 0;
     double halfWidth = 0;
 };
+// Provisional radius-scaled tire compliance, shared with the spawn and
+// collision-footprint calculations. The supplied radius must be positive.
+struct WheelSuspensionGeometry {
+    double minLength;
+    double maxLength;
+    double nominalLength;
+};
+inline WheelSuspensionGeometry vehicleWheelSuspension(double radius) {
+    const double minLength = 0.10 * radius;
+    const double maxLength = 0.32 * radius;
+    return {minLength, maxLength, maxLength - 0.22 * (maxLength - minLength)};
+}
 struct VehicleCollisionShape {
     Vector chassisCenter;
     Vector chassisHalfExtent;
     std::array<WheelCollisionShape, 4> wheels{};
 };
+// Read-only state of the most recent vehicle simulation step. Lengths
+// measure from each wheel's suspension attachment point to its centre.
+struct VehicleWheelState {
+    double suspensionLength = 0;
+    double rotationAngle = 0;
+    double angularVelocity = 0;
+    bool grounded = false;
+};
+using VehicleWheelStates = std::array<VehicleWheelState, 4>;
 enum class CharacterGroundState { OnGround, OnSteepGround, NotSupported, InAir };
 struct CharacterState {
     Vector feet;
@@ -47,10 +69,14 @@ public:
     Body addBox(Vector center, Vector halfExtent, bool dynamic, double yawRadians = 0.0);
     // A dynamic box with an explicit initial pose, velocities and mass.
     Body addDynamicBox(Vector halfExtent, const BodyState &initial, double massKg);
-    // A single rigid compound: a chassis box and four fixed tire cylinders.
-    // The part layout does not change the supplied body origin.
+    // A solid chassis with four independently cast wheel/suspension
+    // constraints, parked with brakes applied. Preserves the supplied
+    // shape origin. Wheels are not solid bodies for character collisions.
     Body addDynamicVehicleBody(const VehicleCollisionShape &shape, const BodyState &initial, double massKg);
     bool bodyState(Body body, BodyState &result) const;
+    // Returns false for a non-vehicle or removed body. Contact is a snapshot
+    // of the last physics step, not a new collision query.
+    bool vehicleWheelStates(Body body, VehicleWheelStates &result) const;
     // Static triangle mesh, local metres relative to origin; winding faces the collidable side.
     Body addTerrainMesh(Vector origin, const std::vector<Vector> &vertices,
                         const std::vector<std::uint32_t> &indices);

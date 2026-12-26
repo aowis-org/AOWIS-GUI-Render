@@ -69,7 +69,7 @@ inline std::optional<aowis::physics::VehicleCollisionShape> mapGlobeSherpCollisi
     const double axle_z = extent->z - radius;
 
     // Leave space between the tires and under the central hull. The hull
-    // slightly overlaps the inboard part of each tire in this rigid proxy.
+    // slightly overlaps the inboard part of each tire at nominal ride height.
     const double clearance = 0.48 * radius;
     aowis::physics::VehicleCollisionShape shape;
     shape.chassisCenter = {0, clearance * 0.5, 0};

@@ -24,7 +24,7 @@ constexpr double PhysicsFrameRadiusM = 2000.0;
 // room for streaming and for motion during the next bounded physics tick.
 constexpr double VehicleSimulationRadiusM = MapGlobeWalkCoverage::RadiusM - 50.0;
 constexpr double VehicleClearanceM = 0.15;
-constexpr double VehicleMassKg = 1500.0; // Provisional compound-body mass, not a vehicle specification.
+constexpr double VehicleMassKg = 1500.0; // Provisional suspended-body mass, not a vehicle specification.
 
 bool liftNewVehicleAboveTerrain(const MapGlobeSurfacePreparation &surface,
     const MapGlobePhysicsFrame &frame, aowis::physics::Vector extent,
@@ -330,6 +330,16 @@ void MapGlobeTerrainPhysics::syncVehicleColliders(
     if (!this->coverage_ready || surface.windowDirty())
         return;
 
+    // Include maximum tire droop in both the terrain clearance and the
+    // conservative streaming radius; the mesh bounds describe nominal ride.
+    auto collision_extent = *extent;
+    double droop = 0.0;
+    for (const auto &wheel : shape->wheels)
+    {
+        const auto suspension = aowis::physics::vehicleWheelSuspension(wheel.radius);
+        droop = std::max(droop, suspension.maxLength - suspension.nominalLength);
+    }
+    collision_extent.y += droop;
     const auto player = this->impl->frame.toLocal({eye.eye.x, eye.eye.y, eye.eye.z});
     std::unordered_set<std::uint64_t> desired;
     desired.reserve(vehicles.size());
@@ -356,13 +366,13 @@ void MapGlobeTerrainPhysics::syncVehicleColliders(
             this->impl->world.bodyState(existing->second, initial);
         if (std::hypot(initial.center.x - player.x, initial.center.y - player.y,
                       initial.center.z - player.z) +
-                std::hypot(extent->x, extent->y, extent->z) > VehicleSimulationRadiusM)
+                std::hypot(collision_extent.x, collision_extent.y, collision_extent.z) > VehicleSimulationRadiusM)
             continue;
 
         desired.insert(vehicle.id);
         if (existing != this->impl->vehicle_bodies.end())
             continue;
-        if (!vehicle.physical_state && !liftNewVehicleAboveTerrain(surface, this->impl->frame, *extent, initial))
+        if (!vehicle.physical_state && !liftNewVehicleAboveTerrain(surface, this->impl->frame, collision_extent, initial))
             continue;
 
         const auto body = this->impl->world.addDynamicVehicleBody(*shape, initial, VehicleMassKg);
