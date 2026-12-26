@@ -52,6 +52,8 @@ public:
         this->cockpit_camera = !this->cockpit_camera;
         this->driving_yaw = this->driving_pitch = 0.0;
     }
+    void requestJump() { if (!this->driving_vehicle) this->jump_requested = true; }
+    bool takeJumpRequest() { const bool requested = this->jump_requested; this->jump_requested = false; return requested; }
     bool drivingVehicle() const { return this->driving_vehicle; }
 
     MapGlobeEyePose eyePose() const;
@@ -62,6 +64,7 @@ private:
     double ground_height_m;
     double heading_deg;
     double elevation_deg = 0.0;
+    bool jump_requested = false;
     bool driving_vehicle = false;
     bool cockpit_camera = false;
     double driving_yaw = 0.0;

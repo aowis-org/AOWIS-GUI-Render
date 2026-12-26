@@ -599,9 +599,9 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
         const QString keys = move_keys.isEmpty()
             ? tr("Arrow keys") : tr("%1 or arrows").arg(move_keys.join(QStringLiteral(" / ")));
 #ifdef Q_OS_WASM
-        QString detail = tr("Left drag: look · %1: move · Shift: run").arg(keys);
+        QString detail = tr("Left drag: look · %1: move · Shift: run · Space: jump").arg(keys);
 #else
-        QString detail = tr("Mouse: look · %1: move · Shift: run").arg(keys);
+        QString detail = tr("Mouse: look · %1: move · Shift: run · Space: jump").arg(keys);
 #endif
         if (this->driving_active)
             detail = this->vehicle_interaction_failed

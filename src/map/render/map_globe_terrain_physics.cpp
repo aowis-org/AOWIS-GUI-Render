@@ -350,6 +350,8 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advanceWalking(
             motion->east_m * frame.east.z() + motion->north_m * frame.north.z()});
         velocity.y = 0.0;
     }
+    if (walking.takeJumpRequest())
+        this->impl->world.requestCharacterJump(this->impl->character);
     if (!this->impl->world.setCharacterVelocity(this->impl->character, velocity) ||
         !this->impl->world.advance(seconds))
     {

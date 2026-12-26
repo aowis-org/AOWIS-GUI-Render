@@ -73,6 +73,13 @@ int main() {
             "Character did not land on the terrain mesh");
     require(std::abs(landed.velocity.y) < 0.1, "Character did not settle");
 
+    require(world.requestCharacterJump(character), "Grounded jump rejected");
+    advanceSteps(world, 12);
+    require(state(world, character).feet.y > landed.feet.y + 0.4, "Jump did not lift character");
+    require(!world.requestCharacterJump(character), "Airborne jump accepted");
+    advanceSteps(world, 100);
+    require(state(world, character).ground == CharacterGroundState::OnGround, "Jump did not land");
+
     require(world.setCharacterVelocity(character, {1.6,0,0}), "Walk command rejected");
     require(world.advance(1.0 / 120.0), "Half-step failed");
     require(std::abs(state(world, character).feet.x - landed.feet.x) < 1e-5,

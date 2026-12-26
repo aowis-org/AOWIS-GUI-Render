@@ -97,6 +97,7 @@ struct World::Impl {
     Character characterHandle = 0;
     Vector characterDesiredVelocity;
     Vector characterActualVelocity;
+    bool characterJumpPending = false;
     bool characterContactsDirty = false;
     Body next = 1;
     double accumulator = 0;
@@ -122,7 +123,10 @@ struct World::Impl {
                                && current.GetY() <= groundVelocity.GetY() + 0.1f;
         const JPH::Vec3 horizontal(static_cast<float>(this->characterDesiredVelocity.x), 0,
                                   static_cast<float>(this->characterDesiredVelocity.z));
-        const JPH::Vec3 baseVelocity = supported ? groundVelocity : JPH::Vec3(0, current.GetY(), 0);
+        JPH::Vec3 baseVelocity = supported ? groundVelocity : JPH::Vec3(0, current.GetY(), 0);
+        if (this->characterJumpPending && supported)
+            baseVelocity += JPH::Vec3(0, 4.5f, 0);
+        this->characterJumpPending = false;
         this->character->SetLinearVelocity(this->character->CancelVelocityTowardsSteepSlopes(horizontal)
                                            + baseVelocity + gravity * seconds);
         const JPH::RVec3 previous = this->character->GetPosition();
@@ -478,6 +482,7 @@ World::Character World::addCharacter(Vector feet, double radius_m, double height
     this->impl->characterHandle = this->impl->next++;
     this->impl->characterDesiredVelocity = {};
     this->impl->characterActualVelocity = {};
+    this->impl->characterJumpPending = false;
     this->impl->refreshCharacterContacts();
     return this->impl->characterHandle;
 }
@@ -487,6 +492,7 @@ bool World::removeCharacter(Character character) {
     this->impl->characterHandle = 0;
     this->impl->characterDesiredVelocity = {};
     this->impl->characterActualVelocity = {};
+    this->impl->characterJumpPending = false;
     this->impl->characterContactsDirty = false;
     return true;
 }
@@ -494,6 +500,12 @@ bool World::setCharacterVelocity(Character character, Vector horizontal_mps) {
     if (character == 0 || character != this->impl->characterHandle || !valid(horizontal_mps) ||
         horizontal_mps.y != 0 || std::hypot(horizontal_mps.x, horizontal_mps.z) > 20.0) return false;
     this->impl->characterDesiredVelocity = horizontal_mps;
+    return true;
+}
+bool World::requestCharacterJump(Character character) {
+    if (character == 0 || character != this->impl->characterHandle) return false;
+    if (this->impl->character->GetGroundState() != JPH::CharacterBase::EGroundState::OnGround) return false;
+    this->impl->characterJumpPending = true;
     return true;
 }
 bool World::characterState(Character character, CharacterState &result) const {

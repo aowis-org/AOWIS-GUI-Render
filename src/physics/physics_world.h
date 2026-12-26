@@ -102,6 +102,8 @@ public:
     // Horizontal world-space velocity in m/s; gravity is integrated internally.
     // Rejects nonzero Y, nonfinite values and speeds above 20 m/s.
     bool setCharacterVelocity(Character character, Vector horizontal_mps);
+    // Queue one grounded jump for the next fixed step.
+    bool requestCharacterJump(Character character);
     bool characterState(Character character, CharacterState &result) const;
     // Advances at 60 Hz, with at most eight steps per call. Excess time is dropped.
     bool advance(double seconds);
