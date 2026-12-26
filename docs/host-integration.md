@@ -146,8 +146,9 @@ central hull and space between the axles. Each wheel has radius-scaled
 travel (0.10 to 0.32 times tire radius), with provisional 2.6 Hz springs
 and 0.8 damping ratio. The Jolt tracked-vehicle controller couples the
 front and rear tires on each side, without adding a metal track mesh.
-Forward, reverse and counter-rotation are supported using signed drive
-demands in [-1, 1] (not target speeds). Zero/zero applies the parking
+Forward and reverse share a transmission direction; steering slows the inside
+side. Opposite signed drive demands are rejected. Steering alone does not
+move the vehicle. Demands in [-1, 1] are not target speeds. Zero/zero applies the parking
 brake; a single stationary side is approximated by a 0.1 relative speed
 ratio because Jolt's tracked controller requires nonzero ratios. Motor
 torque, single low-range transmission and grip are provisional. Terrain
@@ -173,8 +174,10 @@ boards the nearest stopped upright vehicle within 2 m of its approximate
 bounds. During driving the character capsule is removed and the ordinary
 walking navigation tick instead mixes the same configurable movement
 actions into skid-steer drive commands. The eye follows an elevated
-chase camera behind the vehicle with a level horizon (no free look or
-terrain-camera avoidance yet). Enter dismounts only once stopped and a
+chase camera with mouse-controlled orbit and a level horizon. C toggles
+between chase and an approximate first-person driver eye; the occupied
+exterior mesh is hidden in first person. Terrain-camera avoidance and a
+modeled interior are not implemented. Enter dismounts only once stopped and a
 sampled ground point beside the vehicle is available; approximate
 clearance checks avoid nearby vehicles and large ground-height changes.
 Escape still returns directly to orbit. No driver state is persisted. Coverage interruption, focus loss and opening the

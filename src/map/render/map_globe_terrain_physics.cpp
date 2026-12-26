@@ -79,7 +79,10 @@ bool updateDrivingCamera(const MapGlobePhysicsFrame &physics_frame,
     const auto tangent = MapGlobePhysicsFrame::fromEcefOrigin(ecef.center, lon, lat);
     if (!tangent)
         return false;
-    const auto chase = mapGlobeVehicleChaseCamera(mapGlobeVehicleBodyToLocal(*tangent,ecef),extent);
+    const auto body = mapGlobeVehicleBodyToLocal(*tangent,ecef);
+    const auto chase = walking.cockpitCamera()
+        ? mapGlobeVehicleCockpitCamera(body,extent,walking.drivingYaw(),walking.drivingPitch())
+        : mapGlobeVehicleChaseCamera(body,extent,walking.drivingYaw(),walking.drivingPitch());
     const auto eye = tangent->toEcef(chase.eye);
     return walking.setDrivingCamera({eye.x,eye.y,eye.z},chase.heading_deg,chase.elevation_deg);
 }

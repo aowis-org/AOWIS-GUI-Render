@@ -50,6 +50,7 @@ public:
     // On exit select a clear ground point beside the stopped chassis.
     bool toggleDriving(const MapGlobeSurfacePreparation &surface, MapGlobeWalking &walking,
                        const MapGlobeVehicleBounds &bounds);
+    std::uint64_t occupiedVehicleId() const { return this->occupied_vehicle_id; }
     bool drivingVehicle() const { return this->occupied_vehicle_id != 0; }
     void clearVehicleColliders();
     std::size_t vehicleColliderCount() const;

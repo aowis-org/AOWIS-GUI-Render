@@ -709,6 +709,8 @@ bool MapBgfxMapView::handleKeyPress(QKeyEvent *event)
 bool MapBgfxMapView::handleKeyRelease(QKeyEvent *event)
 {
     const std::optional<MapGlobeEyePose> &eye_pose = this->map_model->globeEyePose();
+    if (event && event->key() == Qt::Key_C && this->terrain_physics.drivingVehicle())
+        return true;
     if ((!eye_pose || !eye_pose->ground_walk) && isGlobeBenchmarkKey(event))
         return true;
     return this->initialized && this->navigation_key_release
@@ -893,8 +895,14 @@ MapGlobeWalkingStep MapBgfxMapView::advanceWalkingPhysics(
             this->vehicle_gpu.wheelRig() ? &this->vehicle_gpu.wheelRig()->collisionShape : nullptr);
     else
         this->terrain_physics.clearVehicleColliders();
+    if (this->vehicle_camera_toggle_pending)
+    {
+        this->vehicle_camera_toggle_pending = false;
+        walking.toggleDrivingCamera();
+    }
     const auto step = this->terrain_physics.advanceWalking(this->globe_surface->preparation(),
         walking, right, forward, seconds, running);
+    this->vehicle_cockpit_active = walking.cockpitCamera();
     // The player may be stationary while a vehicle drops, rolls or settles.
     // Publish both before another frame can rebase or destroy the world.
     if (this->terrain_physics.captureVehicleStates(
@@ -1832,7 +1840,15 @@ bool MapBgfxMapView::handleHudKeyPress(QKeyEvent *event)
     requestRedraw();
     const std::optional<MapGlobeEyePose> &eye_pose = this->map_model->globeEyePose();
     if (eye_pose && eye_pose->ground_walk)
+    {
+        if (event && event->key() == Qt::Key_C && this->terrain_physics.drivingVehicle())
+        {
+            if (!event->isAutoRepeat())
+                this->vehicle_camera_toggle_pending = !this->vehicle_camera_toggle_pending;
+            return true;
+        }
         return false;
+    }
     if (handleGlobeBenchmarkKey(event))
         return true;
     if (!this->host->mapViewHudEnabled() || event == nullptr || !this->initialized || event->key() != Qt::Key_Escape)
@@ -2163,6 +2179,8 @@ void MapBgfxMapView::renderGlobe(const QSizeF &logical, bool camera_moving)
             const MapBgfxGlobeGpu::Input resources = this->globe_network.vehicleDrawResources();
             for (const MapGlobeVehiclePlacement &vehicle : this->vehicles)
             {
+                if (this->vehicle_cockpit_active && vehicle.id == this->terrain_physics.occupiedVehicleId())
+                    continue;
                 GeoWgs84Ellipsoid::EcefPositionD origin;
                 QMatrix4x4 basis;
                 if (vehicle.physical_state && this->vehicle_bounds)
@@ -4469,10 +4487,12 @@ bool MapBgfxMapView::toggleSherpDriving(MapGlobeWalking &walking)
         && this->host->mapViewVisible() && !panoramaShown()
         && this->map_model->viewMode() == MapViewMode::Globe
         && this->map_model->globeEyePose() && this->map_model->globeEyePose()->ground_walk;
+    this->vehicle_camera_toggle_pending = false;
     const bool changed = ready && this->terrain_physics.toggleDriving(
         this->globe_surface->preparation(), walking, *this->vehicle_bounds);
     if (!changed)
         parkSherpVehicles();
+    this->vehicle_cockpit_active = walking.cockpitCamera();
     this->hud.setVehicleInteractionFailed(!changed);
     requestRedraw();
     return changed;

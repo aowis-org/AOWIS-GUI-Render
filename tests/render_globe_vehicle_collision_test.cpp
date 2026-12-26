@@ -171,6 +171,10 @@ int main()
     access.axisZ = {-1,0,0};
     chase = mapGlobeVehicleChaseCamera(access,access_extent);
     CHECK(near(chase.heading_deg,90) && chase.eye.x < -5 && near(chase.eye.z,0));
+    const auto orbit = mapGlobeVehicleChaseCamera(access,access_extent,90,0);
+    CHECK(near(orbit.heading_deg,180) && orbit.eye.z < -5);
+    const auto cockpit = mapGlobeVehicleCockpitCamera(access,access_extent,0,0);
+    CHECK(near(cockpit.heading_deg,90) && cockpit.eye.x > access.center.x);
     const auto left_exit = mapGlobeVehicleSideExit(access,access_extent,-1);
     const auto right_exit = mapGlobeVehicleSideExit(access,access_extent,1);
     CHECK(left_exit.z < -2.0 && right_exit.z > 2.0);

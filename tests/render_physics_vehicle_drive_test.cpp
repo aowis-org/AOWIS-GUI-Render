@@ -25,12 +25,13 @@ int main()
     BodyState initial;
     initial.center = {0,1.3,0};
     constexpr double dt = 1.0/60.0;
-    for (const VehicleDriveInput input : {VehicleDriveInput{1,1}, {-1,-1}, {1,-1}, {-1,1}})
+    for (const VehicleDriveInput input : {VehicleDriveInput{1,1}, {-1,-1}, {1,0}, {0,1}})
     {
         const auto vehicle = world.addDynamicVehicleBody(shape,initial,1500);
         CHECK(vehicle != 0);
         CHECK(!world.setVehicleDriveInput(ground,input));
         CHECK(!world.setVehicleDriveInput(vehicle,{2,0}));
+        CHECK(!world.setVehicleDriveInput(vehicle,{1,-1}));
         CHECK(!world.setVehicleDriveInput(vehicle,{0,std::numeric_limits<double>::quiet_NaN()}));
         // Every newly-created vehicle is parked, including old-world restores.
         for (int i=0; i<180; ++i) CHECK(world.advance(dt));
@@ -57,10 +58,8 @@ int main()
             CHECK((before.center.z - after.center.z) * input.left > 0.8);
             CHECK(std::abs(after.center.x-before.center.x) < 1.0);
         } else {
-            // With X right and Z back, left-forward/right-reverse is a
-            // negative Y-axis turn. Integrate yaw to avoid wrap at +/-pi.
-            CHECK(-yaw * input.left > 0.25);
-            CHECK(std::hypot(after.center.x-before.center.x,after.center.z-before.center.z) < 4.0);
+            // The slower inside side produces a turn without counter-drive.
+            CHECK(-yaw * (input.left-input.right) > 0.25);
         }
         // Both wheels on each side must be coupled and spin together.
         CHECK(std::abs(wheels[0].angularVelocity-wheels[2].angularVelocity) < 0.25);

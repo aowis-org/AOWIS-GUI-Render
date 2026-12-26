@@ -21,15 +21,36 @@ inline double mapGlobeVehicleHeading(const aowis::physics::BodyState &state)
 }
 
 inline MapGlobeVehicleChase mapGlobeVehicleChaseCamera(
-    const aowis::physics::BodyState &state, aowis::physics::Vector half_extent)
+    const aowis::physics::BodyState &state, aowis::physics::Vector half_extent,
+    double yaw = 0.0, double pitch = 0.0)
 {
-    const double heading = mapGlobeVehicleHeading(state);
+    const double heading = mapGlobeVehicleHeading(state) + yaw;
     const double radians = heading * std::numbers::pi / 180.0;
-    const double back = std::max(5.0, 2.0 * half_extent.z + 2.0);
-    const double above = std::max(2.5, 2.0 * half_extent.y + 1.0);
+    const double defaultBack = std::max(5.0, 2.0 * half_extent.z + 2.0);
+    const double defaultAbove = std::max(2.5, 2.0 * half_extent.y + 1.0);
+    const double distance = std::hypot(defaultBack, defaultAbove);
+    const double angle = std::clamp(std::atan2(defaultAbove, defaultBack) - pitch * std::numbers::pi / 180.0,
+                                    0.05, 1.45);
+    const double back = distance * std::cos(angle);
+    const double above = distance * std::sin(angle);
     return {{state.center.x - std::sin(radians) * back, state.center.y + above,
              state.center.z + std::cos(radians) * back},
         heading, -std::atan2(above, back) * 180.0 / std::numbers::pi};
+}
+
+// Approximate driver eye in body coordinates; the exterior asset has no
+// dedicated interior camera anchor.
+inline MapGlobeVehicleChase mapGlobeVehicleCockpitCamera(
+    const aowis::physics::BodyState &state, aowis::physics::Vector extent,
+    double yaw, double pitch)
+{
+    const double up = extent.y * 0.65;
+    const double front = extent.z * 0.55;
+    return {{state.center.x + up * state.axisY.x - front * state.axisZ.x,
+             state.center.y + up * state.axisY.y - front * state.axisZ.y,
+             state.center.z + up * state.axisY.z - front * state.axisZ.z},
+            mapGlobeVehicleHeading(state) + yaw,
+            std::atan2(-state.axisZ.y, std::hypot(state.axisZ.x,state.axisZ.z)) * 180.0 / std::numbers::pi + pitch};
 }
 
 inline double mapGlobeVehicleAccessDistance(

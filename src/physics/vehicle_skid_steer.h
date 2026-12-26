@@ -11,15 +11,13 @@ struct VehicleDriveInput {
     double right = 0.0;
 };
 
-// Mixer for host controls: forward/reverse and right/left turn. Normalize
-// together to preserve the requested side ratio on combined full inputs.
+// Shared transmission direction; steering slows the inside side.
+// Steering alone cannot drive a stationary vehicle.
 inline std::optional<VehicleDriveInput> vehicleDriveFromAxes(double forward, double turnRight) {
     if (!std::isfinite(forward) || !std::isfinite(turnRight) ||
         std::abs(forward) > 1.0 || std::abs(turnRight) > 1.0) return std::nullopt;
-    const double left = forward + turnRight;
-    const double right = forward - turnRight;
-    const double scale = std::max({1.0, std::abs(left), std::abs(right)});
-    return VehicleDriveInput{left / scale, right / scale};
+    return VehicleDriveInput{forward * (1.0 + std::min(0.0, turnRight)),
+                             forward * (1.0 - std::max(0.0, turnRight))};
 }
 
 // Jolt's tracked controller accepts a signed throttle and two NONZERO
@@ -37,15 +35,15 @@ inline std::optional<VehicleTrackedDrive> vehicleTrackedDrive(VehicleDriveInput 
     if (!std::isfinite(input.left) || !std::isfinite(input.right) ||
         std::abs(input.left) > 1.0 || std::abs(input.right) > 1.0) return std::nullopt;
     const double magnitude = std::max(std::abs(input.left), std::abs(input.right));
+    // Reject counter-rotation at the low-level boundary as well.
+    if (input.left * input.right < 0.0) return std::nullopt;
     if (magnitude < 0.01) return VehicleTrackedDrive{};
-    // Prefer reverse gear only when both sides request reverse (or one
-    // side is neutral). For a pivot, keep forward gear and reverse one
-    // side via its signed ratio.
+    // Both sides share the selected transmission direction.
     const double throttle = input.left <= 0.0 && input.right <= 0.0 ? -magnitude : magnitude;
     const auto ratio = [throttle](double demand) {
         const double value = demand / throttle;
         // Jolt divides by each ratio internally. Avoid zero and extreme
-        // ratios near zero; retain the sign for weak counter-rotation.
+        // ratios near zero; both sides share the same direction.
         constexpr double minRatio = 0.10;
         return static_cast<float>(std::copysign(std::max(std::abs(value), minRatio),
             value == 0.0 ? 1.0 : value));

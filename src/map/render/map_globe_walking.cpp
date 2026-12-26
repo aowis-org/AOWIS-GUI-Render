@@ -35,8 +35,14 @@ bool MapGlobeWalking::move(double right, double forward, double seconds, bool ru
 
 bool MapGlobeWalking::look(double heading_delta_deg, double elevation_delta_deg)
 {
-    if (this->driving_vehicle || !std::isfinite(heading_delta_deg) || !std::isfinite(elevation_delta_deg))
+    if (!std::isfinite(heading_delta_deg) || !std::isfinite(elevation_delta_deg))
         return false;
+    if (this->driving_vehicle)
+    {
+        this->driving_yaw = std::remainder(this->driving_yaw + heading_delta_deg, 360.0);
+        this->driving_pitch = std::clamp(this->driving_pitch + elevation_delta_deg, -55.0, 55.0);
+        return heading_delta_deg != 0.0 || elevation_delta_deg != 0.0;
+    }
     const double heading = std::remainder(this->heading_deg + heading_delta_deg, 360.0);
     const double elevation = std::clamp(this->elevation_deg + elevation_delta_deg,
                                        -MaxElevationDeg, MaxElevationDeg);

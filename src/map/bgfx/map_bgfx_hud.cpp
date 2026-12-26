@@ -593,7 +593,7 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
                 move_keys.append(key);
         }
         const QString title = this->driving_active
-            ? tr("Driving SHERP — Enter: exit · Esc: return to map")
+            ? tr("Driving SHERP — C: camera · Enter: exit · Esc: return to map")
             : this->vehicle_menu_open ? tr("Vehicles — SHERP")
             : tr("Walking — Tab: vehicles · Enter: board · Esc: return to map");
         const QString keys = move_keys.isEmpty()
@@ -606,7 +606,7 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
         if (this->driving_active)
             detail = this->vehicle_interaction_failed
                 ? tr("Exit unavailable — stop and try Enter again")
-                : tr("%1: drive · Release keys: brake").arg(keys);
+                : tr("%1: drive · Mouse: look · Release keys: brake").arg(keys);
         else if (this->vehicle_menu_open)
             detail = this->vehicle_spawn_failed
                 ? tr("Spawn failed — Enter: retry · Tab / Esc: close")
