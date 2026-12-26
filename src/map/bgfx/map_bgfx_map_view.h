@@ -198,6 +198,11 @@ public:
     // Spawn on the rendered terrain ahead of the active walking eye.
     // Returns false if walking is inactive or terrain height is unavailable.
     bool spawnSherpAhead(double distance_m = 8.0);
+    void setVehicleMenu(bool open, bool failed)
+    {
+        this->hud.setVehicleMenu(open, failed);
+        requestRedraw();
+    }
     void clearVehicles();
     QString graphicsApiName() const;
     // Picking with the QRhi rules at the model's current camera: 2D

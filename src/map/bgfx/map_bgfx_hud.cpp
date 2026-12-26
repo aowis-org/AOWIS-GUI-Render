@@ -592,14 +592,19 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
             if (!key.isEmpty())
                 move_keys.append(key);
         }
-        const QString title = tr("Walking — Esc to return to the map");
+        const QString title = this->vehicle_menu_open ? tr("Vehicles — SHERP")
+            : tr("Walking — Tab: vehicles · Esc: return to map");
         const QString keys = move_keys.isEmpty()
             ? tr("Arrow keys") : tr("%1 or arrows").arg(move_keys.join(QStringLiteral(" / ")));
 #ifdef Q_OS_WASM
-        const QString detail = tr("Left drag: look · %1: move · Shift: run").arg(keys);
+        QString detail = tr("Left drag: look · %1: move · Shift: run").arg(keys);
 #else
-        const QString detail = tr("Mouse: look · %1: move · Shift: run").arg(keys);
+        QString detail = tr("Mouse: look · %1: move · Shift: run").arg(keys);
 #endif
+        if (this->vehicle_menu_open)
+            detail = this->vehicle_spawn_failed
+                ? tr("Spawn failed — Enter: retry · Tab / Esc: close")
+                : tr("Enter: spawn SHERP · Tab / Esc: close");
         const int available = std::max(1, int(viewport_width - 2.0 * MarginPx - 2.0 * FramePaddingPx));
         const QString visible_title = QFontMetricsF(this->bold_font).elidedText(title, Qt::ElideRight, available);
         const QString visible_detail = QFontMetricsF(this->font).elidedText(detail, Qt::ElideRight, available);
