@@ -40,7 +40,8 @@ bool MapGlobeWalking::look(double heading_delta_deg, double elevation_delta_deg)
     if (this->driving_vehicle)
     {
         this->driving_yaw = std::remainder(this->driving_yaw + heading_delta_deg, 360.0);
-        this->driving_pitch = std::clamp(this->driving_pitch + elevation_delta_deg, -55.0, 55.0);
+        const double limit = this->cockpit_camera ? MaxElevationDeg : 55.0;
+        this->driving_pitch = std::clamp(this->driving_pitch + elevation_delta_deg, -limit, limit);
         return heading_delta_deg != 0.0 || elevation_delta_deg != 0.0;
     }
     const double heading = std::remainder(this->heading_deg + heading_delta_deg, 360.0);

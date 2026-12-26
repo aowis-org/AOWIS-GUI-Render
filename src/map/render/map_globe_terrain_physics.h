@@ -70,7 +70,7 @@ private:
     // Keep occupancy across a local physics-frame rebuild, not across
     // a walk-mode reset. IDs refer to the stable Render placements.
     std::uint64_t occupied_vehicle_id = 0;
-    aowis::physics::Vector occupied_extent;
+    MapGlobeVehicleBounds occupied_bounds{};
 };
 
 #endif // MAP_GLOBE_TERRAIN_PHYSICS_H

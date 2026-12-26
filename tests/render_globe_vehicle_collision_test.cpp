@@ -173,8 +173,13 @@ int main()
     CHECK(near(chase.heading_deg,90) && chase.eye.x < -5 && near(chase.eye.z,0));
     const auto orbit = mapGlobeVehicleChaseCamera(access,access_extent,90,0);
     CHECK(near(orbit.heading_deg,180) && orbit.eye.z < -5);
-    const auto cockpit = mapGlobeVehicleCockpitCamera(access,access_extent,0,0);
+    const MapGlobeVehicleBounds cockpit_bounds{{-0.8,0,-2},{0.8,2.4,2}};
+    const auto cockpit = mapGlobeVehicleCockpitCamera(access,cockpit_bounds,0,0);
     CHECK(near(cockpit.heading_deg,90) && cockpit.eye.x > access.center.x);
+    CHECK(near(cockpit.eye.y,2.04) && near(cockpit.eye.z,-0.36));
+    const auto rear = mapGlobeVehicleCockpitCamera(access,cockpit_bounds,180,0);
+    CHECK(near(std::abs(rear.heading_deg),90) && rear.heading_deg < 0);
+    CHECK(near(rear.eye.x,cockpit.eye.x) && near(rear.eye.y,cockpit.eye.y));
     const auto left_exit = mapGlobeVehicleSideExit(access,access_extent,-1);
     const auto right_exit = mapGlobeVehicleSideExit(access,access_extent,1);
     CHECK(left_exit.z < -2.0 && right_exit.z > 2.0);

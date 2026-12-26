@@ -634,7 +634,6 @@ private:
     MapGlobeTerrainNavigation terrain_navigation;
     MapGlobeTerrainPhysics terrain_physics;
     bool vehicle_camera_toggle_pending = false;
-    bool vehicle_cockpit_active = false;
     // Cache stable drawn-terrain heights, never screen-space icon positions.
     MapBgfxGlobeHeightCache globe_overlay_height_cache;
     // The network on the globe (slice 3); its inputs are applied lazily on

@@ -69,7 +69,7 @@ bool liftNewVehicleAboveTerrain(const MapGlobeSurfacePreparation &surface,
 // Build the chase pose in a tangent frame at the actual vehicle rather
 // than the older (potentially kilometre-distant) Jolt world origin.
 bool updateDrivingCamera(const MapGlobePhysicsFrame &physics_frame,
-    const aowis::physics::BodyState &local, aowis::physics::Vector extent,
+    const aowis::physics::BodyState &local, const MapGlobeVehicleBounds &bounds,
     MapGlobeWalking &walking)
 {
     const auto ecef = mapGlobeVehicleBodyToEcef(physics_frame, local);
@@ -81,8 +81,8 @@ bool updateDrivingCamera(const MapGlobePhysicsFrame &physics_frame,
         return false;
     const auto body = mapGlobeVehicleBodyToLocal(*tangent,ecef);
     const auto chase = walking.cockpitCamera()
-        ? mapGlobeVehicleCockpitCamera(body,extent,walking.drivingYaw(),walking.drivingPitch())
-        : mapGlobeVehicleChaseCamera(body,extent,walking.drivingYaw(),walking.drivingPitch());
+        ? mapGlobeVehicleCockpitCamera(body,bounds,walking.drivingYaw(),walking.drivingPitch())
+        : mapGlobeVehicleChaseCamera(body,*mapGlobeVehicleHalfExtent(bounds),walking.drivingYaw(),walking.drivingPitch());
     const auto eye = tangent->toEcef(chase.eye);
     return walking.setDrivingCamera({eye.x,eye.y,eye.z},chase.heading_deg,chase.elevation_deg);
 }
@@ -281,7 +281,7 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advanceWalking(
             parkVehicles();
             return Step::Waiting;
         }
-        return updateDrivingCamera(this->impl->frame,body,this->occupied_extent,walking)
+        return updateDrivingCamera(this->impl->frame,body,this->occupied_bounds,walking)
             ? Step::Moved : Step::Unchanged;
     }
     // A vanished vehicle/disabled render must not respawn the character
@@ -544,13 +544,13 @@ bool MapGlobeTerrainPhysics::toggleDriving(const MapGlobeSurfacePreparation &sur
         if (selected == 0)
             return false;
         MapGlobeWalking camera = walking;
-        if (!updateDrivingCamera(this->impl->frame,selected_body,*extent,camera))
+        if (!updateDrivingCamera(this->impl->frame,selected_body,bounds,camera))
             return false;
         if (this->impl->character != 0 && !this->impl->world.removeCharacter(this->impl->character))
             return false;
         this->impl->character = 0;
         this->occupied_vehicle_id = selected;
-        this->occupied_extent = *extent;
+        this->occupied_bounds = bounds;
         walking = camera;
         return true;
     }
@@ -672,7 +672,7 @@ void MapGlobeTerrainPhysics::reset()
     this->coverage_ready = false;
     this->walking_started = false;
     this->occupied_vehicle_id = 0;
-    this->occupied_extent = {};
+    this->occupied_bounds = {};
 }
 
 std::size_t MapGlobeTerrainPhysics::bodyCount() const

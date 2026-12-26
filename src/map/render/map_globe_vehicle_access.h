@@ -38,19 +38,28 @@ inline MapGlobeVehicleChase mapGlobeVehicleChaseCamera(
         heading, -std::atan2(above, back) * 180.0 / std::numbers::pi};
 }
 
-// Approximate driver eye in body coordinates; the exterior asset has no
-// dedicated interior camera anchor.
+// Driver eye in the SHERP asset's metric coordinates (left seat, above
+// the cushion and ahead of the backrest). GLB axes are right/up/forward.
 inline MapGlobeVehicleChase mapGlobeVehicleCockpitCamera(
-    const aowis::physics::BodyState &state, aowis::physics::Vector extent,
+    const aowis::physics::BodyState &state, const MapGlobeVehicleBounds &bounds,
     double yaw, double pitch)
 {
-    const double up = extent.y * 0.65;
-    const double front = extent.z * 0.55;
-    return {{state.center.x + up * state.axisY.x - front * state.axisZ.x,
-             state.center.y + up * state.axisY.y - front * state.axisZ.y,
-             state.center.z + up * state.axisY.z - front * state.axisZ.z},
-            mapGlobeVehicleHeading(state) + yaw,
-            std::atan2(-state.axisZ.y, std::hypot(state.axisZ.x,state.axisZ.z)) * 180.0 / std::numbers::pi + pitch};
+    const auto origin = mapGlobeVehicleModelOrigin(state, bounds);
+    constexpr double right = -0.36, up = 2.04, front = 0.43;
+    const double y = yaw * std::numbers::pi / 180.0;
+    const double p = pitch * std::numbers::pi / 180.0;
+    const double x = std::sin(y) * std::cos(p);
+    const double h = std::sin(p);
+    const double z = -std::cos(y) * std::cos(p);
+    const aowis::physics::Vector direction{
+        x*state.axisX.x + h*state.axisY.x + z*state.axisZ.x,
+        x*state.axisX.y + h*state.axisY.y + z*state.axisZ.y,
+        x*state.axisX.z + h*state.axisY.z + z*state.axisZ.z};
+    return {{origin.x + right*state.axisX.x + up*state.axisY.x - front*state.axisZ.x,
+             origin.y + right*state.axisX.y + up*state.axisY.y - front*state.axisZ.y,
+             origin.z + right*state.axisX.z + up*state.axisY.z - front*state.axisZ.z},
+            std::atan2(direction.x,-direction.z)*180.0/std::numbers::pi,
+            std::atan2(direction.y,std::hypot(direction.x,direction.z))*180.0/std::numbers::pi};
 }
 
 inline double mapGlobeVehicleAccessDistance(

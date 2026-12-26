@@ -902,7 +902,6 @@ MapGlobeWalkingStep MapBgfxMapView::advanceWalkingPhysics(
     }
     const auto step = this->terrain_physics.advanceWalking(this->globe_surface->preparation(),
         walking, right, forward, seconds, running);
-    this->vehicle_cockpit_active = walking.cockpitCamera();
     // The player may be stationary while a vehicle drops, rolls or settles.
     // Publish both before another frame can rebase or destroy the world.
     if (this->terrain_physics.captureVehicleStates(
@@ -2179,8 +2178,6 @@ void MapBgfxMapView::renderGlobe(const QSizeF &logical, bool camera_moving)
             const MapBgfxGlobeGpu::Input resources = this->globe_network.vehicleDrawResources();
             for (const MapGlobeVehiclePlacement &vehicle : this->vehicles)
             {
-                if (this->vehicle_cockpit_active && vehicle.id == this->terrain_physics.occupiedVehicleId())
-                    continue;
                 GeoWgs84Ellipsoid::EcefPositionD origin;
                 QMatrix4x4 basis;
                 if (vehicle.physical_state && this->vehicle_bounds)
@@ -4492,7 +4489,6 @@ bool MapBgfxMapView::toggleSherpDriving(MapGlobeWalking &walking)
         this->globe_surface->preparation(), walking, *this->vehicle_bounds);
     if (!changed)
         parkSherpVehicles();
-    this->vehicle_cockpit_active = walking.cockpitCamera();
     this->hud.setVehicleInteractionFailed(!changed);
     requestRedraw();
     return changed;
