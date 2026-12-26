@@ -348,6 +348,11 @@ if(AOWIS_RENDER_BUILD_GLOBE_MODELS)
         target_link_libraries(aowis-render-globe-models-tests PRIVATE AOWIS::RenderGlobe)
         add_test(NAME aowis-render-globe-models COMMAND aowis-render-globe-models-tests)
         set_tests_properties(aowis-render-globe-models PROPERTIES LABELS "aowis;geometry")
+        add_executable(aowis-render-globe-vehicle-asset-tests
+            tests/render_globe_vehicle_asset_test.cpp)
+        target_link_libraries(aowis-render-globe-vehicle-asset-tests PRIVATE AOWIS::RenderGlobe)
+        add_test(NAME aowis-render-globe-vehicle-asset COMMAND aowis-render-globe-vehicle-asset-tests)
+        set_tests_properties(aowis-render-globe-vehicle-asset PROPERTIES LABELS "aowis;geometry")
     endif()
 endif()
 
