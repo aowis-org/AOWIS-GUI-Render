@@ -4150,7 +4150,9 @@ void MapBgfxMapView::renderMinimap(const QSizeF &logical, const QSize &pixels)
                 this->map_model->imageryMaximumZoom(), resident);
     }
     this->imagery_gpu.markUsed(layout);
-    this->imagery_gpu.draw(view, layout, side, side, QColor(22, 50, 74), 1.0);
+    // The imagery shader mixes tiles towards the background by this factor.
+    // Zero preserves the selected provider imagery at full visibility.
+    this->imagery_gpu.draw(view, layout, side, side, QColor(22, 50, 74), 0.0);
 
     MapBgfxHudCanvas overlay;
     overlay.setWhiteTexel(this->hud_text_cache.whiteU(), this->hud_text_cache.whiteV());
