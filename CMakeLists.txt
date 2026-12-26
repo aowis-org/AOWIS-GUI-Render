@@ -837,6 +837,13 @@ if(AOWIS_RENDER_BUILD_QT_SURFACE)
     endif()
 endif()
 
+if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING AND AOWIS_RENDER_BUILD_PHYSICS)
+    add_executable(aowis-render-physics-smoke-tests tests/render_physics_smoke_test.cpp)
+    target_link_libraries(aowis-render-physics-smoke-tests PRIVATE AOWIS::RenderPhysics)
+    add_test(NAME aowis-render-physics-smoke COMMAND aowis-render-physics-smoke-tests)
+    set_tests_properties(aowis-render-physics-smoke PROPERTIES LABELS "aowis;physics;integration" TIMEOUT 30)
+endif()
+
 # A real executable link test catches missing symbols and missing static-library
 # Qt resources. It does not initialize bgfx or require a display/GPU.
 if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING AND AOWIS_RENDER_BUILD_MAP_CORE)
