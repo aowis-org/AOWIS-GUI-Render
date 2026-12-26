@@ -504,6 +504,7 @@ private:
     void synchronizeHighlights();
     // Builds the HUD, uploads its atlas changes and submits it on top.
     void renderHud(const QSizeF &logical, const MapBgfx2d::Camera &camera);
+    void renderMinimap(const QSizeF &logical, const QSize &pixels);
     // Hands the HUD's continuous-interaction commands (globe sliders,
     // compass) to the action handler, deferred like the button actions.
     void dispatchHudCommands();
@@ -800,6 +801,13 @@ private:
     std::function<int()> antialiasing_samples_source;
     MapUndergroundMode underground_mode = MapUndergroundMode::XRay;
     bgfx::ViewId map_view_id = 0;
+    bgfx::ViewId minimap_view_id = 0;
+    bool minimap_expanded = false;
+    double minimap_progress = 0.0;
+    quint64 minimap_layout_key = 0;
+    quint64 minimap_request_batch = 0;
+    QString minimap_source;
+
     bool initialized = false;
     bool initialization_attempted = false;
     bool failed = false;

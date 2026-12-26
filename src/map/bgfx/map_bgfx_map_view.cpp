@@ -97,7 +97,7 @@ EM_JS(void, aowisBgfxMapRemove, (), {
 #endif
 
 namespace {
-constexpr uint16_t kMapBgfxViewCount = 1 + MapBgfxGlobeSurface::HeatmapPageCount;
+constexpr uint16_t kMapBgfxViewCount = 2 + MapBgfxGlobeSurface::HeatmapPageCount;
 // Room for the editor overlay (one icon quad per visible node) on top of the
 // HUD and imagery: bgfx's defaults are 6 MiB vertices / 2 MiB indices.
 constexpr uint32_t kTransientVertexBytes = 16u << 20;
@@ -709,6 +709,8 @@ bool MapBgfxMapView::handleKeyPress(QKeyEvent *event)
 bool MapBgfxMapView::handleKeyRelease(QKeyEvent *event)
 {
     const std::optional<MapGlobeEyePose> &eye_pose = this->map_model->globeEyePose();
+    if (event && event->key() == Qt::Key_M && eye_pose && eye_pose->ground_walk)
+        return true;
     if (event && event->key() == Qt::Key_C && this->terrain_physics.drivingVehicle())
         return true;
     if ((!eye_pose || !eye_pose->ground_walk) && isGlobeBenchmarkKey(event))
@@ -1840,6 +1842,12 @@ bool MapBgfxMapView::handleHudKeyPress(QKeyEvent *event)
     const std::optional<MapGlobeEyePose> &eye_pose = this->map_model->globeEyePose();
     if (eye_pose && eye_pose->ground_walk)
     {
+        if (event && event->key() == Qt::Key_M)
+        {
+            if (!event->isAutoRepeat())
+                this->minimap_expanded = !this->minimap_expanded;
+            return true;
+        }
         if (event && event->key() == Qt::Key_C && this->terrain_physics.drivingVehicle())
         {
             if (!event->isAutoRepeat())
@@ -3071,6 +3079,8 @@ bool MapBgfxMapView::adoptInitializedDevice()
         return false;
     }
     this->map_view_id = views.at(0);
+    this->minimap_view_id = views.at(kMapBgfxViewCount - 1);
+    bgfx::setViewFrameBuffer(this->minimap_view_id, BGFX_INVALID_HANDLE);
     // Keep the existing native window on bgfx's default swapchain.
     // Secondary-window framebuffer ownership is deliberately separate.
     if (!BgfxDeviceManager::shared().targets().attachDefault(this, this->map_view_id))
@@ -3283,6 +3293,22 @@ void MapBgfxMapView::renderFrameAt(double elapsed_seconds)
     const std::optional<MapGlobeEyePose> &walking_pose = this->map_model->globeEyePose();
     if (!globe_shown || panoramaShown() || !walking_pose || !walking_pose->ground_walk)
         this->terrain_physics.reset();
+    const bool minimap_active = globe_shown && !panoramaShown()
+        && walking_pose && walking_pose->ground_walk;
+    if (!minimap_active)
+    {
+        this->minimap_expanded = false;
+        this->minimap_progress = 0.0;
+        this->minimap_layout_key = 0;
+        this->minimap_request_batch = 0;
+    }
+    const double minimap_target = this->minimap_expanded ? 1.0 : 0.0;
+    if (minimap_active && this->minimap_progress != minimap_target)
+    {
+        const double step = std::clamp(elapsed_seconds, 0.0, 0.1) / 0.32;
+        this->minimap_progress += std::clamp(minimap_target - this->minimap_progress, -step, step);
+        requestRedraw();
+    }
     updateGlobeBenchmark(globe_shown);
 #if defined(Q_OS_LINUX) && !defined(Q_OS_WASM)
     // The diagnostic animates to prove both swapchains present continuously.
@@ -3489,6 +3515,8 @@ void MapBgfxMapView::renderFrameAt(double elapsed_seconds)
         renderHud(logical, MapBgfx2d::cameraFor(
             this->camera_state.center_lon_deg, this->camera_state.center_lat_deg,
             this->camera_state.continuous_2d_zoom, logical.width(), logical.height()));
+    if (minimap_active)
+        renderMinimap(logical, pixels);
     if (this->debug_overlay_enabled && !this->globe_benchmark.active())
         renderDebugOverlay();
     if (this->globe_benchmark_capture)
@@ -4024,6 +4052,131 @@ void MapBgfxMapView::setBackgroundOpacity(int opacity)
 {
     requestRedraw();
     this->background_opacity = qBound(0, opacity, 100);
+}
+
+void MapBgfxMapView::renderMinimap(const QSizeF &logical, const QSize &pixels)
+{
+    if (logical.width() < 80.0 || logical.height() < 100.0)
+        return;
+    // A separate view on the existing swapchain, after the main globe and HUD.
+    // No additional native window, device or bgfx::frame() is needed.
+    const double t = this->minimap_progress;
+    const double eased = t * t * (3.0 - 2.0 * t);
+    const double small = std::min({240.0, logical.width() * 0.32, logical.height() * 0.36});
+    const double large = std::min(logical.width() * 0.78, logical.height() * 0.78);
+    const double side = small + (large - small) * eased;
+    const double x = 16.0 + ((logical.width() - side) * 0.5 - 16.0) * eased;
+    const double y = (logical.height() - side - 16.0) * (1.0 - eased)
+        + (logical.height() - side) * 0.5 * eased;
+    const double sx = pixels.width() / logical.width();
+    const double sy = pixels.height() / logical.height();
+    const bgfx::ViewId view = this->minimap_view_id;
+    bgfx::setViewRect(view, uint16_t(qRound(x * sx)), uint16_t(qRound(y * sy)),
+        uint16_t(std::max(1, qRound(side * sx))), uint16_t(std::max(1, qRound(side * sy))));
+    bgfx::setViewMode(view, bgfx::ViewMode::Sequential);
+    bgfx::setViewTransform(view, nullptr, nullptr);
+    // Draw an opaque background as geometry rather than clearing the shared
+    // framebuffer (some backends clear outside the viewport).
+    bgfx::setViewClear(view, BGFX_CLEAR_NONE);
+    MapBgfxHudCanvas background;
+    background.setWhiteTexel(this->hud_text_cache.whiteU(), this->hud_text_cache.whiteV());
+    background.fillRect({0, 0, side, side}, 0xff16324a);
+    this->hud_gpu.draw(view, background, QSizeF(side, side));
+
+    double lon = this->camera_state.center_lon_deg;
+    double lat = this->camera_state.center_lat_deg;
+    QVector3D forward = this->map_model->globeEyePose()->orientation.rotatedVector(QVector3D(0, 0, -1));
+    // In chase mode the eye is behind the vehicle: use its physical centre
+    // and heading, not the orbit camera's position or viewing direction.
+    for (const MapGlobeVehiclePlacement &vehicle : this->vehicles)
+    {
+        if (vehicle.id != this->terrain_physics.occupiedVehicleId())
+            continue;
+        if (vehicle.physical_state)
+        {
+            const auto &state = *vehicle.physical_state;
+            const GeoWgs84Ellipsoid::EcefPositionD center{state.center.x, state.center.y, state.center.z};
+            GeoWgs84Ellipsoid::ecefToGeodetic(center, &lon, &lat);
+            forward = QVector3D(-state.axisZ.x, -state.axisZ.y, -state.axisZ.z);
+        }
+        break;
+    }
+    // Constant ground scale while expanding: the large map reveals more area.
+    const double zoom = std::clamp(std::log2(156543.033928 *
+        std::max(0.01, std::cos(lat * MapBgfx2d::DegreesToRadians)) / 0.8),
+        double(MapModel::MinZoom), double(MapModel::MaxZoom));
+    const MapBgfx2d::Camera camera = MapBgfx2d::cameraFor(lon, lat, zoom, side, side);
+    MapBgfx2dImagery::Camera imagery;
+    imagery.center_x = camera.center.x;
+    imagery.center_y = camera.center.y;
+    imagery.zoom = zoom;
+    imagery.viewport_width = side;
+    imagery.viewport_height = side;
+    const MapBgfx2dImagery::Availability resident = [this](const MapBgfx2dImagery::TileId &tile)
+    { return this->imagery_gpu.hasTexture(tile); };
+    auto layout = MapBgfx2dImagery::buildLayout(imagery, MapModel::MinZoom,
+        this->map_model->imageryMaximumZoom(), resident);
+    this->imagery_gpu.markUsed(layout);
+    if (this->tile_repository && !this->map_model->tileSourcePath(layout.imagery_zoom).isEmpty())
+    {
+        const QString source = this->map_model->tileCachePrefix(layout.imagery_zoom);
+        if (!this->minimap_request_batch || this->minimap_layout_key != layout.layout_key
+            || this->minimap_source != source)
+        {
+            this->minimap_layout_key = layout.layout_key;
+            this->minimap_source = source;
+            this->minimap_request_batch = this->tile_repository->beginTileRequestBatch(
+                &this->minimap_view_id, QStringLiteral("minimap|%1|%2").arg(source).arg(layout.layout_key));
+        }
+        int uploads = 0;
+        for (const auto &request : layout.requests)
+        {
+            const QString key = this->map_model->tileCacheKey(request.tile.x, request.tile.y, request.tile.zoom);
+            const QImage *image = this->tile_repository->tile(key);
+            if (image)
+            {
+                if (uploads < 3 && this->imagery_gpu.uploadTexture(request.tile, *image))
+                    ++uploads;
+                else if (uploads >= 3)
+                    requestRedraw();
+            }
+            else
+                this->tile_repository->requestTile(this->map_model->tileEndpoint(
+                    request.tile.x, request.tile.y, request.tile.zoom), key,
+                    request.tile.x, request.tile.y, request.priority, this->minimap_request_batch);
+        }
+        if (uploads)
+            layout = MapBgfx2dImagery::buildLayout(imagery, MapModel::MinZoom,
+                this->map_model->imageryMaximumZoom(), resident);
+    }
+    this->imagery_gpu.markUsed(layout);
+    this->imagery_gpu.draw(view, layout, side, side, QColor(22, 50, 74), 1.0);
+
+    MapBgfxHudCanvas overlay;
+    overlay.setWhiteTexel(this->hud_text_cache.whiteU(), this->hud_text_cache.whiteV());
+    overlay.strokeRoundedRect({1, 1, side - 2, side - 2}, 0, 2, 0xffb5c7ce);
+    // North-up compass tick and centred player/vehicle heading arrow.
+    overlay.line(side * 0.5, 3, side * 0.5, 13, 3, 0xffffffff);
+    const auto frame = GeoWgs84Ellipsoid::localFrameAtGeodetic(lon, lat, 0.0);
+    const double heading = std::atan2(QVector3D::dotProduct(forward, frame.east),
+                                      QVector3D::dotProduct(forward, frame.north));
+    const double cx = side * 0.5, cy = side * 0.5;
+    const double dx = std::sin(heading), dy = -std::cos(heading);
+    for (double width : {5.0, 2.5})
+    {
+        const quint32 color = width > 3.0 ? 0xff10202a : 0xff73e8ff;
+        overlay.line(cx + dx * 11, cy + dy * 11, cx - dx * 7 - dy * 7, cy - dy * 7 + dx * 7, width, color);
+        overlay.line(cx + dx * 11, cy + dy * 11, cx - dx * 7 + dy * 7, cy - dy * 7 - dx * 7, width, color);
+    }
+    // 50 metre scale bar at the fixed 0.8 m/logical pixel nominal scale.
+    const double scale = 50.0 * camera.world_pixels / (40075016.686 *
+        std::max(0.01, std::cos(lat * MapBgfx2d::DegreesToRadians)));
+    if (scale < side - 20)
+    {
+        overlay.line(10, side - 10, 10 + scale, side - 10, 3, 0xff10202a);
+        overlay.line(10, side - 10, 10 + scale, side - 10, 1, 0xffffffff);
+    }
+    this->hud_gpu.draw(view, overlay, QSizeF(side, side));
 }
 
 void MapBgfxMapView::renderImagery(const QSizeF &logical, bool camera_moving)

@@ -593,9 +593,9 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
                 move_keys.append(key);
         }
         const QString title = this->driving_active
-            ? tr("Driving SHERP — C: camera · Enter: exit · Esc: return to map")
+            ? tr("Driving SHERP — C: camera · M: map · Enter: exit · Esc: return to map")
             : this->vehicle_menu_open ? tr("Vehicles — SHERP")
-            : tr("Walking — Tab: vehicles · Enter: board · Esc: return to map");
+            : tr("Walking — M: map · Tab: vehicles · Enter: board · Esc: return to map");
         const QString keys = move_keys.isEmpty()
             ? tr("Arrow keys") : tr("%1 or arrows").arg(move_keys.join(QStringLiteral(" / ")));
 #ifdef Q_OS_WASM
