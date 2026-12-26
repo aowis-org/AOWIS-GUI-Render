@@ -1,0 +1,100 @@
+#include "map/render/map_globe_walking.h"
+
+#include <cmath>
+#include <cstdio>
+#include <limits>
+
+namespace
+{
+int failures = 0;
+
+void check(bool condition, const char *description)
+{
+    if (!condition)
+    {
+        ++failures;
+        std::fprintf(stderr, "FAIL: %s\n", description);
+    }
+}
+
+double displacementM(const MapGlobeWalking &a, const MapGlobeWalking &b)
+{
+    const GeoWgs84Ellipsoid::EcefPositionD pa = GeoWgs84Ellipsoid::geodeticToEcefD(
+        a.longitudeDeg(), a.latitudeDeg(), 0.0);
+    const GeoWgs84Ellipsoid::EcefPositionD pb = GeoWgs84Ellipsoid::geodeticToEcefD(
+        b.longitudeDeg(), b.latitudeDeg(), 0.0);
+    return std::hypot(pa.x - pb.x, pa.y - pb.y, pa.z - pb.z);
+}
+
+bool near(double actual, double expected, double tolerance = 0.0001)
+{
+    return std::isfinite(actual) && std::abs(actual - expected) < tolerance;
+}
+}
+
+int main()
+{
+    const MapGlobeWalking origin(8.0, 50.0, 400.0, 0.0);
+    const MapGlobeEyePose initial_pose = origin.eyePose();
+    double longitude = 0.0, latitude = 0.0, height = 0.0;
+    check(GeoWgs84Ellipsoid::ecefToGeodetic(initial_pose.eye, &longitude, &latitude, &height),
+          "explicit eye is valid WGS84");
+    check(near(longitude, 8.0) && near(latitude, 50.0), "eye stays above feet");
+    check(near(height, 400.0 + MapGlobeWalking::EyeHeightM), "standing eye height above ground");
+    check(initial_pose.ground_walk && initial_pose.magnification < 1.0, "wide first-person pose");
+
+    const GeoWgs84Ellipsoid::LocalFrame frame = GeoWgs84Ellipsoid::localFrameAtGeodetic(8.0, 50.0, 400.0);
+    const QVector3D north = initial_pose.orientation.rotatedVector(QVector3D(0, 0, -1));
+    const QVector3D east = initial_pose.orientation.rotatedVector(QVector3D(1, 0, 0));
+    check(QVector3D::dotProduct(north, frame.north) > 0.99999f, "zero heading looks north");
+    check(QVector3D::dotProduct(east, frame.east) > 0.99999f, "right is east");
+
+    MapGlobeWalking north_walk = origin;
+    check(north_walk.move(0.0, 1.0, 1.0, false), "walking advances");
+    check(north_walk.latitudeDeg() > origin.latitudeDeg(), "north movement increases latitude");
+    check(near(displacementM(origin, north_walk), MapGlobeWalking::WalkSpeedMps), "walking metric speed");
+
+    MapGlobeWalking diagonal = origin;
+    diagonal.move(1.0, 1.0, 1.0, false);
+    check(diagonal.longitudeDeg() > origin.longitudeDeg() && diagonal.latitudeDeg() > origin.latitudeDeg(),
+          "right and forward moves north-east");
+    check(near(displacementM(origin, diagonal), MapGlobeWalking::WalkSpeedMps),
+          "diagonal input does not increase speed");
+
+    MapGlobeWalking runner = origin;
+    runner.look(90.0, 60.0);
+    check(runner.move(0.0, 1.0, 1.0, true), "running advances");
+    check(runner.longitudeDeg() > origin.longitudeDeg(), "right turn changes heading");
+    check(near(displacementM(origin, runner), MapGlobeWalking::RunSpeedMps),
+          "looking up does not reduce horizontal speed");
+    const GeoWgs84Ellipsoid::LocalFrame runner_frame = GeoWgs84Ellipsoid::localFrameAtGeodetic(
+        runner.longitudeDeg(), runner.latitudeDeg(), runner.groundHeightM());
+    const QVector3D look_up = runner.eyePose().orientation.rotatedVector(QVector3D(0, 0, -1));
+    check(QVector3D::dotProduct(look_up, runner_frame.up) > 0.8f, "positive elevation looks up");
+
+    MapGlobeWalking fixed_step = origin;
+    for (int i = 0; i < 50; ++i)
+        fixed_step.move(0.0, 1.0, 0.02, false);
+    check(displacementM(fixed_step, north_walk) < 0.001, "speed independent of frame duration");
+    check(!fixed_step.move(0, 0, 1, false), "no input does not move");
+    check(!fixed_step.move(1, 0, -1, false), "negative frame duration rejected");
+
+    MapGlobeWalking terrain = origin;
+    check(terrain.setGroundHeightM(425.0), "terrain height can update while stationary");
+    GeoWgs84Ellipsoid::ecefToGeodetic(terrain.eyePose().eye, &longitude, &latitude, &height);
+    check(near(height, 425.0 + MapGlobeWalking::EyeHeightM), "eye follows new terrain");
+    check(!terrain.setGroundHeightM(std::numeric_limits<double>::quiet_NaN()),
+          "invalid elevation does not corrupt pose");
+    terrain.look(0, 1000);
+    check(near(terrain.elevationDeg(), MapGlobeWalking::MaxElevationDeg), "upward pitch clamped");
+    terrain.look(0, -1000);
+    check(near(terrain.elevationDeg(), -MapGlobeWalking::MaxElevationDeg), "downward pitch clamped");
+
+    MapGlobeWalking antimeridian(179.99999, 0.0, 0.0, 90.0);
+    check(antimeridian.move(0.0, 1.0, 1.0, true), "antimeridian step succeeds");
+    check(antimeridian.longitudeDeg() < -179.9, "antimeridian wraps longitude");
+
+    if (failures == 0)
+        std::puts("Globe walking tests passed");
+    return failures == 0 ? 0 : 1;
+}

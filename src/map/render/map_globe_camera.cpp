@@ -2,6 +2,7 @@
 
 #include "map/core/map_model.h"
 #include "map/render/map_globe_vertical_transform.h"
+#include "map/render/map_globe_walking_motion.h"
 #include "map/render/map_globe_visibility_bounds.h"
 
 #include <QtMath>
@@ -97,9 +98,9 @@ void MapGlobeCamera::updateRenderOrigin()
     const double precision_scaled_threshold_m =
         meters_per_pixel * GlobeRenderOriginPrecisionBudgetPx
         * Float32FractionScale;
-    const double rebase_threshold_m = qMax(
-        GlobeRenderOriginMinimumRebaseThresholdM,
-        precision_scaled_threshold_m);
+    const double rebase_threshold_m = this->eye_pose && this->eye_pose->ground_walk
+        ? 1000.0
+        : qMax(GlobeRenderOriginMinimumRebaseThresholdM, precision_scaled_threshold_m);
     const double threshold_squared_m =
         rebase_threshold_m * rebase_threshold_m;
     if (drift_squared_m > threshold_squared_m)
@@ -204,5 +205,7 @@ bool MapGlobeCamera::screenRay(
 
 double MapGlobeCamera::orbitDistanceM() const
 {
+    if (this->eye_pose && this->eye_pose->ground_walk)
+        return MapGlobeWalkingMotion::ReferenceDistanceM;
     return qMax(MapModel::MinViewGlobeDistanceM, this->distance_m);
 }

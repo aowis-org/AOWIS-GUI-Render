@@ -581,6 +581,42 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
                        0xffffffffu);
     }
 
+    if (this->walking_active)
+    {
+        // Captured FPS input: display only a crosshair and useful controls,
+        // never leave interactive map controls under the hidden cursor.
+        QStringList move_keys;
+        for (const QString &key : {this->navigation_keys.pan_up, this->navigation_keys.pan_left,
+                                   this->navigation_keys.pan_down, this->navigation_keys.pan_right})
+        {
+            if (!key.isEmpty())
+                move_keys.append(key);
+        }
+        const QString title = tr("Walking — Esc to return to the map");
+        const QString keys = move_keys.isEmpty()
+            ? tr("Arrow keys") : tr("%1 or arrows").arg(move_keys.join(QStringLiteral(" / ")));
+#ifdef Q_OS_WASM
+        const QString detail = tr("Left drag: look · %1: move · Shift: run").arg(keys);
+#else
+        const QString detail = tr("Mouse: look · %1: move · Shift: run").arg(keys);
+#endif
+        const int available = std::max(1, int(viewport_width - 2.0 * MarginPx - 2.0 * FramePaddingPx));
+        const QString visible_title = QFontMetricsF(this->bold_font).elidedText(title, Qt::ElideRight, available);
+        const QString visible_detail = QFontMetricsF(this->font).elidedText(detail, Qt::ElideRight, available);
+        const QSizeF title_size = cache->measure(visible_title, this->bold_font);
+        const QSizeF detail_size = cache->measure(visible_detail, this->font);
+        const double width = std::ceil(std::max(title_size.width(), detail_size.width()) + 2.0 * FramePaddingPx);
+        const double height = std::ceil(title_size.height() + detail_size.height() + 2.0 * FramePaddingPx + 3.0);
+        const MapBgfxHudRect panel{std::floor((viewport_width - width) * 0.5), MarginPx, width, height};
+        canvas->fillRoundedRect(panel, PanelRadiusPx, palette.panel);
+        canvas->strokeRoundedRect(panel, PanelRadiusPx, 1.0, palette.border);
+        drawText(canvas, cache, panel.x + (width - title_size.width()) * 0.5, panel.y + FramePaddingPx,
+                 visible_title, this->bold_font, palette.text);
+        drawText(canvas, cache, panel.x + (width - detail_size.width()) * 0.5,
+                 panel.y + FramePaddingPx + title_size.height() + 3.0, visible_detail, this->font, palette.text);
+        return;
+    }
+
     // GPS position: red dot with a black outline (MapRenderHudWidget), at the
     // continuous camera's projection.
     if (inputs.two_d && this->gps_valid && inputs.camera.world_pixels > 0.0)
@@ -650,6 +686,9 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
         const double width_2d = std::max(SegmentMinimumWidthPx, buttonWidth(cache, label_2d));
         const double width_3d = std::max(SegmentMinimumWidthPx, buttonWidth(cache, label_3d));
         const bool toggles = this->view_switch_visible && this->globe.visible;
+        const bool walk_button = this->walking_available && toggles;
+        const QString label_walk = tr("Walk");
+        const double width_walk = walk_button ? buttonWidth(cache, label_walk) : 0.0;
         // "?" (globe controls card) wherever the globe is shown, the map
         // editor included (it has no view switch).
         const bool help_button = this->globe.visible;
@@ -659,6 +698,8 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
         double content_width = segment_height;
         if (this->view_switch_visible)
             content_width += ViewToggleSpacingPx + width_2d + width_3d;
+        if (walk_button)
+            content_width += ViewToggleSpacingPx + width_walk;
         if (toggles)
             content_width += ViewToggleSpacingPx + width_wireframe + ControlsSpacingPx + width_map
                 + ControlsSpacingPx + width_hillshade;
@@ -709,6 +750,14 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
             drawButton(canvas, cache, button_rect(x, width_3d), label_3d,
                        Target{Element::ViewMode3d, -1, -1}, this->globe_available, !this->two_d, palette);
             x += width_3d;
+        }
+        if (walk_button)
+        {
+            x += ViewToggleSpacingPx;
+            drawButton(canvas, cache, button_rect(x, width_walk), label_walk,
+                       Target{Element::EnterWalkingMode, -1, -1}, true, false, palette,
+                       tr("Walk on the terrain at the crosshair. Esc returns to the map."));
+            x += width_walk;
         }
         if (toggles)
         {
@@ -2107,6 +2156,7 @@ bool MapBgfxHud::isClickable(Element element)
         case Element::CancelTerrain:
         case Element::ViewMode2d:
         case Element::ViewMode3d:
+        case Element::EnterWalkingMode:
         case Element::Fullscreen:
         case Element::ZoomIn:
         case Element::ZoomOut:
@@ -2137,6 +2187,8 @@ MapBgfxHud::Action MapBgfxHud::actionFor(Element element)
             return Action::ViewMode2d;
         case Element::ViewMode3d:
             return Action::ViewMode3d;
+        case Element::EnterWalkingMode:
+            return Action::EnterWalkingMode;
         case Element::Fullscreen:
             return Action::ToggleFullscreen;
         case Element::ZoomIn:
@@ -2426,7 +2478,9 @@ MapBgfxHud::Action MapBgfxHud::mouseRelease(double x, double y, bool *consumed, 
         this->tiles_cancel_pending = true;
     if (armed_target.element == Element::CancelTerrain)
         this->terrain_cancel_pending = true;
-    const Command result = commandFor(armed_target);
+    Command result = commandFor(armed_target);
+    if (result.action == Action::EnterWalkingMode)
+        result.position = QPointF(x, y);
     if (command != nullptr)
         *command = result;
     return result.action;

@@ -93,7 +93,8 @@ public:
         // drag itself belongs to the map's pointer capture (MapWidget): the
         // HUD does not hold the press, moves and the release go on to the
         // map, which reports the deflection back (setJoystick()).
-        JoystickDrag
+        JoystickDrag,
+        EnterWalkingMode
     };
 
     // Continuous interactions (sliders, compass) report their course.
@@ -275,6 +276,8 @@ public:
     void setViewMode(bool two_d, bool globe_available);
     // The 2D/3D switch (default shown). The map editor has none.
     void setViewSwitchVisible(bool visible) { this->view_switch_visible = visible; }
+    void setWalkingAvailable(bool available) { this->walking_available = available; }
+    void setWalkingActive(bool active) { this->walking_active = active; }
     // Globe controls and their state (call per frame while the globe is
     // shown; visible=false hides them).
     void setGlobe(const Globe &globe);
@@ -454,6 +457,7 @@ private:
         LegendPaletteFlip,
         LegendPaletteReset,
         // Globe (index = toggle / underground mode / slider).
+        EnterWalkingMode,
         GlobeWireframe,
         GlobeMapTiles,
         GlobeHillshade,
@@ -605,6 +609,8 @@ private:
     bool two_d = true;
     bool globe_available = false;
     bool view_switch_visible = true;
+    bool walking_available = false;
+    bool walking_active = false;
     // Derived afresh from FrameInputs for every draw; never persisted as a user setting.
     bool right_to_left = false;
     bool fullscreen_active = false;

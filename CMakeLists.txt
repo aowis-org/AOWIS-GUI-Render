@@ -25,7 +25,8 @@ target_sources(aowis-render-geometry INTERFACE
     "${CMAKE_CURRENT_SOURCE_DIR}/src/map/bgfx/map_bgfx_globe_draw_plan.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/map/bgfx/map_bgfx_2d_imagery_layout.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/map/render/map_globe_adaptive_mesh.h"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/map/render/map_globe_adaptive_policy.h")
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/map/render/map_globe_adaptive_policy.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/map/render/map_globe_walking_motion.h")
 
 option(AOWIS_RENDER_BUILD_DEVICE "Build the bgfx-dependent renderer device" ON)
 option(AOWIS_RENDER_BUILD_MAP_CORE
@@ -59,6 +60,10 @@ if(AOWIS_RENDER_BUILD_GEOMETRY_TESTS)
         add_test(NAME aowis-render-${AOWIS_GEOMETRY_TEST}
             COMMAND aowis-render-${AOWIS_GEOMETRY_TEST}-tests)
     endforeach()
+    add_executable(aowis-render-globe-walking-motion-tests tests/render_globe_walking_motion_test.cpp)
+    target_link_libraries(aowis-render-globe-walking-motion-tests PRIVATE AOWIS::RenderGeometry)
+    add_test(NAME aowis-render-globe-walking-motion COMMAND aowis-render-globe-walking-motion-tests)
+    set_tests_properties(aowis-render-globe-walking-motion PROPERTIES LABELS "aowis;geometry")
     add_executable(aowis-render-globe-adaptive-mesh-tests tests/render_globe_adaptive_mesh_test.cpp)
     target_link_libraries(aowis-render-globe-adaptive-mesh-tests PRIVATE AOWIS::RenderGeometry)
     add_test(NAME aowis-render-globe-adaptive-mesh COMMAND aowis-render-globe-adaptive-mesh-tests)
@@ -406,6 +411,8 @@ if(AOWIS_RENDER_BUILD_VIEW)
         src/map/render/map_camera_view_state.h
         src/map/render/map_globe_picking.h
         src/map/render/map_globe_picking.cpp
+        src/map/render/map_globe_walking.h
+        src/map/render/map_globe_walking.cpp
         src/map/render/map_render_cache_math.h
         src/map/render/map_render_cache_math.cpp
         src/map/render/map_render_diagnostics.h)
@@ -421,6 +428,10 @@ if(AOWIS_RENDER_BUILD_VIEW)
         add_executable(aowis-render-view-tests tests/render_view_test.cpp)
         target_link_libraries(aowis-render-view-tests PRIVATE AOWIS::RenderView)
         add_test(NAME aowis-render-view COMMAND aowis-render-view-tests)
+        add_executable(aowis-render-globe-walking-tests tests/render_globe_walking_test.cpp)
+        target_link_libraries(aowis-render-globe-walking-tests PRIVATE AOWIS::RenderView)
+        add_test(NAME aowis-render-globe-walking COMMAND aowis-render-globe-walking-tests)
+        set_tests_properties(aowis-render-globe-walking PROPERTIES LABELS "aowis;integration")
         set_tests_properties(aowis-render-view PROPERTIES LABELS "aowis;integration")
     endif()
 endif()

@@ -1,0 +1,42 @@
+#ifndef MAP_GLOBE_WALKING_H
+#define MAP_GLOBE_WALKING_H
+
+#include "map/render/map_globe_picking.h"
+#include "map/render/map_globe_walking_motion.h"
+
+// Transient walking state, independent of input devices, project data and
+// rendering APIs. The host samples the terrain and supplies its drawn height.
+class MapGlobeWalking
+{
+public:
+    static constexpr double EyeHeightM = 1.7;
+    static constexpr double WalkSpeedMps = MapGlobeWalkingMotion::WalkSpeedMps;
+    static constexpr double RunSpeedMps = MapGlobeWalkingMotion::RunSpeedMps;
+    static constexpr double MaxElevationDeg = 89.0;
+
+    MapGlobeWalking(double longitude_deg, double latitude_deg,
+                    double ground_height_m, double heading_deg);
+
+    double longitudeDeg() const { return this->longitude_deg; }
+    double latitudeDeg() const { return this->latitude_deg; }
+    double groundHeightM() const { return this->ground_height_m; }
+    double headingDeg() const { return this->heading_deg; }
+    double elevationDeg() const { return this->elevation_deg; }
+
+    // Right and forward in the horizontal plane, independent of look pitch.
+    // Normalize diagonals, integrate actual metres along WGS84.
+    bool move(double right, double forward, double seconds, bool running);
+    bool look(double heading_delta_deg, double elevation_delta_deg);
+    bool setGroundHeightM(double ground_height_m);
+
+    MapGlobeEyePose eyePose() const;
+
+private:
+    double longitude_deg;
+    double latitude_deg;
+    double ground_height_m;
+    double heading_deg;
+    double elevation_deg = 0.0;
+};
+
+#endif // MAP_GLOBE_WALKING_H

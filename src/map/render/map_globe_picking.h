@@ -16,6 +16,8 @@ struct MapGlobeEyePose
     GeoWgs84Ellipsoid::EcefPositionD eye;
     QQuaternion orientation;
     double magnification = 1.0;
+    // Ground-level exploration is distinct from a stationary panorama pose.
+    bool ground_walk = false;
 };
 
 struct MapGlobeScreenRayParameters

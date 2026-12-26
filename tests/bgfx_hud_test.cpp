@@ -1566,6 +1566,61 @@ void testRuntimeLanguageRefresh()
         "Qt text atlas accepts a UTF-8 Arabic run without a GPU");
 }
 
+void testWalkingHud()
+{
+    QFont font;
+    font.setPixelSize(13);
+    MapBgfxHud hud;
+    hud.setFont(font);
+    MapBgfxHudTextCache cache(1024);
+    MapBgfxHudCanvas canvas;
+    const MapBgfxHud::Palette palette;
+
+    const auto walk_button_x = [&]() -> double
+    {
+        for (double x = 0.0; x < 500.0; x += 2.0)
+        {
+            hud.mousePress(x, 20.0);
+            bool consumed = false;
+            MapBgfxHud::Command command;
+            if (hud.mouseRelease(x, 20.0, &consumed, &command) == MapBgfxHud::Action::EnterWalkingMode)
+            {
+                req(consumed && command.position == QPointF(x, 20.0),
+                    "walk activation carries the pointer position");
+                return x;
+            }
+        }
+        return -1.0;
+    };
+
+    hud.setWalkingAvailable(true);
+    hud.setViewMode(true, true);
+    hud.build(&canvas, &cache, frameInputs(true), palette);
+    req(walk_button_x() < 0.0, "Walk is not offered in 2D");
+
+    hud.setViewMode(false, true);
+    hud.setGlobe(globeState());
+    hud.setWalkingAvailable(false);
+    hud.build(&canvas, &cache, frameInputs(false), palette);
+    req(walk_button_x() < 0.0, "Walk is not offered by a non-monitor host");
+
+    hud.setWalkingAvailable(true);
+    hud.build(&canvas, &cache, frameInputs(false), palette);
+    const double walk_x = walk_button_x();
+    req(walk_x > 0.0, "Walk is clickable in the monitor globe");
+
+    hud.setWalkingActive(true);
+    hud.build(&canvas, &cache, frameInputs(false), palette);
+    req(!canvas.overflowed(), "walking HUD fits the draw budget");
+    req(!hud.blocksInput(20.0, 20.0)
+            && !hud.blocksInput(walk_x, 20.0), "walking HUD does not intercept captured input");
+    req(walk_button_x() < 0.0, "no map navigation actions while walking");
+
+    hud.setWalkingActive(false);
+    hud.build(&canvas, &cache, frameInputs(false), palette);
+    req(walk_button_x() > 0.0, "Walk is available again after returning to orbit");
+}
+
 void testBenchmarkNotice()
 {
     MapBgfxHud hud;
@@ -1627,6 +1682,7 @@ int main(int argc, char **argv)
         {"gradient", testGradient},
         {"legend/palette", testLegend},
         {"globe controls", testGlobe},
+        {"walking HUD", testWalkingHud},
         {"benchmark notice", testBenchmarkNotice},
         {"runtime translations", testRuntimeLanguageRefresh}
     };

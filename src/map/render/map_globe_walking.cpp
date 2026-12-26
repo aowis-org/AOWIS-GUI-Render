@@ -1,0 +1,79 @@
+#include "map/render/map_globe_walking.h"
+
+#include <QtMath>
+
+#include <algorithm>
+#include <cmath>
+
+MapGlobeWalking::MapGlobeWalking(double longitude_deg, double latitude_deg,
+                                 double ground_height_m, double heading_deg)
+    : longitude_deg(longitude_deg),
+      latitude_deg(latitude_deg),
+      ground_height_m(ground_height_m),
+      heading_deg(std::remainder(heading_deg, 360.0))
+{
+}
+
+bool MapGlobeWalking::move(double right, double forward, double seconds, bool running)
+{
+    const std::optional<MapGlobeWalkingMotion::Offset> offset =
+        MapGlobeWalkingMotion::offset(this->heading_deg, right, forward, seconds, running);
+    if (!offset)
+        return false;
+
+    double longitude = 0.0;
+    double latitude = 0.0;
+    if (!GeoWgs84Ellipsoid::offsetGeodetic(this->longitude_deg, this->latitude_deg,
+                                          offset->east_m, offset->north_m, &longitude, &latitude))
+        return false;
+    this->longitude_deg = longitude;
+    this->latitude_deg = latitude;
+    return true;
+}
+
+bool MapGlobeWalking::look(double heading_delta_deg, double elevation_delta_deg)
+{
+    if (!std::isfinite(heading_delta_deg) || !std::isfinite(elevation_delta_deg))
+        return false;
+    const double heading = std::remainder(this->heading_deg + heading_delta_deg, 360.0);
+    const double elevation = std::clamp(this->elevation_deg + elevation_delta_deg,
+                                       -MaxElevationDeg, MaxElevationDeg);
+    if (heading == this->heading_deg && elevation == this->elevation_deg)
+        return false;
+    this->heading_deg = heading;
+    this->elevation_deg = elevation;
+    return true;
+}
+
+bool MapGlobeWalking::setGroundHeightM(double ground_height_m)
+{
+    if (!std::isfinite(ground_height_m)
+        || std::abs(ground_height_m - this->ground_height_m) < 0.001)
+        return false;
+    this->ground_height_m = ground_height_m;
+    return true;
+}
+
+MapGlobeEyePose MapGlobeWalking::eyePose() const
+{
+    const double heading = qDegreesToRadians(this->heading_deg);
+    const double elevation = qDegreesToRadians(this->elevation_deg);
+    const GeoWgs84Ellipsoid::LocalFrame frame = GeoWgs84Ellipsoid::localFrameAtGeodetic(
+        this->longitude_deg, this->latitude_deg, this->ground_height_m);
+    const QVector3D right = frame.east * float(std::cos(heading))
+        - frame.north * float(std::sin(heading));
+    const QVector3D horizontal_forward = frame.north * float(std::cos(heading))
+        + frame.east * float(std::sin(heading));
+    const QVector3D forward = horizontal_forward * float(std::cos(elevation))
+        + frame.up * float(std::sin(elevation));
+    const QVector3D up = QVector3D::crossProduct(right, forward).normalized();
+
+    MapGlobeEyePose pose;
+    pose.eye = GeoWgs84Ellipsoid::geodeticToEcefD(this->longitude_deg, this->latitude_deg,
+                                                this->ground_height_m + EyeHeightM);
+    pose.orientation = QQuaternion::fromAxes(right.normalized(), up, -forward.normalized()).normalized();
+    // MapModel's nominal vertical FoV is 45 degrees; widen it to 70 degrees.
+    pose.magnification = std::tan(qDegreesToRadians(22.5)) / std::tan(qDegreesToRadians(35.0));
+    pose.ground_walk = true;
+    return pose;
+}

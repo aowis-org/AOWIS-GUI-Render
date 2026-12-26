@@ -358,6 +358,27 @@ bool MapGlobeTerrainNavigation::drawnSurfaceHeightAtCoordinate(const CoordinateW
     return true;
 }
 
+bool MapGlobeTerrainNavigation::walkingGroundHeightAtCoordinate(
+    const CoordinateWGS84 &coordinate, double *height_m, bool request_missing_tile) const
+{
+    if (height_m == nullptr || this->map_model == nullptr
+        || !std::isfinite(coordinate.longitude_deg) || !std::isfinite(coordinate.latitude_deg))
+        return false;
+    // Do the indexed mesh query, not the general all-visible-tiles ray scan:
+    // directly below an FPS eye the terrain is often outside its frustum.
+    constexpr double start_height_m = 9000.0 * MapModel::MaxView3dVerticalExaggeration + 1000.0;
+    if (this->surface_preparation != nullptr
+        && this->surface_preparation->drawnSurfaceHeightAt(coordinate, start_height_m, height_m)
+            == MapGlobeSurfacePreparation::DrawnSurfaceHeight::Relief)
+        return true;
+    double elevation_m = 0.0;
+    if (!cameraTerrainElevationAtCoordinate(coordinate, &elevation_m, request_missing_tile))
+        return false;
+    const MapGlobeVerticalTransform transform(this->map_model->view3dVerticalExaggeration());
+    *height_m = transform.terrainHeightM(elevation_m);
+    return true;
+}
+
 bool MapGlobeTerrainNavigation::cachedTerrainElevationAtCoordinate(const CoordinateWGS84 &coordinate,
                                                                    double *elevation_m) const
 {

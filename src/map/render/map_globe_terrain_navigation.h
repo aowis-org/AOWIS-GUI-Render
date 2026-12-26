@@ -87,6 +87,10 @@ public:
     // coordinate; false (height 0) where no relief mesh is drawn, i.e. the
     // surface is the ellipsoid. Drapes the demand points on the terrain.
     bool drawnSurfaceHeightAtCoordinate(const CoordinateWGS84 &coordinate, double *height_m) const;
+    // The ground under a walking camera can be outside the visible frustum.
+    // Prefer a drawn relief mesh, otherwise sample the DEM (rendered height).
+    bool walkingGroundHeightAtCoordinate(const CoordinateWGS84 &coordinate,
+                                         double *height_m, bool request_missing_tile) const;
     // Ray from the screen position (logical pixels, top-left origin) against
     // the rendered DEM meshes, else the ellipsoid. false: the ray misses.
     bool surfaceRayHitAtScreen(const QPointF &screen_position, MapGlobeSurfaceHit *hit) const;

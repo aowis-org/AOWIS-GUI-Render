@@ -703,7 +703,8 @@ bool MapBgfxMapView::handleKeyPress(QKeyEvent *event)
 
 bool MapBgfxMapView::handleKeyRelease(QKeyEvent *event)
 {
-    if (isGlobeBenchmarkKey(event))
+    const std::optional<MapGlobeEyePose> &eye_pose = this->map_model->globeEyePose();
+    if ((!eye_pose || !eye_pose->ground_walk) && isGlobeBenchmarkKey(event))
         return true;
     return this->initialized && this->navigation_key_release
         && this->navigation_key_release(event);
@@ -854,6 +855,13 @@ bool MapBgfxMapView::globeCoordinateAboveGroundToScreen(const CoordinateWGS84 &c
     return this->globe_height_above_ground_projector
         && this->globe_height_above_ground_projector(coordinate.longitude_deg,
             coordinate.latitude_deg, height_m, screen_position, nullptr);
+}
+
+bool MapBgfxMapView::walkingGroundHeightAtCoordinate(
+    const CoordinateWGS84 &coordinate, double *height_m, bool request_missing_tile) const
+{
+    return this->terrain_navigation.walkingGroundHeightAtCoordinate(
+        coordinate, height_m, request_missing_tile);
 }
 
 bool MapBgfxMapView::cachedTerrainElevationAtCoordinate(const CoordinateWGS84 &coordinate,
@@ -1629,6 +1637,12 @@ void MapBgfxMapView::closeHudPopup()
     this->hud.closePopup();
 }
 
+void MapBgfxMapView::setHudWalkingAvailable(bool available)
+{
+    this->hud.setWalkingAvailable(available);
+    requestRedraw();
+}
+
 void MapBgfxMapView::setHudViewSwitchVisible(bool visible)
 {
     requestRedraw();
@@ -1772,6 +1786,9 @@ void MapBgfxMapView::dispatchHudCommands()
 bool MapBgfxMapView::handleHudKeyPress(QKeyEvent *event)
 {
     requestRedraw();
+    const std::optional<MapGlobeEyePose> &eye_pose = this->map_model->globeEyePose();
+    if (eye_pose && eye_pose->ground_walk)
+        return false;
     if (handleGlobeBenchmarkKey(event))
         return true;
     if (!this->host->mapViewHudEnabled() || event == nullptr || !this->initialized || event->key() != Qt::Key_Escape)
@@ -2399,6 +2416,8 @@ void MapBgfxMapView::renderHud(const QSizeF &logical, const MapBgfx2d::Camera &c
         this->hud_text_cache.setLogicalDpi(hud_screen->logicalDotsPerInch());
     // 3D is offered when the globe surface initialized.
     this->hud.setViewMode(this->camera_state.mode == MapViewMode::TwoD, this->globe_ready);
+    const std::optional<MapGlobeEyePose> &eye_pose = this->map_model->globeEyePose();
+    this->hud.setWalkingActive(eye_pose && eye_pose->ground_walk);
     MapBgfxHud::FrameInputs inputs;
     inputs.viewport = logical;
     inputs.layout_direction = this->host->mapViewLayoutDirection();

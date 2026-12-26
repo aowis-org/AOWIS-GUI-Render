@@ -94,6 +94,28 @@ Every host:
   and, if it has one, the network (`setNetworkSnapshot()`, `setSymbology()`,
   `setVisualControlSettings()`).
 
+### Ground exploration (optional host capability)
+
+`MapGlobeWalking` in RenderView owns transient metric walking state and
+constructs an explicit `MapGlobeEyePose`. Hosts can opt in to a Walk
+button using `setHudWalkingAvailable(true)`, dispatch
+`MapBgfxHud::Action::EnterWalkingMode`, and supply input through their
+existing navigation controller. The command carries the activation
+pointer position; the terrain under the screen crosshair is the start
+point. Sample `walkingGroundHeightAtCoordinate()` for the actual drawn
+relief, or the DEM beneath the eye when the ground is outside the visible
+mesh. The host can throttle missing-tile requests. Keep the eye 1.7 m
+above the sampled rendered height and the geographical map centre at the
+player position for tile request priorities. The camera pose identifies
+walking independently from a panorama pose; the HUD then shows the
+first-person controls with no interactive map panels.
+
+The host owns pointer capture, configurable movement keys, frame timing
+and mode exit. On Escape, focus loss or view switch it must release input
+and clear the explicit eye pose, restoring ordinary map navigation. Do
+not persist walking state as engineering-model data. The renderer does
+not simulate collisions, gravity or vehicles at this layer.
+
 ### Native window (`RenderTarget::NativeWindow`)
 
 - Embed `nativeInputWindow()` in the toolkit (the GUI uses
