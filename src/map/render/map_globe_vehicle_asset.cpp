@@ -1,0 +1,124 @@
+#include "map/render/map_globe_vehicle_asset.h"
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QQuaternion>
+#include <QtEndian>
+#include <cstring>
+#include <functional>
+#include <cmath>
+#include <utility>
+
+namespace {
+quint32 u32(const char *p) { return qFromLittleEndian<quint32>(p); }
+float f32(const char *p) { quint32 bits = u32(p); float v; std::memcpy(&v,&bits,4); return v; }
+struct Access { const char *data = nullptr; qsizetype count = 0; qsizetype stride = 0; int component = 0; };
+}
+
+bool mapGlobeLoadVehicleAsset(const QString &path, MapGlobeVehicleAsset &asset, QString &error)
+{
+    const auto fail = [&](const QString &message) { error = message; return false; };
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) return fail(file.errorString());
+    const QByteArray bytes = file.readAll();
+    if (bytes.size() < 12 || u32(bytes.constData()) != 0x46546c67 || u32(bytes.constData()+4) != 2 || u32(bytes.constData()+8) != quint64(bytes.size())) return fail(QStringLiteral("Invalid GLB header"));
+    QByteArray json, bin;
+    for (qsizetype p = 12; p < bytes.size();) {
+        if (bytes.size()-p < 8) return fail(QStringLiteral("Truncated GLB chunk"));
+        const quint32 n = u32(bytes.constData()+p), type = u32(bytes.constData()+p+4); p += 8;
+        if (n > quint64(bytes.size()-p)) return fail(QStringLiteral("Truncated GLB payload"));
+        if (type == 0x4e4f534a) json = bytes.mid(p,n);
+        if (type == 0x004e4942) bin = bytes.mid(p,n);
+        p += n;
+    }
+    const QJsonDocument doc = QJsonDocument::fromJson(json);
+    if (!doc.isObject()) return fail(QStringLiteral("Invalid GLB JSON"));
+    const QJsonObject root = doc.object();
+    if (!root.value("extensionsRequired").toArray().isEmpty()) return fail(QStringLiteral("Unsupported required glTF extension"));
+    const QJsonArray views = root.value("bufferViews").toArray(), accessors = root.value("accessors").toArray();
+    const auto view = [&](int i, qsizetype &offset, qsizetype &length) {
+        if (i < 0 || i >= views.size()) return false;
+        const QJsonObject v = views.at(i).toObject();
+        offset = v.value("byteOffset").toInt(0); length = v.value("byteLength").toInt(-1);
+        return v.value("buffer").toInt(-1)==0 && offset>=0 && length>=0 && offset<=bin.size() && length<=bin.size()-offset;
+    };
+    const auto access = [&](int i, const QString &type, Access &a) {
+        if (i<0 || i>=accessors.size()) return false;
+        const QJsonObject o = accessors.at(i).toObject();
+        if (o.contains("sparse") || o.value("type").toString()!=type || o.value("normalized").toBool()) return false;
+        const int vi=o.value("bufferView").toInt(-1); qsizetype offset,length;
+        if (!view(vi,offset,length)) return false;
+        a.component=o.value("componentType").toInt();
+        const int size=a.component==5126 || a.component==5125 ? 4 : a.component==5123 ? 2 : a.component==5121 ? 1 : 0;
+        if (!size) return false;
+        const int width=size*(type==QStringLiteral("VEC3")?3:type==QStringLiteral("VEC2")?2:1);
+        a.stride=views.at(vi).toObject().value("byteStride").toInt(width);
+        a.count=o.value("count").toInt(-1); const qsizetype start=o.value("byteOffset").toInt(0);
+        if (a.count<=0 || a.stride<width || start<0 || start>length || length-start<width || a.count-1>(length-start-width)/a.stride) return false;
+        a.data=bin.constData()+offset+start; return true;
+    };
+    MapGlobeVehicleAsset result;
+    for (const QJsonValue &item : root.value("images").toArray()) {
+        qsizetype offset,length;
+        if (!view(item.toObject().value("bufferView").toInt(-1),offset,length)) return fail(QStringLiteral("Unsupported image storage"));
+        QImage image=QImage::fromData(bin.mid(offset,length));
+        if (image.isNull()) return fail(QStringLiteral("Cannot decode vehicle image"));
+        result.images.append(image);
+    }
+    const QJsonArray textures=root.value("textures").toArray();
+    for (const QJsonValue &item : root.value("materials").toArray()) {
+        const QJsonObject m=item.toObject(), p=m.value("pbrMetallicRoughness").toObject();
+        MapGlobeVehicleMaterial material;
+        const QJsonArray c=p.value("baseColorFactor").toArray();
+        if (c.size()==4) material.baseColor=QVector4D(c.at(0).toDouble(),c.at(1).toDouble(),c.at(2).toDouble(),c.at(3).toDouble());
+        const int t=p.value("baseColorTexture").toObject().value("index").toInt(-1);
+        if (t>=0) { if(t>=textures.size()) return fail(QStringLiteral("Invalid texture index")); material.baseColorImage=textures.at(t).toObject().value("source").toInt(-1); if(material.baseColorImage<0 || material.baseColorImage>=result.images.size()) return fail(QStringLiteral("Invalid image index")); }
+        material.alphaMode=m.value("alphaMode").toString(QStringLiteral("OPAQUE")); material.alphaCutoff=m.value("alphaCutoff").toDouble(0.5); material.doubleSided=m.value("doubleSided").toBool();
+        result.materials.append(material);
+    }
+    for (const QJsonValue &mesh : root.value("meshes").toArray()) {
+        QVector<MapGlobeVehiclePrimitive> primitives;
+        for (const QJsonValue &item : mesh.toObject().value("primitives").toArray()) {
+            const QJsonObject p=item.toObject(), attrs=p.value("attributes").toObject(); Access pos,norm,uv,idx;
+            if(p.value("mode").toInt(4)!=4 || !access(attrs.value("POSITION").toInt(-1),QStringLiteral("VEC3"),pos) || pos.component!=5126) return fail(QStringLiteral("Unsupported position accessor or primitive"));
+            if(!access(attrs.value("NORMAL").toInt(-1),QStringLiteral("VEC3"),norm) || norm.component!=5126 || norm.count!=pos.count) return fail(QStringLiteral("Invalid normals"));
+            const bool hasUv=attrs.contains("TEXCOORD_0");
+            if(hasUv && (!access(attrs.value("TEXCOORD_0").toInt(-1),QStringLiteral("VEC2"),uv) || uv.component!=5126 || uv.count!=pos.count)) return fail(QStringLiteral("Invalid UVs"));
+            MapGlobeVehiclePrimitive primitive; primitive.material=p.value("material").toInt(-1);
+            if(primitive.material < -1 || primitive.material>=result.materials.size()) return fail(QStringLiteral("Invalid material index"));
+            for(qsizetype i=0;i<pos.count;++i) {
+                const char *v=pos.data+i*pos.stride, *n=norm.data+i*norm.stride;
+                MapGlobeVehicleVertex vertex{QVector3D(f32(v),f32(v+4),f32(v+8)),QVector3D(f32(n),f32(n+4),f32(n+8)),{}};
+                if(hasUv) { const char *u=uv.data+i*uv.stride; vertex.uv=QVector2D(f32(u),f32(u+4)); }
+                primitive.vertices.append(vertex);
+            }
+            if(p.contains("indices")) {
+                if(!access(p.value("indices").toInt(-1),QStringLiteral("SCALAR"),idx) || idx.component==5126) return fail(QStringLiteral("Invalid indices"));
+                for(qsizetype i=0;i<idx.count;++i) { const char *v=idx.data+i*idx.stride; const quint32 index=idx.component==5125?u32(v):idx.component==5123?qFromLittleEndian<quint16>(v):quint8(*v); if(index>=quint64(pos.count)) return fail(QStringLiteral("Index out of bounds")); primitive.indices.append(index); }
+            } else { for(qsizetype i=0;i<pos.count;++i) primitive.indices.append(quint32(i)); }
+            if(primitive.indices.size()%3) return fail(QStringLiteral("Incomplete triangle"));
+            primitives.append(std::move(primitive));
+        }
+        result.meshes.append(std::move(primitives));
+    }
+    const QJsonArray nodes=root.value("nodes").toArray(), scenes=root.value("scenes").toArray();
+    QVector<bool> active(nodes.size(),false);
+    std::function<bool(int,const QMatrix4x4 &,int)> visit = [&](int i,const QMatrix4x4 &parent,int depth) {
+        if(i<0 || i>=nodes.size() || active.at(i) || depth>256) return false;
+        active[i]=true; const QJsonObject n=nodes.at(i).toObject(); QMatrix4x4 local;
+        const QJsonArray matrix=n.value("matrix").toArray(), t=n.value("translation").toArray(), r=n.value("rotation").toArray(), s=n.value("scale").toArray();
+        if(matrix.size()==16) { for(int col=0;col<4;++col) for(int row=0;row<4;++row) local(row,col)=matrix.at(col*4+row).toDouble(); }
+        else { if(t.size()==3) local.translate(t.at(0).toDouble(),t.at(1).toDouble(),t.at(2).toDouble()); if(r.size()==4) local.rotate(QQuaternion(r.at(3).toDouble(),r.at(0).toDouble(),r.at(1).toDouble(),r.at(2).toDouble())); if(s.size()==3) local.scale(s.at(0).toDouble(),s.at(1).toDouble(),s.at(2).toDouble()); }
+        const QMatrix4x4 world=parent*local; const int mesh=n.value("mesh").toInt(-1);
+        if(mesh < -1 || mesh>=result.meshes.size()) return false;
+        result.nodes.append(MapGlobeVehicleNode{n.value("name").toString(),mesh,world});
+        for(const QJsonValue &child:n.value("children").toArray()) if(!visit(child.toInt(-1),world,depth+1)) return false;
+        active[i]=false; return true;
+    };
+    const int scene=root.value("scene").toInt(0);
+    if(scene<0 || scene>=scenes.size()) return fail(QStringLiteral("Invalid scene"));
+    for(const QJsonValue &node:scenes.at(scene).toObject().value("nodes").toArray()) if(!visit(node.toInt(-1),QMatrix4x4(),0)) return fail(QStringLiteral("Invalid node hierarchy"));
+    if(result.meshes.isEmpty() || result.nodes.isEmpty()) return fail(QStringLiteral("Empty vehicle scene"));
+    asset=std::move(result); error.clear(); return true;
+}
