@@ -24,7 +24,7 @@ constexpr double PhysicsFrameRadiusM = 2000.0;
 // room for streaming and for motion during the next bounded physics tick.
 constexpr double VehicleSimulationRadiusM = MapGlobeWalkCoverage::RadiusM - 50.0;
 constexpr double VehicleClearanceM = 0.15;
-constexpr double VehicleMassKg = 1500.0; // Provisional box-body mass, not a vehicle specification.
+constexpr double VehicleMassKg = 1500.0; // Provisional compound-body mass, not a vehicle specification.
 
 bool liftNewVehicleAboveTerrain(const MapGlobeSurfacePreparation &surface,
     const MapGlobePhysicsFrame &frame, aowis::physics::Vector extent,
@@ -54,7 +54,7 @@ bool liftNewVehicleAboveTerrain(const MapGlobeSurfacePreparation &surface,
         return true;
     };
     // Never lower an intentionally elevated placement. Prevent initially
-    // embedding the box in uphill terrain by checking its corners and centre.
+    // embedding the vehicle in uphill terrain by checking its corners and centre.
     double lift = 0.0;
     for (double x : {-1.0, 0.0, 1.0})
         for (double z : {-1.0, 0.0, 1.0})
@@ -321,7 +321,8 @@ void MapGlobeTerrainPhysics::syncVehicleColliders(
         return;
     }
     const auto extent = mapGlobeVehicleHalfExtent(*bounds);
-    if (!extent)
+    const auto shape = mapGlobeSherpCollisionShape(*bounds);
+    if (!extent || !shape)
     {
         clearVehicleColliders();
         return;
@@ -364,7 +365,7 @@ void MapGlobeTerrainPhysics::syncVehicleColliders(
         if (!vehicle.physical_state && !liftNewVehicleAboveTerrain(surface, this->impl->frame, *extent, initial))
             continue;
 
-        const auto body = this->impl->world.addDynamicBox(*extent, initial, VehicleMassKg);
+        const auto body = this->impl->world.addDynamicVehicleBody(*shape, initial, VehicleMassKg);
         this->impl->vehicle_bodies.emplace(vehicle.id, body);
         if (body == 0)
             qWarning() << "SHERP dynamic body creation failed";

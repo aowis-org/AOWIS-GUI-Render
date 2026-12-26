@@ -122,8 +122,9 @@ and mode exit. On Escape, focus loss or view switch it must release input
 and clear the explicit eye pose, restoring ordinary map navigation. Do
 not persist walking state as engineering-model data. Walking physics
 uses the retained DEM surface and a fixed 60 Hz simulation. Spawned
-SHERP vehicles are dynamic oriented box bodies sized from the loaded
-GLB's transformed, indexed geometry. Gravity, terrain contact and
+SHERP vehicles are dynamic compound bodies with one chassis box and
+four wide cylindrical tires, sized from the loaded GLB's transformed,
+indexed geometry. Gravity, terrain contact and
 inter-body collisions use the same fixed-step world as the player. New
 bodies are placed clear of the sampled retained terrain beneath their
 footprint. The model follows the simulated position and full rotation,
@@ -135,9 +136,15 @@ that region or after leaving walk mode, vehicles retain their latest
 Earth-fixed pose and velocities and resume from that state when the
 world is recreated. Clearing vehicles removes their bodies as well.
 Failed asset uploads do not create invisible obstacles. The view
-supports up to 256 temporary vehicles. The provisional 1500 kg box
-body is a single solid approximation, including the space between
-wheels; actual chassis, wheel suspension and driving remain separate.
+supports up to 256 temporary vehicles. The 1500 kg mass and tire/hull
+proportions are provisional approximations derived from the overall
+bounds, not measured wheel meshes or SHERP specifications. The tire
+axles run along the model's right axis, leaving clearance beneath the
+central hull and space between the axles. All five colliders are fixed
+relative to one rigid body, so there is no wheel spin, tire deformation,
+suspension or driving yet. The physics shape origin remains at the
+overall bounds centre, distinct from its computed mass centre, so the
+visual pose and rebasing remain consistent.
 
 ### Native window (`RenderTarget::NativeWindow`)
 

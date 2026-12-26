@@ -8,6 +8,8 @@
 #include <Jolt/Math/Mat44.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/Collision/Shape/CylinderShape.h>
+#include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
@@ -113,6 +115,7 @@ struct World::Impl {
                                         (currentPosition.GetY() - previous.GetY()) / seconds,
                                         (currentPosition.GetZ() - previous.GetZ()) / seconds};
     }
+    Body addDynamicBody(const JPH::Shape *shape, const BodyState &initial, double massKg);
     ~Impl() {
         this->character = nullptr;
         JPH::BodyInterface &interface = this->system.GetBodyInterface();
@@ -136,9 +139,8 @@ World::Body World::addBox(Vector center, Vector halfExtent, bool dynamic, double
     this->impl->characterContactsDirty = true;
     return handle;
 }
-World::Body World::addDynamicBox(Vector halfExtent, const BodyState &initial, double massKg) {
-    if (!valid(halfExtent) || std::min({halfExtent.x, halfExtent.y, halfExtent.z}) < 0.001 ||
-        !valid(initial.center) || !valid(initial.axisX) || !valid(initial.axisY) || !valid(initial.axisZ) ||
+World::Body World::Impl::addDynamicBody(const JPH::Shape *shape, const BodyState &initial, double massKg) {
+    if (!valid(initial.center) || !valid(initial.axisX) || !valid(initial.axisY) || !valid(initial.axisZ) ||
         !valid(initial.linearVelocity) || !valid(initial.angularVelocity) ||
         std::hypot(initial.linearVelocity.x, initial.linearVelocity.y, initial.linearVelocity.z) > 50.01 ||
         std::hypot(initial.angularVelocity.x, initial.angularVelocity.y, initial.angularVelocity.z) > 20.01 ||
@@ -157,9 +159,8 @@ World::Body World::addDynamicBox(Vector halfExtent, const BodyState &initial, do
     rotation.SetAxisX(x);
     rotation.SetAxisY(y);
     rotation.SetAxisZ(z);
-    const JPH::Vec3 extent = vec3(halfExtent);
     JPH::BodyCreationSettings settings(
-        new JPH::BoxShape(extent, std::min(0.05f, 0.5f * std::min({extent.GetX(), extent.GetY(), extent.GetZ()}))),
+        shape,
         JPH::RVec3(initial.center.x, initial.center.y, initial.center.z),
         rotation.GetQuaternion().Normalized(), JPH::EMotionType::Dynamic, 1);
     settings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
@@ -173,13 +174,59 @@ World::Body World::addDynamicBox(Vector halfExtent, const BodyState &initial, do
     // Conservative limit for the undriven prototype, and for streaming.
     settings.mMaxLinearVelocity = 50.0f;
     settings.mMaxAngularVelocity = 20.0f;
-    JPH::BodyInterface &interface = this->impl->system.GetBodyInterface();
+    JPH::BodyInterface &interface = this->system.GetBodyInterface();
     const JPH::BodyID id = interface.CreateAndAddBody(settings, JPH::EActivation::Activate);
     if (id.IsInvalid()) return 0;
-    const Body handle = this->impl->next++;
-    this->impl->bodies.emplace(handle, id);
-    this->impl->characterContactsDirty = true;
+    const Body handle = this->next++;
+    this->bodies.emplace(handle, id);
+    this->characterContactsDirty = true;
     return handle;
+}
+
+World::Body World::addDynamicBox(Vector halfExtent, const BodyState &initial, double massKg) {
+    if (!valid(halfExtent) || std::min({halfExtent.x, halfExtent.y, halfExtent.z}) < 0.001) return 0;
+    const JPH::Vec3 extent(static_cast<float>(halfExtent.x), static_cast<float>(halfExtent.y), static_cast<float>(halfExtent.z));
+    const JPH::RefConst<JPH::Shape> shape = new JPH::BoxShape(extent,
+        std::min(0.05f, 0.5f * std::min({extent.GetX(), extent.GetY(), extent.GetZ()})));
+    return this->impl->addDynamicBody(shape.GetPtr(), initial, massKg);
+}
+
+World::Body World::addDynamicVehicleBody(const VehicleCollisionShape &shape, const BodyState &initial, double massKg) {
+    const auto validPart = [](Vector v) {
+        return valid(v) && std::min({v.x, v.y, v.z}) >= 0.001 &&
+            std::max({v.x, v.y, v.z}) <= 50.0;
+    };
+    const auto validOffset = [](Vector v) {
+        return valid(v) && std::max({std::abs(v.x), std::abs(v.y), std::abs(v.z)}) <= 50.0;
+    };
+    if (!validOffset(shape.chassisCenter) || !validPart(shape.chassisHalfExtent)) return 0;
+    for (const WheelCollisionShape &wheel : shape.wheels) {
+        if (!validOffset(wheel.center) || !validPart({wheel.halfWidth, wheel.radius, wheel.radius})) return 0;
+    }
+    const auto vec3 = [](Vector v) {
+        return JPH::Vec3(static_cast<float>(v.x), static_cast<float>(v.y), static_cast<float>(v.z));
+    };
+    const JPH::Vec3 extent = vec3(shape.chassisHalfExtent);
+    JPH::StaticCompoundShapeSettings compound;
+    const JPH::RefConst<JPH::Shape> chassis = new JPH::BoxShape(extent,
+        std::min(0.05f, 0.5f * std::min({extent.GetX(), extent.GetY(), extent.GetZ()})));
+    compound.AddShape(vec3(shape.chassisCenter), JPH::Quat::sIdentity(), chassis.GetPtr());
+
+    // Jolt cylinders use Y as their axial direction. Rotate their axle to X.
+    const JPH::Quat wheelRotation = JPH::Quat::sRotation(JPH::Vec3::sAxisZ(), JPH::DegreesToRadians(-90.0f));
+    for (const WheelCollisionShape &wheel : shape.wheels) {
+        const float halfWidth = static_cast<float>(wheel.halfWidth);
+        const float radius = static_cast<float>(wheel.radius);
+        const JPH::RefConst<JPH::Shape> tire = new JPH::CylinderShape(halfWidth, radius,
+            std::min(0.05f, 0.5f * std::min(halfWidth, radius)));
+        compound.AddShape(vec3(wheel.center), wheelRotation, tire.GetPtr());
+    }
+    // StaticCompoundShape means immutable child transforms, not a static
+    // body. The body's shape origin remains the original bounding-box
+    // centre even though the compound's centre of mass is offset.
+    const JPH::ShapeSettings::ShapeResult result = compound.Create();
+    if (result.HasError()) return 0;
+    return this->impl->addDynamicBody(result.Get().GetPtr(), initial, massKg);
 }
 
 bool World::bodyState(Body body, BodyState &result) const {

@@ -48,6 +48,44 @@ inline std::optional<aowis::physics::Vector> mapGlobeVehicleHalfExtent(
     return extent;
 }
 
+// Provisional SHERP proportions inferred from its transformed mesh bounds.
+// Keep the body origin at the full bounds centre, as in the visual pose.
+// No assumptions about mesh names or GLB node hierarchy are needed.
+inline std::optional<aowis::physics::VehicleCollisionShape> mapGlobeSherpCollisionShape(
+    const MapGlobeVehicleBounds &bounds)
+{
+    const auto extent = mapGlobeVehicleHalfExtent(bounds);
+    if (!extent)
+        return std::nullopt;
+
+    // Four wide low-pressure tires. The radius is limited by both height
+    // and length to keep the front and rear cylinders from overlapping.
+    const double radius = std::min(0.65 * extent->y, 0.48 * extent->z);
+    const double half_width = 0.30 * extent->x;
+    if (std::min(radius, half_width) < 0.001)
+        return std::nullopt;
+    const double axle_x = extent->x - half_width;
+    const double axle_y = -extent->y + radius;
+    const double axle_z = extent->z - radius;
+
+    // Leave space between the tires and under the central hull. The hull
+    // slightly overlaps the inboard part of each tire in this rigid proxy.
+    const double clearance = 0.48 * radius;
+    aowis::physics::VehicleCollisionShape shape;
+    shape.chassisCenter = {0, clearance * 0.5, 0};
+    shape.chassisHalfExtent = {extent->x - 1.6 * half_width,
+                               extent->y - clearance * 0.5, extent->z * 0.90};
+    if (std::min({shape.chassisHalfExtent.x, shape.chassisHalfExtent.y,
+                  shape.chassisHalfExtent.z}) < 0.001)
+        return std::nullopt;
+    // Front-left, front-right, rear-left, rear-right. Body Z points back.
+    shape.wheels = {{{{-axle_x, axle_y, -axle_z}, radius, half_width},
+                     {{ axle_x, axle_y, -axle_z}, radius, half_width},
+                     {{-axle_x, axle_y,  axle_z}, radius, half_width},
+                     {{ axle_x, axle_y,  axle_z}, radius, half_width}}};
+    return shape;
+}
+
 inline std::optional<MapGlobeVehicleCollisionBox> mapGlobeVehicleCollisionBox(
     const MapGlobePhysicsFrame &physics_frame, aowis::physics::Vector origin_ecef,
     double longitude, double latitude, double heading, const MapGlobeVehicleBounds &bounds)

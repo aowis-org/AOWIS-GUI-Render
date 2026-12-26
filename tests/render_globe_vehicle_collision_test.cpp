@@ -81,7 +81,47 @@ int main()
     CHECK(near(mapGlobeVehicleModelOrigin(absolute,bounds),frame->toEcef(local_model_origin)));
     CHECK(near(mapGlobeVehicleModelOrigin(absolute,bounds),mapGlobeVehicleModelOrigin(restored,bounds)));
 
+    // The asymmetric GLB still produces a symmetric physics proxy around
+    // the original bounds centre. All four tires meet the original bottom,
+    // leaving a gap between axles and real clearance under the chassis.
+    const auto shape = mapGlobeSherpCollisionShape(bounds);
+    CHECK(shape);
+    const auto extent = north->half_extent;
+    const auto &front_left = shape->wheels[0];
+    const auto &front_right = shape->wheels[1];
+    const auto &rear_left = shape->wheels[2];
+    const auto &rear_right = shape->wheels[3];
+    for (const auto &wheel : shape->wheels)
+    {
+        CHECK(wheel.radius > 0 && wheel.halfWidth > 0);
+        CHECK(near(std::abs(wheel.center.x) + wheel.halfWidth, extent.x));
+        CHECK(near(std::abs(wheel.center.z) + wheel.radius, extent.z));
+        CHECK(near(wheel.center.y - wheel.radius, -extent.y));
+        CHECK(wheel.center.y + wheel.radius < extent.y);
+        CHECK(std::abs(wheel.center.z) > wheel.radius);
+    }
+    CHECK(near(front_left.center, {-front_right.center.x, front_right.center.y, front_right.center.z}));
+    CHECK(near(front_left.center, {rear_left.center.x, rear_left.center.y, -rear_left.center.z}));
+    CHECK(near(front_right.center, {rear_right.center.x, rear_right.center.y, -rear_right.center.z}));
+    CHECK(front_left.center.x < 0 && front_left.center.z < 0);
+    CHECK(near(shape->chassisCenter.y + shape->chassisHalfExtent.y, extent.y));
+    CHECK(shape->chassisCenter.y - shape->chassisHalfExtent.y > -extent.y + 0.1);
+    CHECK(shape->chassisHalfExtent.x < extent.x);
+    CHECK(shape->chassisHalfExtent.z < extent.z);
+    const auto translated_shape = mapGlobeSherpCollisionShape({{2,4,8},{5,6.4,14}});
+    CHECK(translated_shape);
+    CHECK(near(translated_shape->chassisCenter,shape->chassisCenter));
+    CHECK(near(translated_shape->chassisHalfExtent,shape->chassisHalfExtent));
+    for (std::size_t i = 0; i < shape->wheels.size(); ++i)
+        CHECK(near(translated_shape->wheels[i].center,shape->wheels[i].center));
+    // Short, tall models must not have front/rear tire intersection.
+    const auto short_shape = mapGlobeSherpCollisionShape({{-1,0,-0.5},{1,4,0.5}});
+    CHECK(short_shape && std::abs(short_shape->wheels[0].center.z) > short_shape->wheels[0].radius);
+    CHECK(!mapGlobeSherpCollisionShape({{0,0,0},{1,0,1}}));
+    CHECK(!mapGlobeSherpCollisionShape({{0,0,0},{0.002,1,1}}));
+
     const double nan = std::numeric_limits<double>::quiet_NaN();
+    CHECK(!mapGlobeSherpCollisionShape({{0,nan,0},{1,1,1}}));
     CHECK(!mapGlobeVehicleCollisionBox(*frame, origin, 0, 0, nan, bounds));
     CHECK(!mapGlobeVehicleCollisionBox(*frame, origin, 0, 91, 0, bounds));
     CHECK(!mapGlobeVehicleCollisionBox(*frame, origin, 0, 0, 0, {{0,0,0},{1,0,1}}));
