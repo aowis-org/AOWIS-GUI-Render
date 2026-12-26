@@ -82,6 +82,14 @@ int main()
     MapGlobeSurfacePreparation surface(&model);
     surface.setRenderOriginEcef(ecef);
     MapGlobeTerrainPhysics physics;
+    CHECK(MapGlobeTerrainPhysics::enabled());
+    MapGlobeWalking walking(lon, lat, 2.0, 0.0);
+    using Step = MapGlobeWalkingStep;
+    const auto distance = [](const auto &a, const auto &b) {
+        return std::hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+    };
+    CHECK(physics.advanceWalking(surface, walking, 0, 1, 1, false) == Step::Waiting);
+    CHECK(walking.latitudeDeg() == lat && walking.groundHeightM() == 2.0);
     CHECK(!physics.sync(surface, eye));
     CHECK(physics.bodyCount() == 0);
     CHECK(surface.prepareVisibleWindow(viewport));
@@ -110,16 +118,49 @@ int main()
     CHECK(protectedRevisions(surface) == revisions);
     CHECK(!physics.sync(surface, eye) && physics.bodyCount() == count && physics.coverageReady());
 
+    // Spawn on the retained collider, not at the provisional camera height.
+    CHECK(physics.advanceWalking(surface, walking, 0, 0, 0, false) == Step::Moved);
+    CHECK(std::abs(walking.groundHeightM()) < 0.15);
+    for (int i = 0; i < 60; ++i)
+        CHECK(physics.advanceWalking(surface, walking, 0, 0, 1.0/60.0, false) != Step::Waiting);
+    const auto standing = walking.feetPosition();
+    for (int i = 0; i < 60; ++i)
+        CHECK(physics.advanceWalking(surface, walking, 0, 1, 1.0/60.0, false) != Step::Waiting);
+    CHECK(walking.latitudeDeg() > lat);
+    CHECK(std::abs(distance(standing, walking.feetPosition()) - MapGlobeWalking::WalkSpeedMps) < 0.2);
+
+    walking.look(90.0, 40.0);
+    const auto before_run = walking.feetPosition();
+    const double lon_before_run = walking.longitudeDeg();
+    for (int i = 0; i < 60; ++i)
+        CHECK(physics.advanceWalking(surface, walking, 0, 1, 1.0/60.0, true) != Step::Waiting);
+    CHECK(walking.longitudeDeg() > lon_before_run);
+    CHECK(std::abs(distance(before_run, walking.feetPosition()) - MapGlobeWalking::RunSpeedMps) < 0.25);
+    CHECK(walking.headingDeg() == 90.0 && walking.elevationDeg() == 40.0);
+    eye = walking.eyePose();
+    double eye_lon = 0.0, eye_lat = 0.0, eye_height = 0.0;
+    CHECK(GeoWgs84Ellipsoid::ecefToGeodetic(eye.eye, &eye_lon, &eye_lat, &eye_height));
+    CHECK(std::abs(eye_height - walking.groundHeightM() - MapGlobeWalking::EyeHeightM) < 0.001);
+
     // Render-origin rebasing invalidates old retained positions, not the
     // fixed physics anchor. No bodies may survive an invalid window.
+    model.setGlobeEyePose(eye);
+    const auto before_pause = walking.feetPosition();
     CHECK(surface.setRenderOriginEcef({ecef.x + 10, ecef.y, ecef.z}));
+    CHECK(physics.advanceWalking(surface, walking, 0, 1, 1.0, true) == Step::Waiting);
     CHECK(!physics.sync(surface, eye) && physics.bodyCount() == 0);
+    CHECK(physics.advanceWalking(surface, walking, 0, 1, 1.0, true) == Step::Waiting);
+    CHECK(distance(before_pause, walking.feetPosition()) < 1e-6);
     CHECK(surface.prepareVisibleWindow(viewport));
     CHECK(protectedRevisions(surface) != revisions);
     CHECK(settle() && physics.bodyCount() > 0 && physics.coverageReady());
+    // Waiting seconds were not queued; the next step is at normal speed.
+    CHECK(physics.advanceWalking(surface, walking, 0, 1, 1.0/60.0, true) != Step::Waiting);
+    CHECK(distance(before_pause, walking.feetPosition()) < 0.2);
 
     eye.ground_walk = false;
     CHECK(!physics.sync(surface, eye) && physics.bodyCount() == 0 && !physics.coverageReady());
+    CHECK(physics.advanceWalking(surface, walking, 0, 1, 1.0, false) == Step::Waiting);
     eye.ground_walk = true;
     CHECK(settle() && physics.bodyCount() > 0);
     physics.reset();

@@ -1,13 +1,15 @@
 #ifndef MAP_GLOBE_TERRAIN_PHYSICS_H
 #define MAP_GLOBE_TERRAIN_PHYSICS_H
 
+#include "map/render/map_globe_walking.h"
+
 #include <cstddef>
 #include <memory>
 
 class MapGlobeSurfacePreparation;
 struct MapGlobeEyePose;
 
-// Per-map-view terrain-only physics session. No physics type or build option
+// Per-map-view walking physics session. No physics type or build option
 // changes the public map-view ABI. All operations run on the map frame thread.
 class MapGlobeTerrainPhysics
 {
@@ -21,6 +23,12 @@ public:
     // True requests another frame to finish the bounded body build budget.
     // The disabled-physics implementation is a no-op.
     bool sync(const MapGlobeSurfacePreparation &surface, const MapGlobeEyePose &eye);
+    // True when this build contains Jolt, independently of terrain readiness.
+    static bool enabled();
+    // Advance on the host navigation clock, after a successful sync of the
+    // retained terrain. No time is accumulated while coverage is incomplete.
+    MapGlobeWalkingStep advanceWalking(const MapGlobeSurfacePreparation &surface,
+        MapGlobeWalking &walking, double right, double forward, double seconds, bool running);
     void reset();
     std::size_t bodyCount() const;
     // True only when the complete reserved footprint has colliders and
@@ -32,6 +40,8 @@ private:
     std::unique_ptr<Impl> impl;
     bool initialization_failed = false;
     bool coverage_ready = false;
+    // Keep the published player position across a physics-frame rebase.
+    bool walking_started = false;
 };
 
 #endif // MAP_GLOBE_TERRAIN_PHYSICS_H

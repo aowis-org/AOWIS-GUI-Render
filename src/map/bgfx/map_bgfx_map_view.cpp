@@ -256,6 +256,10 @@ MapBgfxMapView::MapBgfxMapView(MapModel *model, MapBgfxMapViewHost *view_host,
     });
     connect(this->map_model, &MapModel::viewGlobeCameraChanged, this, [this]
     {
+        // A walk may end and restart before the next presented frame.
+        const auto &pose = this->map_model->globeEyePose();
+        if (!pose || !pose->ground_walk || this->map_model->viewMode() != MapViewMode::Globe)
+            this->terrain_physics.reset();
         const bool prime_terrain = this->globe_terrain_prime_pending
             && this->terrain_repository != nullptr && this->globe_ready
             && this->map_model->viewMode() == MapViewMode::Globe;
@@ -863,6 +867,20 @@ bool MapBgfxMapView::walkingGroundHeightAtCoordinate(
 {
     return this->terrain_navigation.walkingGroundHeightAtCoordinate(
         coordinate, height_m, request_missing_tile);
+}
+
+MapGlobeWalkingStep MapBgfxMapView::advanceWalkingPhysics(
+    MapGlobeWalking &walking, double right, double forward, double seconds, bool running)
+{
+    if (!MapGlobeTerrainPhysics::enabled())
+        return MapGlobeWalkingStep::Unavailable;
+    if (!this->initialized || !this->globe_ready || !this->globe_surface
+        || !this->host->mapViewVisible() || panoramaShown()
+        || this->map_model->viewMode() != MapViewMode::Globe
+        || !this->map_model->globeEyePose() || !this->map_model->globeEyePose()->ground_walk)
+        return MapGlobeWalkingStep::Waiting;
+    return this->terrain_physics.advanceWalking(this->globe_surface->preparation(),
+        walking, right, forward, seconds, running);
 }
 
 bool MapBgfxMapView::cachedTerrainElevationAtCoordinate(const CoordinateWGS84 &coordinate,
@@ -2064,7 +2082,8 @@ void MapBgfxMapView::renderGlobe(const QSizeF &logical, bool camera_moving)
     this->imagery_gpu.endFrame();
     this->globe_pending = result.pending;
     // The surface has resolved its final CPU topology (including fallback).
-    // Only walking sessions retain physics terrain; no dynamics yet.
+    // Only walking sessions retain collision terrain. The next navigation
+    // tick can advance the character once this coverage is complete.
     const std::optional<MapGlobeEyePose> &walking_pose = this->map_model->globeEyePose();
     if (walking_pose && walking_pose->ground_walk)
     {

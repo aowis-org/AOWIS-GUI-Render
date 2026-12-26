@@ -42,7 +42,10 @@ public:
             if (match == desired.end())
             {
                 if (it->second.body != 0)
+                {
                     world.remove(it->second.body);
+                    ++this->generation;
+                }
                 it = this->entries.erase(it);
             }
             else
@@ -64,6 +67,8 @@ public:
             const auto mesh = meshFor(tile.source_index);
             const auto body = mesh ? world.addTerrainMesh(mesh->origin, mesh->vertices, mesh->indices) : 0;
             this->entries.emplace(tile.key, Entry{tile.revision, body});
+            if (body != 0)
+                ++this->generation;
         }
         return pending;
     }
@@ -73,9 +78,15 @@ public:
     {
         for (const auto &entry : this->entries)
             if (entry.second.body != 0)
+            {
                 world.remove(entry.second.body);
+                ++this->generation;
+            }
         this->entries.clear();
     }
+
+    // Changes only when the actual collision body set changes.
+    std::uint64_t bodyGeneration() const { return this->generation; }
 
     std::size_t bodyCount() const
     {
@@ -90,6 +101,7 @@ private:
         aowis::physics::World::Body body;
     };
     std::unordered_map<std::uint64_t, Entry> entries;
+    std::uint64_t generation = 0;
 };
 
 #endif // MAP_GLOBE_TERRAIN_BODY_CACHE_H

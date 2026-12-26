@@ -91,6 +91,18 @@ int main()
     terrain.look(0, -1000);
     check(near(terrain.elevationDeg(), -MapGlobeWalking::MaxElevationDeg), "downward pitch clamped");
 
+    // A simulator-produced feet pose must never overwrite mouse-look.
+    MapGlobeWalking simulated = runner;
+    const auto target_feet = GeoWgs84Ellipsoid::geodeticToEcefD(8.001, 50.002, 398.25);
+    check(simulated.setFeetPosition(target_feet), "physics can publish feet in ECEF");
+    check(near(simulated.longitudeDeg(), 8.001) && near(simulated.latitudeDeg(), 50.002)
+          && near(simulated.groundHeightM(), 398.25), "physics feet transferred to WGS84");
+    check(simulated.headingDeg() == runner.headingDeg() &&
+          simulated.elevationDeg() == runner.elevationDeg(), "physics does not overwrite look");
+    check(!simulated.setFeetPosition(target_feet), "unchanged physics pose does not redraw");
+    check(!simulated.setFeetPosition({std::numeric_limits<double>::quiet_NaN(), 0, 0}),
+          "nonfinite physics pose rejected");
+
     MapGlobeWalking antimeridian(179.99999, 0.0, 0.0, 90.0);
     check(antimeridian.move(0.0, 1.0, 1.0, true), "antimeridian step succeeds");
     check(antimeridian.longitudeDeg() < -179.9, "antimeridian wraps longitude");

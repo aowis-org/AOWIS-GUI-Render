@@ -10,6 +10,7 @@
 #include "map/data/map_terrain_tile_source.h"
 #include "map/render/map_globe_surface_preparation.h"
 #include "map/render/map_globe_terrain_navigation.h"
+#include "map/render/map_globe_terrain_physics.h"
 #include "map/render/map_terrain_mesh_scheduler.h"
 
 #include <QSize>
@@ -638,6 +639,18 @@ void testFreeLookFollow()
 
 int main()
 {
+    if (!MapGlobeTerrainPhysics::enabled())
+    {
+        MapModel model;
+        MapGlobeSurfacePreparation surface(&model);
+        MapGlobeTerrainPhysics physics;
+        MapGlobeWalking walking(8.0, 50.0, 100.0, 0.0);
+        expectTrue(physics.advanceWalking(surface, walking, 0, 1, 1, false)
+                       == MapGlobeWalkingStep::Unavailable,
+                   "physics-disabled host can retain its kinematic walking path");
+        expectTrue(walking.latitudeDeg() == 50.0 && walking.groundHeightM() == 100.0,
+                   "disabled physics leaves walking state untouched");
+    }
     testFixedEyeCamera();
     testTerrainLevels();
     testForeshorteningFloor();

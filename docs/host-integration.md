@@ -102,19 +102,28 @@ button using `setHudWalkingAvailable(true)`, dispatch
 `MapBgfxHud::Action::EnterWalkingMode`, and supply input through their
 existing navigation controller. The command carries the activation
 pointer position; the terrain under the screen crosshair is the start
-point. Sample `walkingGroundHeightAtCoordinate()` for the actual drawn
-relief, or the DEM beneath the eye when the ground is outside the visible
-mesh. The host can throttle missing-tile requests. Keep the eye 1.7 m
-above the sampled rendered height and the geographical map centre at the
-player position for tile request priorities. The camera pose identifies
-walking independently from a panorama pose; the HUD then shows the
-first-person controls with no interactive map panels.
+point. On each navigation frame, call `advanceWalkingPhysics()` with the
+walking state, right/forward input, elapsed time and run modifier. Render
+owns the per-view terrain colliders and the Jolt virtual character; it
+returns the simulated feet in the walking state while preserving look
+angles. Publish the eye pose and geographic centre when the result is
+`Moved`. `Waiting` freezes position until the complete local terrain
+coverage has colliders, and does not accumulate missed time. Only
+`Unavailable` (physics-disabled builds) should use the existing
+`move()` and `walkingGroundHeightAtCoordinate()` fallback.
+
+The eye remains 1.7 m above the feet, and the geographical centre at the
+player position preserves tile request priorities. The camera pose
+identifies walking independently from a panorama pose; the HUD shows
+the first-person controls.
 
 The host owns pointer capture, configurable movement keys, frame timing
 and mode exit. On Escape, focus loss or view switch it must release input
 and clear the explicit eye pose, restoring ordinary map navigation. Do
-not persist walking state as engineering-model data. The renderer does
-not simulate collisions, gravity or vehicles at this layer.
+not persist walking state as engineering-model data. Walking physics
+uses the retained DEM surface and a fixed 60 Hz simulation. Spawned
+vehicles remain static visual placements; vehicle dynamics and player
+collision with vehicle bodies are separate functionality.
 
 ### Native window (`RenderTarget::NativeWindow`)
 

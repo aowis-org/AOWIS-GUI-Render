@@ -227,6 +227,9 @@ public:
                                             double *elevation_m) const;
     bool walkingGroundHeightAtCoordinate(const CoordinateWGS84 &coordinate,
                                          double *height_m, bool request_missing_tile) const;
+    // Uses the existing per-view physics session, never a second frame clock.
+    MapGlobeWalkingStep advanceWalkingPhysics(MapGlobeWalking &walking,
+        double right, double forward, double seconds, bool running);
     bool globeSurfaceRayHitAtScreen(const QPointF &screen_position,
                                     MapGlobeSurfaceHit *hit) const;
     // The drawn globe surface (terrain mesh, else ellipsoid) under a screen

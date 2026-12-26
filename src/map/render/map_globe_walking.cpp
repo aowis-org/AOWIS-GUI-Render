@@ -54,6 +54,29 @@ bool MapGlobeWalking::setGroundHeightM(double ground_height_m)
     return true;
 }
 
+GeoWgs84Ellipsoid::EcefPositionD MapGlobeWalking::feetPosition() const
+{
+    return GeoWgs84Ellipsoid::geodeticToEcefD(this->longitude_deg, this->latitude_deg,
+                                            this->ground_height_m);
+}
+
+bool MapGlobeWalking::setFeetPosition(const GeoWgs84Ellipsoid::EcefPositionD &feet)
+{
+    if (!std::isfinite(feet.x) || !std::isfinite(feet.y) || !std::isfinite(feet.z))
+        return false;
+    double longitude = 0.0, latitude = 0.0, height = 0.0;
+    if (!GeoWgs84Ellipsoid::ecefToGeodetic(feet, &longitude, &latitude, &height)
+        || !std::isfinite(longitude) || !std::isfinite(latitude) || !std::isfinite(height))
+        return false;
+    const auto previous = feetPosition();
+    if (std::hypot(feet.x - previous.x, feet.y - previous.y, feet.z - previous.z) < 0.0001)
+        return false;
+    this->longitude_deg = longitude;
+    this->latitude_deg = latitude;
+    this->ground_height_m = height;
+    return true;
+}
+
 MapGlobeEyePose MapGlobeWalking::eyePose() const
 {
     const double heading = qDegreesToRadians(this->heading_deg);

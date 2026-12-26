@@ -46,13 +46,17 @@ int main()
     CHECK(!cache.sync(world, desired, meshFor));
     CHECK(cache.bodyCount() == 2 && world.creates == 2 && conversions == 2);
     const auto original = world.bodies;
+    const auto generation = cache.bodyGeneration();
+    CHECK(generation > 0);
     std::swap(desired[0], desired[1]);
     desired[0].source_index = 7; // same tile, relocated vertex pool/index
     CHECK(!cache.sync(world, desired, meshFor));
     CHECK(world.bodies == original && conversions == 2);
+    CHECK(cache.bodyGeneration() == generation);
     desired[0].revision = 3; // same tile, new DEM/topology
     CHECK(!cache.sync(world, desired, meshFor));
     CHECK(world.creates == 3 && world.removes == 1 && world.bodies.contains(1));
+    CHECK(cache.bodyGeneration() > generation);
     desired.erase(desired.begin());
     CHECK(!cache.sync(world, desired, meshFor));
     CHECK(cache.bodyCount() == 1 && world.removes == 2);

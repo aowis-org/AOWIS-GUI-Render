@@ -4,8 +4,13 @@
 #include "map/render/map_globe_picking.h"
 #include "map/render/map_globe_walking_motion.h"
 
+// Distinguish a build without physics from an enabled simulation waiting
+// for collision coverage. Waiting must never fall back to kinematic motion.
+enum class MapGlobeWalkingStep { Unavailable, Waiting, Unchanged, Moved };
+
 // Transient walking state, independent of input devices, project data and
-// rendering APIs. The host samples the terrain and supplies its drawn height.
+// rendering APIs. Height is the current feet position, not a terrain query
+// when a physics controller is active.
 class MapGlobeWalking
 {
 public:
@@ -28,6 +33,11 @@ public:
     bool move(double right, double forward, double seconds, bool running);
     bool look(double heading_delta_deg, double elevation_delta_deg);
     bool setGroundHeightM(double ground_height_m);
+
+    // Adopt the actual simulated feet position without changing mouse-look.
+    // Returns true only for a valid position changed by at least 0.1 mm.
+    bool setFeetPosition(const GeoWgs84Ellipsoid::EcefPositionD &feet);
+    GeoWgs84Ellipsoid::EcefPositionD feetPosition() const;
 
     MapGlobeEyePose eyePose() const;
 
