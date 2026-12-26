@@ -8,6 +8,9 @@
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
+#include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
+#include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
+#include <Jolt/Physics/Character/CharacterVirtual.h>
 #include <algorithm>
 #include <cmath>
 #include <mutex>
@@ -66,13 +69,51 @@ struct World::Impl {
     JPH::JobSystemSingleThreaded jobs{JPH::cMaxPhysicsJobs};
     JPH::PhysicsSystem system;
     std::unordered_map<Body, JPH::BodyID> bodies;
+    JPH::Ref<JPH::CharacterVirtual> character;
+    Character characterHandle = 0;
+    Vector characterDesiredVelocity;
+    Vector characterActualVelocity;
+    bool characterContactsDirty = false;
     Body next = 1;
     double accumulator = 0;
     Impl() {
         this->system.Init(4096, 0, 8192, 8192, this->layers, this->broad, this->pair);
         this->system.SetGravity(JPH::Vec3(0, -9.81f, 0));
     }
+    void refreshCharacterContacts() {
+        this->character->RefreshContacts(this->system.GetDefaultBroadPhaseLayerFilter(1),
+                                         this->system.GetDefaultLayerFilter(1),
+                                         JPH::BodyFilter(), JPH::ShapeFilter(), this->allocator);
+        this->characterContactsDirty = false;
+    }
+    void advanceCharacter(float seconds) {
+        if (this->characterHandle == 0) return;
+        // Streaming terrain may have replaced the body that supported us.
+        if (this->characterContactsDirty) refreshCharacterContacts();
+        this->character->UpdateGroundVelocity();
+        const JPH::Vec3 gravity = this->system.GetGravity();
+        const JPH::Vec3 current = this->character->GetLinearVelocity();
+        const JPH::Vec3 groundVelocity = this->character->GetGroundVelocity();
+        const bool supported = this->character->GetGroundState() == JPH::CharacterBase::EGroundState::OnGround
+                               && current.GetY() <= groundVelocity.GetY() + 0.1f;
+        const JPH::Vec3 horizontal(static_cast<float>(this->characterDesiredVelocity.x), 0,
+                                  static_cast<float>(this->characterDesiredVelocity.z));
+        const JPH::Vec3 baseVelocity = supported ? groundVelocity : JPH::Vec3(0, current.GetY(), 0);
+        this->character->SetLinearVelocity(this->character->CancelVelocityTowardsSteepSlopes(horizontal)
+                                           + baseVelocity + gravity * seconds);
+        const JPH::RVec3 previous = this->character->GetPosition();
+        const JPH::CharacterVirtual::ExtendedUpdateSettings settings;
+        this->character->ExtendedUpdate(seconds, gravity, settings,
+                                        this->system.GetDefaultBroadPhaseLayerFilter(1),
+                                        this->system.GetDefaultLayerFilter(1),
+                                        JPH::BodyFilter(), JPH::ShapeFilter(), this->allocator);
+        const JPH::RVec3 currentPosition = this->character->GetPosition();
+        this->characterActualVelocity = {(currentPosition.GetX() - previous.GetX()) / seconds,
+                                        (currentPosition.GetY() - previous.GetY()) / seconds,
+                                        (currentPosition.GetZ() - previous.GetZ()) / seconds};
+    }
     ~Impl() {
+        this->character = nullptr;
         JPH::BodyInterface &interface = this->system.GetBodyInterface();
         for (const auto &entry : this->bodies) { interface.RemoveBody(entry.second); interface.DestroyBody(entry.second); }
     }
@@ -88,6 +129,7 @@ World::Body World::addBox(Vector center, Vector halfExtent, bool dynamic) {
     if (id.IsInvalid()) return 0;
     const Body handle = this->impl->next++;
     this->impl->bodies.emplace(handle, id);
+    this->impl->characterContactsDirty = true;
     return handle;
 }
 World::Body World::addTerrainMesh(Vector origin, const std::vector<Vector> &vertices,
@@ -120,6 +162,7 @@ World::Body World::addTerrainMesh(Vector origin, const std::vector<Vector> &vert
     if (id.IsInvalid()) return 0;
     const Body handle = this->impl->next++;
     this->impl->bodies.emplace(handle, id);
+    this->impl->characterContactsDirty = true;
     return handle;
 }
 bool World::remove(Body body) {
@@ -129,6 +172,7 @@ bool World::remove(Body body) {
     interface.RemoveBody(it->second);
     interface.DestroyBody(it->second);
     this->impl->bodies.erase(it);
+    this->impl->characterContactsDirty = true;
     return true;
 }
 bool World::position(Body body, Vector &result) const {
@@ -138,12 +182,69 @@ bool World::position(Body body, Vector &result) const {
     result = {p.GetX(), p.GetY(), p.GetZ()};
     return true;
 }
+World::Character World::addCharacter(Vector feet, double radius_m, double height_m) {
+    if (this->impl->characterHandle != 0 || !valid(feet) ||
+        !std::isfinite(radius_m) || !std::isfinite(height_m) ||
+        radius_m < 0.05 || radius_m > 2.0 || height_m <= 2.0 * radius_m || height_m > 5.0) return 0;
+
+    // Jolt expects the base of the character shape at its local origin.
+    const float radius = static_cast<float>(radius_m);
+    const float halfHeight = static_cast<float>(height_m * 0.5);
+    if (halfHeight <= radius) return 0;
+    const JPH::RefConst<JPH::Shape> capsule = new JPH::CapsuleShape(halfHeight - radius, radius);
+    const JPH::RotatedTranslatedShapeSettings translated(JPH::Vec3(0, halfHeight, 0),
+                                                         JPH::Quat::sIdentity(), capsule.GetPtr());
+    const JPH::ShapeSettings::ShapeResult shape = translated.Create();
+    if (shape.HasError()) return 0;
+
+    JPH::CharacterVirtualSettings settings;
+    settings.mShape = shape.Get().GetPtr();
+    settings.mSupportingVolume = JPH::Plane(JPH::Vec3::sAxisY(), -radius);
+    settings.mMaxSlopeAngle = JPH::DegreesToRadians(45.0f);
+    settings.mEnhancedInternalEdgeRemoval = true;
+    this->impl->character = new JPH::CharacterVirtual(&settings, JPH::RVec3(feet.x, feet.y, feet.z),
+                                                      JPH::Quat::sIdentity(), &this->impl->system);
+    this->impl->characterHandle = this->impl->next++;
+    this->impl->characterDesiredVelocity = {};
+    this->impl->characterActualVelocity = {};
+    this->impl->refreshCharacterContacts();
+    return this->impl->characterHandle;
+}
+bool World::removeCharacter(Character character) {
+    if (character == 0 || character != this->impl->characterHandle) return false;
+    this->impl->character = nullptr;
+    this->impl->characterHandle = 0;
+    this->impl->characterDesiredVelocity = {};
+    this->impl->characterActualVelocity = {};
+    this->impl->characterContactsDirty = false;
+    return true;
+}
+bool World::setCharacterVelocity(Character character, Vector horizontal_mps) {
+    if (character == 0 || character != this->impl->characterHandle || !valid(horizontal_mps) ||
+        horizontal_mps.y != 0 || std::hypot(horizontal_mps.x, horizontal_mps.z) > 20.0) return false;
+    this->impl->characterDesiredVelocity = horizontal_mps;
+    return true;
+}
+bool World::characterState(Character character, CharacterState &result) const {
+    if (character == 0 || character != this->impl->characterHandle) return false;
+    const JPH::RVec3 p = this->impl->character->GetPosition();
+    result.feet = {p.GetX(), p.GetY(), p.GetZ()};
+    result.velocity = this->impl->characterActualVelocity;
+    switch (this->impl->character->GetGroundState()) {
+    case JPH::CharacterBase::EGroundState::OnGround: result.ground = CharacterGroundState::OnGround; break;
+    case JPH::CharacterBase::EGroundState::OnSteepGround: result.ground = CharacterGroundState::OnSteepGround; break;
+    case JPH::CharacterBase::EGroundState::NotSupported: result.ground = CharacterGroundState::NotSupported; break;
+    case JPH::CharacterBase::EGroundState::InAir: result.ground = CharacterGroundState::InAir; break;
+    }
+    return true;
+}
 bool World::advance(double seconds) {
     if (!std::isfinite(seconds) || seconds < 0) return false;
     constexpr double step = 1.0 / 60.0;
     this->impl->accumulator = std::min(this->impl->accumulator + seconds, 8 * step);
     for (int i = 0; i < 8 && this->impl->accumulator + 1e-12 >= step; ++i) {
         this->impl->accumulator = std::max(0.0, this->impl->accumulator - step);
+        this->impl->advanceCharacter(static_cast<float>(step));
         if (this->impl->system.Update(static_cast<float>(step), 1, &this->impl->allocator, &this->impl->jobs) != JPH::EPhysicsUpdateError::None) return false;
     }
     return true;
