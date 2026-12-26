@@ -23,11 +23,15 @@ public:
     bool sync(const MapGlobeSurfacePreparation &surface, const MapGlobeEyePose &eye);
     void reset();
     std::size_t bodyCount() const;
+    // True only when the complete reserved footprint has colliders and
+    // any expected native DEM has replaced temporary stand-ins.
+    bool coverageReady() const { return this->coverage_ready; }
 
 private:
     struct Impl;
     std::unique_ptr<Impl> impl;
     bool initialization_failed = false;
+    bool coverage_ready = false;
 };
 
 #endif // MAP_GLOBE_TERRAIN_PHYSICS_H

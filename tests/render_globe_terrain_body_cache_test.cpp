@@ -79,14 +79,14 @@ int main()
     // Nearest-first budget and body cap, including repeat frames.
     desired.clear();
     for (std::size_t i = 0; i < Cache::MaximumBodies + 10; ++i)
-        desired.push_back({100 + i, 100 + i, i});
+        desired.push_back({100 + i, 100 + i, 1000 + i});
     const int before = conversions;
     CHECK(cache.sync(world, desired, meshFor));
     CHECK(conversions - before == int(Cache::BuildBudget));
     CHECK(cache.bodyCount() == Cache::BuildBudget);
     int frames = 1;
     while (cache.sync(world, desired, meshFor))
-        CHECK(++frames < 20);
+        CHECK(++frames <= int(Cache::MaximumBodies / Cache::BuildBudget + 2));
     CHECK(cache.bodyCount() == Cache::MaximumBodies);
     CHECK(world.bodies.size() == Cache::MaximumBodies);
     CHECK(conversions - before == int(Cache::MaximumBodies));

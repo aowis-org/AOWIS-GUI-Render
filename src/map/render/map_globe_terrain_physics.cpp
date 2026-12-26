@@ -14,23 +14,9 @@
 
 namespace
 {
-constexpr double CollisionRadiusM = 250.0;
 // A temporary terrain-only world can safely be rebuilt after a long walk
 // or teleport. Dynamic bodies will need explicit migration in a later step.
 constexpr double PhysicsFrameRadiusM = 2000.0;
-
-double tileDistanceM(const MapGlobeSurfaceTile &tile, double lon, double lat)
-{
-    const double x = GeoWebMercator::lonToTileX(lon, tile.zoom);
-    const double y = GeoWebMercator::latToTileY(lat, tile.zoom);
-    // Compare to the nearest wrapped tile rectangle, not its centre:
-    // nearby ground may belong to a tile whose centre is much farther away.
-    const double left = GeoWebMercator::nearestWrappedTileX(tile.tile_x + 0.5, x, tile.zoom) - 0.5;
-    const double dx = std::max({left - x, 0.0, x - (left + 1.0)});
-    const double dy = std::max({double(tile.tile_y) - y, 0.0, y - (tile.tile_y + 1.0)});
-    const double scale = GeoWebMercator::metersPerPixel(lat, tile.zoom) * GeoWebMercator::TileSize;
-    return std::hypot(dx, dy) * scale;
-}
 }
 
 struct MapGlobeTerrainPhysics::Impl
@@ -50,6 +36,7 @@ MapGlobeTerrainPhysics::~MapGlobeTerrainPhysics() = default;
 bool MapGlobeTerrainPhysics::sync(const MapGlobeSurfacePreparation &surface, const MapGlobeEyePose &eye)
 {
 #ifdef AOWIS_RENDER_HAS_PHYSICS
+    this->coverage_ready = false;
     if (!eye.ground_walk)
     {
         reset();
@@ -82,23 +69,43 @@ bool MapGlobeTerrainPhysics::sync(const MapGlobeSurfacePreparation &surface, con
         return false;
     }
 
+    const auto coverage = MapGlobeWalkCoverage::fromMercator(
+        GeoWebMercator::lonToTileX(lon, 0), GeoWebMercator::latToTileY(lat, 0),
+        GeoWebMercator::metersPerPixel(lat, 0) * GeoWebMercator::TileSize);
+    if (!coverage)
+    {
+        reset();
+        return false;
+    }
     struct Candidate { MapGlobeTerrainBodyCache::Tile tile; double distance; };
     std::vector<Candidate> nearby;
     const QVector<MapGlobeSurfaceTile> &tiles = surface.windowTiles();
+    bool terrain_ready = !surface.terrainRepository() || surface.terrainLevels().enabled();
     for (qsizetype i = 0; i < tiles.size(); ++i)
     {
         const MapGlobeSurfaceTile &tile = tiles.at(i);
-        if (tile.is_cap || tile.collision_revision == 0)
+        if (!tile.physics_coverage || tile.is_cap)
             continue;
-        const double distance = tileDistanceM(tile, lon, lat);
-        if (std::isfinite(distance) && distance <= CollisionRadiusM)
-            nearby.push_back({{MapGlobeSurfaceScene::positionKey(tile.zoom, tile.tile_x, tile.tile_y),
-                               tile.collision_revision, std::size_t(i)}, distance});
+        const double distance = coverage->distanceM(tile.zoom, tile.tile_x, tile.tile_y);
+        if (tile.collision_revision == 0 || !std::isfinite(distance))
+        {
+            terrain_ready = false;
+            continue;
+        }
+        // Coarse stand-ins and temporary flat patches may collide, but
+        // dynamic motion should wait for the real DEM where one is expected.
+        if (!tile.terrain_key.isEmpty() &&
+            (!tile.terrain_mesh_applied || !tile.terrain_mesh_has_relief))
+            terrain_ready = false;
+        nearby.push_back({{MapGlobeSurfaceScene::positionKey(tile.zoom, tile.tile_x, tile.tile_y),
+                           tile.collision_revision, std::size_t(i)}, distance});
     }
     std::sort(nearby.begin(), nearby.end(),
         [](const Candidate &a, const Candidate &b) {
             return a.distance != b.distance ? a.distance < b.distance : a.tile.key < b.tile.key;
         });
+    if (nearby.size() > MapGlobeTerrainBodyCache::MaximumBodies)
+        terrain_ready = false;
     std::vector<MapGlobeTerrainBodyCache::Tile> desired;
     desired.reserve(std::min(nearby.size(), MapGlobeTerrainBodyCache::MaximumBodies));
     for (const Candidate &candidate : nearby)
@@ -126,9 +133,12 @@ bool MapGlobeTerrainPhysics::sync(const MapGlobeSurfacePreparation &surface, con
     }
     if (!this->impl)
         return false;
-    return this->impl->cache.sync(this->impl->world, desired, [&](std::size_t index) {
+    const bool pending = this->impl->cache.sync(this->impl->world, desired, [&](std::size_t index) {
         return surface.collisionMeshForWindowTile(qsizetype(index), this->impl->frame);
     });
+    this->coverage_ready = !pending && terrain_ready && !desired.empty()
+        && this->impl->cache.bodyCount() == desired.size();
+    return pending;
 #else
     (void)surface;
     (void)eye;
@@ -141,6 +151,7 @@ void MapGlobeTerrainPhysics::reset()
     // World owns and destroys all remaining bodies, including cached terrain.
     this->impl.reset();
     this->initialization_failed = false;
+    this->coverage_ready = false;
 }
 
 std::size_t MapGlobeTerrainPhysics::bodyCount() const

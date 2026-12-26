@@ -2,6 +2,7 @@
 #define MAP_GLOBE_TERRAIN_BODY_CACHE_H
 
 #include "map/render/map_globe_collision_mesh.h"
+#include "map/render/map_globe_walk_coverage.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -22,7 +23,7 @@ public:
         std::size_t source_index;
     };
 
-    static constexpr std::size_t MaximumBodies = 64;
+    static constexpr std::size_t MaximumBodies = MapGlobeWalkCoverage::MaximumLeaves;
     static constexpr std::size_t BuildBudget = 8;
 
     // WorldLike exposes World::addTerrainMesh/remove; meshFor supplies the

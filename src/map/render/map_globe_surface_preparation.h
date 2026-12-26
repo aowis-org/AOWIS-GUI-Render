@@ -45,6 +45,7 @@ struct MapGlobeSurfaceTile
     int tile_y = 0;
     int zoom = 0;
     bool is_cap = false;
+    bool physics_coverage = false;
 
     int first_vertex = 0;
     int vertex_count = 0;

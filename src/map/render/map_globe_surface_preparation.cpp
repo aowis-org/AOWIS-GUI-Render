@@ -204,6 +204,10 @@ void sortByRequestPriority(QVector<Tile *> *tiles, double center_lon_deg, double
     std::sort(keyed.begin(), keyed.end(),
               [&tie_before](const QPair<int, Tile *> &first, const QPair<int, Tile *> &second)
               {
+                  // The walking footprint is a prerequisite for movement,
+                  // not merely background imagery. Request/build it first.
+                  if (first.second->physics_coverage != second.second->physics_coverage)
+                      return first.second->physics_coverage;
                   if (first.first != second.first)
                       return first.first < second.first;
                   return tie_before && tie_before(first.second, second.second);
@@ -763,6 +767,7 @@ void MapGlobeSurfacePreparation::rebuildWindow(
         tile.tile_y = leaf.tile_y;
         tile.zoom = leaf.zoom;
         tile.imagery_zoom = leaf.imagery_zoom;
+        tile.physics_coverage = leaf.physics_coverage;
         if (this->map_model != nullptr)
         {
             const int delta = leaf.zoom - leaf.imagery_zoom;
@@ -850,9 +855,11 @@ void MapGlobeSurfacePreparation::rebuildWindow(
             MapGlobeSurfaceTile &tile = next_tiles[index];
             const int imagery_zoom = tile.imagery_zoom;
             const QString imagery_key = tile.imagery_key;
+            const bool physics_coverage = tile.physics_coverage;
             tile = previous_tile;
             tile.imagery_zoom = imagery_zoom;
             tile.imagery_key = imagery_key;
+            tile.physics_coverage = physics_coverage;
             tile.first_vertex = allocateWindowSlot(tile.vertex_count);
             const MapGlobeSurfaceVertex *source = previous_vertices.constData() + previous_tile.first_vertex;
             std::copy(source, source + tile.vertex_count, this->window_vertices.data() + tile.first_vertex);
@@ -874,9 +881,11 @@ void MapGlobeSurfacePreparation::rebuildWindow(
                 MapGlobeSurfaceTile &tile = next_tiles[index];
                 const int imagery_zoom = tile.imagery_zoom;
                 const QString imagery_key = tile.imagery_key;
+                const bool physics_coverage = tile.physics_coverage;
                 tile = previous_tiles.at(kept_from.at(index));
                 tile.imagery_zoom = imagery_zoom;
                 tile.imagery_key = imagery_key;
+                tile.physics_coverage = physics_coverage;
             }
         }
     }
@@ -963,7 +972,8 @@ bool MapGlobeSurfacePreparation::prepareVisibleWindow(
                 this->window_tile_indices_by_position.constFind(
                     MapGlobeSurfaceScene::positionKey(leaf.zoom, leaf.tile_x, leaf.tile_y));
             if (found == this->window_tile_indices_by_position.cend()
-                || this->window_tiles.at(found.value()).imagery_zoom != leaf.imagery_zoom)
+                || this->window_tiles.at(found.value()).imagery_zoom != leaf.imagery_zoom
+                || this->window_tiles.at(found.value()).physics_coverage != leaf.physics_coverage)
             {
                 leaves_match_window = false;
                 break;
@@ -1078,7 +1088,7 @@ bool MapGlobeSurfacePreparation::updateAdaptiveTerrainPolicy(
     for (MapGlobeSurfaceTile &tile : this->window_tiles)
     {
         double desired_m = 0.0;
-        if (tile.terrain_ray_bounds_valid && tile.terrain_stand_in_zoom < 0
+        if (!tile.physics_coverage && tile.terrain_ray_bounds_valid && tile.terrain_stand_in_zoom < 0
             && tile.grid_cell_count >= 4)
         {
             const QVector3D &lo = tile.terrain_ray_bounds_min;

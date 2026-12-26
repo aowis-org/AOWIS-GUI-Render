@@ -155,6 +155,10 @@ if(AOWIS_RENDER_BUILD_GEOMETRY_TESTS)
     target_link_libraries(aowis-render-globe-terrain-body-cache-tests PRIVATE AOWIS::RenderGeometry)
     add_test(NAME aowis-render-globe-terrain-body-cache COMMAND aowis-render-globe-terrain-body-cache-tests)
     set_tests_properties(aowis-render-globe-terrain-body-cache PROPERTIES LABELS "aowis;geometry")
+    add_executable(aowis-render-globe-walk-coverage-tests tests/render_globe_walk_coverage_test.cpp)
+    target_link_libraries(aowis-render-globe-walk-coverage-tests PRIVATE AOWIS::RenderGeometry)
+    add_test(NAME aowis-render-globe-walk-coverage COMMAND aowis-render-globe-walk-coverage-tests)
+    set_tests_properties(aowis-render-globe-walk-coverage PROPERTIES LABELS "aowis;geometry")
     add_executable(aowis-render-globe-tile-index-pool-mock-tests
         src/map/bgfx/map_bgfx_globe_tile_index_pool.cpp
         src/map/render/map_globe_tile_topology.cpp
@@ -616,6 +620,7 @@ if(AOWIS_RENDER_BUILD_GLOBE_TERRAIN)
         src/map/render/map_globe_surface_scene.cpp
         src/map/render/map_globe_collision_mesh.h
         src/map/render/map_globe_terrain_body_cache.h
+        src/map/render/map_globe_walk_coverage.h
         src/map/render/map_globe_terrain_physics.h
         src/map/render/map_globe_terrain_physics.cpp
         src/map/render/map_globe_surface_preparation.h

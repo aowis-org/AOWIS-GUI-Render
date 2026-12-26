@@ -69,6 +69,9 @@ struct MapGlobeQuadtreeLeaf
     // Geometry may be finer than the ordinary imagery selection. All SSE
     // descendants keep the original imagery ancestor, including its UV crop.
     int imagery_zoom = zoom;
+    // Retained around a walking eye even when outside the view frustum.
+    // These leaves keep regular DEM topology independently of view direction.
+    bool physics_coverage = false;
 };
 
 // Backend-neutral visible-surface decision layer. It owns the quadtree

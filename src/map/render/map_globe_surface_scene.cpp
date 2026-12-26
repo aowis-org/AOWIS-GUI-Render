@@ -6,6 +6,7 @@
 #include "map/data/map_terrain_tile.h"
 #include "map/render/map_globe_vertical_transform.h"
 #include "map/render/map_globe_visibility_bounds.h"
+#include "map/render/map_globe_walk_coverage.h"
 #include "map/render/map_globe_terrain_error_lod.h"
 #include "map/render/map_render_diagnostics.h"
 
@@ -356,6 +357,49 @@ bool visibleNode(int zoom, const QVector3D &center, double radius_m,
             || quadtreeNodeInViewCone(center, radius_m, camera, view_cone_half_angle_rad));
 }
 
+#ifdef AOWIS_RENDER_HAS_PHYSICS
+// First reserve complete nearby coverage, independently of visibility.
+// If a high magnification would produce too many leaves, retry with a
+// coarser projected-size threshold rather than truncating the footprint.
+bool collectWalkingLeaves(
+    int zoom, int x, int y, const MapGlobeWalkCoverage &coverage,
+    const GeoWgs84Ellipsoid::OrbitCameraBasis &camera,
+    double viewport_height_px, double tan_half_fov, double minimum_foreshortening,
+    double threshold_scale, QVector<MapGlobeQuadtreeLeaf> &leaves, QSet<quint64> &splits, QSet<quint64> &protected_keys)
+{
+    if (!coverage.intersects(zoom, x, y))
+        return true;
+    const quint64 key = MapGlobeSurfaceScene::positionKey(zoom, x, y);
+    QVector3D center;
+    double radius = 0.0;
+    quadtreeNodeBoundingSphere(zoom, x, y, 0.0, &center, &radius);
+    const double projected_size = quadtreeNodeProjectedSizePx(
+        center, radius, camera, viewport_height_px, tan_half_fov)
+        * mapGlobeQuadtreeNodeForeshortening(center, radius, camera.eye, minimum_foreshortening);
+    // A fixed threshold is independent of the visible traversal's
+    // hysteresis, so a change of heading cannot change the protected grid.
+    const double threshold = threshold_scale * GlobeQuadtreeSubdivideScreenPx;
+    const bool split = zoom < MapModel::MaxTileZoom
+        && (zoom < coverage.minimumZoom(MapModel::MaxTileZoom) || projected_size > threshold);
+    if (!split)
+    {
+        if (std::size_t(leaves.size()) >= MapGlobeWalkCoverage::MaximumLeaves)
+            return false;
+        leaves.append(MapGlobeQuadtreeLeaf{zoom, x, y, zoom, true});
+        protected_keys.insert(key);
+        return true;
+    }
+    splits.insert(key);
+    for (int dy = 0; dy < 2; ++dy)
+        for (int dx = 0; dx < 2; ++dx)
+            if (!collectWalkingLeaves(zoom + 1, 2*x + dx, 2*y + dy, coverage,
+                    camera, viewport_height_px, tan_half_fov, minimum_foreshortening,
+                    threshold_scale, leaves, splits, protected_keys))
+                return false;
+    return true;
+}
+#endif
+
 // visibility_node_center / _radius_m: the node's
 // quadtreeNodeVisibilityBoundingSphere(), computed by the caller (the parent
 // needs it anyway to order its children).
@@ -377,7 +421,9 @@ void collectQuadtreeLeaves(
     QSet<quint64> *currently_subdivided_nodes,
     QVector<MapGlobeQuadtreeLeaf> *leaves,
     int *visit_budget,
-    ErrorRefinement *error_refinement)
+    ErrorRefinement *error_refinement,
+    const QSet<quint64> &walking_leaves,
+    const QSet<quint64> &walking_splits)
 {
     if (leaves == nullptr || visit_budget == nullptr
         || *visit_budget <= 0
@@ -386,6 +432,11 @@ void collectQuadtreeLeaves(
         return;
     }
     --(*visit_budget);
+    const quint64 position_key = MapGlobeSurfaceScene::positionKey(zoom, tile_x, tile_y);
+    // Already reserved by the walking pass. Never overlap it with a
+    // coarser ordinary leaf or subdivide its protected topology.
+    if (walking_leaves.contains(position_key))
+        return;
 
     if (!visibleNode(zoom, visibility_node_center, visibility_node_radius_m,
                      visibility_camera_basis, terrain_tiles != nullptr,
@@ -411,7 +462,8 @@ void collectQuadtreeLeaves(
         : GlobeQuadtreeSubdivideScreenPx;
     const bool can_subdivide = zoom < MapModel::MaxTileZoom;
 
-    const bool imagery_split = can_subdivide && projected_size_px > subdivide_threshold_px;
+    const bool imagery_split = can_subdivide
+        && (walking_splits.contains(position_key) || projected_size_px > subdivide_threshold_px);
     if (!imagery_split)
     {
         if (can_subdivide && terrain_tiles && error_refinement)
@@ -489,7 +541,7 @@ void collectQuadtreeLeaves(
             previously_subdivided_nodes,
             currently_subdivided_nodes,
             leaves,
-            visit_budget, error_refinement);
+            visit_budget, error_refinement, walking_leaves, walking_splits);
     }
 }
 // Start from a complete ordinary selection. Each candidate owns exactly one
@@ -632,6 +684,57 @@ QVector<MapGlobeQuadtreeLeaf> MapGlobeSurfaceScene::selectVisibleLeaves(
     const double view_cone_half_angle_rad = std::atan(tan_half_fov * std::hypot(1.0, aspect));
 
     QSet<quint64> currently_subdivided_nodes;
+    QSet<quint64> walking_leaves;
+    QSet<quint64> walking_splits;
+#ifdef AOWIS_RENDER_HAS_PHYSICS
+    if (map_model.globeEyePose() && map_model.globeEyePose()->ground_walk)
+    {
+        double lon = 0.0, lat = 0.0;
+        if (GeoWgs84Ellipsoid::ecefToGeodetic(map_model.globeEyePose()->eye, &lon, &lat)
+            && std::isfinite(lon) && std::isfinite(lat)
+            && std::abs(lat) <= GeoWebMercator::MaximumLatitude)
+        {
+            const auto coverage = MapGlobeWalkCoverage::fromMercator(
+                GeoWebMercator::lonToTileX(lon, 0), GeoWebMercator::latToTileY(lat, 0),
+                GeoWebMercator::metersPerPixel(lat, 0) * GeoWebMercator::TileSize);
+            if (coverage)
+            {
+                const double foreshortening = this->benchmark_foreshortening.value_or(configuredMinimumForeshortening());
+                bool complete = false;
+                for (double scale : {1.0, 2.0, 4.0, 8.0, 16.0, 32.0,
+                                      std::numeric_limits<double>::infinity()})
+                {
+                    leaves.clear();
+                    walking_leaves.clear();
+                    walking_splits.clear();
+                    if (collectWalkingLeaves(0, 0, 0, *coverage, lod_camera_basis,
+                            viewport_height_px, tan_half_fov, foreshortening, scale,
+                            leaves, walking_splits, walking_leaves))
+                    {
+                        complete = true;
+                        break;
+                    }
+                }
+                // Never publish a partial footprint at extreme input.
+                if (!complete)
+                {
+                    leaves.clear();
+                    walking_leaves.clear();
+                    walking_splits.clear();
+                }
+                // Terrain build budgets process earlier leaves first.
+                std::sort(leaves.begin(), leaves.end(), [&](const MapGlobeQuadtreeLeaf &a,
+                                                           const MapGlobeQuadtreeLeaf &b) {
+                    const double da = coverage->distanceM(a.zoom, a.tile_x, a.tile_y);
+                    const double db = coverage->distanceM(b.zoom, b.tile_x, b.tile_y);
+                    return da != db ? da < db
+                        : positionKey(a.zoom, a.tile_x, a.tile_y) < positionKey(b.zoom, b.tile_x, b.tile_y);
+                });
+                currently_subdivided_nodes = walking_splits;
+            }
+        }
+    }
+#endif
     int visit_budget = GlobeQuadtreeMaxVisitedNodes;
     TerrainTileLookup terrain_tile_lookup(terrain_repository, terrain_levels);
     TerrainTileLookup *terrain_tiles = terrain_repository != nullptr && terrain_levels.enabled()
@@ -662,7 +765,7 @@ QVector<MapGlobeQuadtreeLeaf> MapGlobeSurfaceScene::selectVisibleLeaves(
             this->previously_subdivided_quadtree_nodes,
             &currently_subdivided_nodes,
             &leaves,
-            &visit_budget, error);
+            &visit_budget, error, walking_leaves, walking_splits);
     };
     collect(refinement.threshold_px > 0.0 && terrain_tiles ? &refinement : nullptr);
     if (refinement.threshold_px > 0.0 && terrain_tiles)
