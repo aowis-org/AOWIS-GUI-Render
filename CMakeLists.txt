@@ -142,6 +142,14 @@ if(AOWIS_RENDER_BUILD_GEOMETRY_TESTS)
         COMMAND aowis-render-globe-tile-topology-mock-tests)
     set_tests_properties(aowis-render-globe-tile-topology-mock PROPERTIES
         LABELS "aowis;geometry")
+    add_executable(aowis-render-globe-collision-mesh-tests
+        src/map/render/map_globe_tile_topology.cpp
+        tests/render_globe_collision_mesh_test.cpp)
+    target_link_libraries(aowis-render-globe-collision-mesh-tests PRIVATE AOWIS::RenderGeometry)
+    target_include_directories(aowis-render-globe-collision-mesh-tests BEFORE PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/mock_qt")
+    add_test(NAME aowis-render-globe-collision-mesh COMMAND aowis-render-globe-collision-mesh-tests)
+    set_tests_properties(aowis-render-globe-collision-mesh PROPERTIES LABELS "aowis;geometry")
     add_executable(aowis-render-globe-tile-index-pool-mock-tests
         src/map/bgfx/map_bgfx_globe_tile_index_pool.cpp
         src/map/render/map_globe_tile_topology.cpp
@@ -601,6 +609,7 @@ if(AOWIS_RENDER_BUILD_GLOBE_TERRAIN)
         src/map/render/map_globe_terrain_error_lod.h
         src/map/render/map_globe_surface_scene.h
         src/map/render/map_globe_surface_scene.cpp
+        src/map/render/map_globe_collision_mesh.h
         src/map/render/map_globe_surface_preparation.h
         src/map/render/map_globe_surface_preparation.cpp
         src/map/render/map_terrain_mesh_scheduler.h

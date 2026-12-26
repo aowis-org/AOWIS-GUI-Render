@@ -1829,6 +1829,34 @@ MapGlobeSurfacePreparation::windowVertices() const
     return this->window_vertices;
 }
 
+std::optional<MapGlobeCollisionMesh> MapGlobeSurfacePreparation::collisionMeshForWindowTile(
+    qsizetype tile_index, const MapGlobePhysicsFrame &frame) const
+{
+    if (this->window_dirty || tile_index < 0 || tile_index >= this->window_tiles.size())
+        return std::nullopt;
+
+    const MapGlobeSurfaceTile &tile = this->window_tiles.at(tile_index);
+    if (tile.is_cap || tile.grid_cell_count < 1 ||
+        tile.grid_cell_count > MapGlobeTileMaximumCellCount || tile.first_vertex < 0)
+        return std::nullopt;
+
+    const int grid_count = mapGlobeTileGridVertexCount(tile.grid_cell_count);
+    if (tile.vertex_count != mapGlobeTileVertexCount(tile.grid_cell_count) ||
+        tile.first_vertex > this->window_vertices.size() ||
+        tile.vertex_count > this->window_vertices.size() - tile.first_vertex)
+        return std::nullopt;
+
+    const QVector<quint16> &indices = tile.meshIndices();
+    const int surface_count = tile.surfaceIndexCount();
+    if (surface_count <= 0 || surface_count > indices.size())
+        return std::nullopt;
+
+    return mapGlobeBuildCollisionMesh(
+        frame, {this->render_origin_ecef.x, this->render_origin_ecef.y, this->render_origin_ecef.z},
+        std::span(this->window_vertices.constData() + tile.first_vertex, std::size_t(grid_count)),
+        std::span(indices.constData(), std::size_t(surface_count)));
+}
+
 const QVector<MapGlobeSurfaceTile> &
 MapGlobeSurfacePreparation::windowTiles() const
 {

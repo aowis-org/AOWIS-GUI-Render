@@ -330,6 +330,56 @@ void testTerrainErrorRefinesVisibleLeaf()
         expectTrue(tile.imagery_zoom == tile.zoom, "disabling SSE restores ordinary imagery targets");
 }
 
+void testCollisionMeshWindow()
+{
+    const QSize viewport(1280, 720);
+    constexpr double lon = 8.6821, lat = 50.1109;
+    MapModel model;
+    model.setCenter(lon, lat);
+    model.setViewMode(MapViewMode::Globe, viewport);
+    model.setViewGlobeDistanceM(5000.0);
+
+    const GeoWgs84Ellipsoid::EcefPositionD ecef =
+        GeoWgs84Ellipsoid::geodeticToEcefD(lon, lat, 0.0);
+    const auto frame = MapGlobePhysicsFrame::fromEcefOrigin(
+        {ecef.x, ecef.y, ecef.z}, lon, lat);
+    expectTrue(frame.has_value(), "valid local collision frame");
+    if (!frame) return;
+
+    MapGlobeSurfacePreparation preparation(&model);
+    preparation.setRenderOriginEcef(ecef);
+    expectTrue(!preparation.collisionMeshForWindowTile(0, *frame),
+               "dirty or absent terrain cannot be exported");
+    expectTrue(preparation.prepareVisibleWindow(viewport), "prepare collision source window");
+
+    bool found = false;
+    for (qsizetype i = 0; i < preparation.windowTiles().size(); ++i)
+    {
+        const auto mesh = preparation.collisionMeshForWindowTile(i, *frame);
+        if (!mesh) continue;
+        const MapGlobeSurfaceTile &tile = preparation.windowTiles().at(i);
+        expectTrue(mesh->vertices.size() == std::size_t(mapGlobeTileGridVertexCount(tile.grid_cell_count)),
+                   "collision export excludes skirt vertices");
+        expectTrue(mesh->indices.size() == std::size_t(tile.surfaceIndexCount()),
+                   "collision export excludes skirt triangles");
+        const MapGlobeSurfaceVertex &v = preparation.windowVertices().at(tile.first_vertex);
+        const auto expected = frame->renderRelativeToLocal({ecef.x, ecef.y, ecef.z}, {v.x, v.y, v.z});
+        expectTrue(std::hypot(mesh->origin.x - expected.x, mesh->origin.y - expected.y,
+                              mesh->origin.z - expected.z) < 1e-6,
+                   "collision body origin corresponds to retained vertex");
+        found = true;
+        break;
+    }
+    expectTrue(found, "at least one nearby window tile exports collision geometry");
+    expectTrue(!preparation.collisionMeshForWindowTile(-1, *frame),
+               "negative collision tile index rejected");
+    expectTrue(!preparation.collisionMeshForWindowTile(preparation.windowTiles().size(), *frame),
+               "out of range collision tile index rejected");
+    preparation.setRenderOriginEcef({ecef.x + 10, ecef.y, ecef.z});
+    expectTrue(!preparation.collisionMeshForWindowTile(0, *frame),
+               "stale vertex pool rejected during render-origin rebase");
+}
+
 void testPreparationUsesSource()
 {
     FakeTerrainSource source;
@@ -586,6 +636,7 @@ int main()
     testForeshorteningFloor();
     testTerrainErrorRefinesVisibleLeaf();
     testPreparationUsesSource();
+    testCollisionMeshWindow();
     testOverviewFallbackRequests();
     testNavigationTriangleInterpolation();
     testFreeLookFollow();

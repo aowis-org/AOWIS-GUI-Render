@@ -3,6 +3,7 @@
 
 #include "geo/geo_wgs84_ellipsoid.h"
 #include "map/render/map_globe_surface_vertex.h"
+#include "map/render/map_globe_collision_mesh.h"
 #include "map/render/map_globe_surface_scene.h"
 #include "map/render/map_globe_terrain_levels.h"
 
@@ -198,6 +199,11 @@ public:
     const MapGlobeTerrainLevels &terrainLevels() const;
     const GeoWgs84Ellipsoid::EcefPositionD &renderOriginEcef() const;
     const QVector<MapGlobeSurfaceVertex> &windowVertices() const;
+    // Snapshot one current window tile's drawn terrain in a fixed physics
+    // frame. Does not create bodies or retain pointers into the vertex pool.
+    // The dirty window (including a pending render-origin rebase) is not usable.
+    std::optional<MapGlobeCollisionMesh> collisionMeshForWindowTile(
+        qsizetype tile_index, const MapGlobePhysicsFrame &frame) const;
     const QVector<MapGlobeSurfaceTile> &windowTiles() const;
     QVector<MapGlobeSurfaceTile> &windowTiles();
     const QSet<quint64> &windowPositionKeys() const;
