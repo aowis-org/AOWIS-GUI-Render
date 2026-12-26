@@ -44,6 +44,11 @@ public:
     // for missing bodies. The host must submit fresh input on resume.
     bool setVehicleDriveInput(std::uint64_t id, aowis::physics::VehicleDriveInput input);
     void parkVehicles();
+    // Toggle the driver's seat at the closest stopped vehicle within reach.
+    // On exit select a clear ground point beside the stopped chassis.
+    bool toggleDriving(const MapGlobeSurfacePreparation &surface, MapGlobeWalking &walking,
+                       const MapGlobeVehicleBounds &bounds);
+    bool drivingVehicle() const { return this->occupied_vehicle_id != 0; }
     void clearVehicleColliders();
     std::size_t vehicleColliderCount() const;
     void reset();
@@ -59,6 +64,10 @@ private:
     bool coverage_ready = false;
     // Keep the published player position across a physics-frame rebase.
     bool walking_started = false;
+    // Keep occupancy across a local physics-frame rebuild, not across
+    // a walk-mode reset. IDs refer to the stable Render placements.
+    std::uint64_t occupied_vehicle_id = 0;
+    aowis::physics::Vector occupied_extent;
 };
 
 #endif // MAP_GLOBE_TERRAIN_PHYSICS_H

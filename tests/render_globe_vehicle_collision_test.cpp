@@ -1,4 +1,5 @@
 #include "map/render/map_globe_vehicle_collision.h"
+#include "map/render/map_globe_vehicle_access.h"
 
 #include <cmath>
 #include <cstdlib>
@@ -123,6 +124,28 @@ int main()
     CHECK(short_shape && std::abs(short_shape->wheels[0].center.z) > short_shape->wheels[0].radius);
     CHECK(!mapGlobeSherpCollisionShape({{0,0,0},{1,0,1}}));
     CHECK(!mapGlobeSherpCollisionShape({{0,0,0},{0.002,1,1}}));
+
+    // Chase camera and access distances operate in metric tangent axes.
+    aowis::physics::BodyState access;
+    access.center = {0,1.2,0};
+    const Vector access_extent{0.8,1.2,2.0};
+    CHECK(near(mapGlobeVehicleAccessDistance({0,0,-3},access,access_extent),1.0));
+    CHECK(near(mapGlobeVehicleAccessDistance({1.8,0,0},access,access_extent),1.0));
+    CHECK(near(mapGlobeVehicleAccessDistance({0,0,-10},access,access_extent),8.0));
+    CHECK(mapGlobeVehicleAccessStopped(access));
+    access.linearVelocity = {0,0,1};
+    CHECK(!mapGlobeVehicleAccessStopped(access));
+    access.linearVelocity = {};
+    auto chase = mapGlobeVehicleChaseCamera(access,access_extent);
+    CHECK(near(chase.heading_deg,0) && chase.eye.z > 5 && chase.eye.y > 3 && chase.elevation_deg < 0);
+    access.axisX = {0,0,1};
+    access.axisZ = {-1,0,0};
+    chase = mapGlobeVehicleChaseCamera(access,access_extent);
+    CHECK(near(chase.heading_deg,90) && chase.eye.x < -5 && near(chase.eye.z,0));
+    const auto left_exit = mapGlobeVehicleSideExit(access,access_extent,-1);
+    const auto right_exit = mapGlobeVehicleSideExit(access,access_extent,1);
+    CHECK(left_exit.z < -2.0 && right_exit.z > 2.0);
+    CHECK(mapGlobeVehicleAccessDistance(right_exit,access,access_extent) > 0.8);
 
     const double nan = std::numeric_limits<double>::quiet_NaN();
     CHECK(!mapGlobeSherpCollisionShape({{0,nan,0},{1,1,1}}));

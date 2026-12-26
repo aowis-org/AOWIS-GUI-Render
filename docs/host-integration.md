@@ -155,16 +155,21 @@ Wheel casts handle tire/terrain and tire/body support, but are not solid
 wheel colliders for walking characters or arbitrary side impacts.
 The physics API can report wheel contact, travel and rotation after a
 step. The whole GLB still renders as one rigid mesh; individual wheel
-animation, driving input/seat selection, tire deformation and parameter tuning remain
+animation, tire deformation and parameter tuning remain
 separate. The physics shape origin remains at the overall bounds centre,
 distinct from its provisional lowered mass centre. Earth-fixed chassis
 pose and velocities are retained across rebases; wheel contacts and
-spring solver state are rebuilt in the new world. Render provides
-`setSherpDriveInput(id, input)` for a selected active placement and
-`parkSherpVehicles()` to brake all. The host can use
-`vehicleDriveFromAxes(forward, turnRight)` to mix configurable movement
-actions into side demands. No GUI driving controls or seat selection
-are connected yet. Coverage interruption, focus loss and opening the
+spring solver state are rebuilt in the new world. The desktop host calls
+`toggleSherpDriving(walking)` on Enter with the spawn menu closed. This
+boards the nearest stopped upright vehicle within 2 m of its approximate
+bounds. During driving the character capsule is removed and the ordinary
+walking navigation tick instead mixes the same configurable movement
+actions into skid-steer drive commands. The eye follows an elevated
+chase camera behind the vehicle with a level horizon (no free look or
+terrain-camera avoidance yet). Enter dismounts only once stopped and a
+sampled ground point beside the vehicle is available; approximate
+clearance checks avoid nearby vehicles and large ground-height changes.
+Escape still returns directly to orbit. No driver state is persisted. Coverage interruption, focus loss and opening the
 spawn HUD park all vehicles; recreated bodies also start parked. A
 rejected input is not queued for a later body.
 

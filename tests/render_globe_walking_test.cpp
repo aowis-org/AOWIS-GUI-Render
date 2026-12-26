@@ -103,6 +103,18 @@ int main()
     check(!simulated.setFeetPosition({std::numeric_limits<double>::quiet_NaN(), 0, 0}),
           "nonfinite physics pose rejected");
 
+    MapGlobeWalking driving = origin;
+    const auto chase_eye = GeoWgs84Ellipsoid::geodeticToEcefD(8.002,50.003,407.0);
+    check(driving.setDrivingCamera(chase_eye,90,-25), "install chase camera");
+    check(driving.drivingVehicle(), "seated state follows camera not capsule");
+    check(GeoWgs84Ellipsoid::ecefToGeodetic(driving.eyePose().eye,&longitude,&latitude,&height)
+          && near(height,407.0), "driving camera retains its exact height");
+    check(near(driving.headingDeg(),90) && near(driving.elevationDeg(),-25), "chase orientation");
+    check(!driving.move(0,1,1,false) && !driving.look(5,5), "seated state disallows walking and mouse-look");
+    check(!driving.setDrivingCamera(chase_eye,90,-25), "unchanged chase pose");
+    driving = origin;
+    check(!driving.drivingVehicle(), "fresh walking state leaves seat");
+
     MapGlobeWalking antimeridian(179.99999, 0.0, 0.0, 90.0);
     check(antimeridian.move(0.0, 1.0, 1.0, true), "antimeridian step succeeds");
     check(antimeridian.longitudeDeg() < -179.9, "antimeridian wraps longitude");

@@ -2544,6 +2544,7 @@ void MapBgfxMapView::renderHud(const QSizeF &logical, const MapBgfx2d::Camera &c
     this->hud.setViewMode(this->camera_state.mode == MapViewMode::TwoD, this->globe_ready);
     const std::optional<MapGlobeEyePose> &eye_pose = this->map_model->globeEyePose();
     this->hud.setWalkingActive(eye_pose && eye_pose->ground_walk);
+    this->hud.setDrivingActive(this->terrain_physics.drivingVehicle());
     MapBgfxHud::FrameInputs inputs;
     inputs.viewport = logical;
     inputs.layout_direction = this->host->mapViewLayoutDirection();
@@ -4455,6 +4456,22 @@ bool MapBgfxMapView::setSherpDriveInput(std::uint64_t id, aowis::physics::Vehicl
 void MapBgfxMapView::parkSherpVehicles()
 {
     this->terrain_physics.parkVehicles();
+}
+
+bool MapBgfxMapView::toggleSherpDriving(MapGlobeWalking &walking)
+{
+    const bool ready = this->initialized && this->globe_ready && this->vehicle_ready
+        && this->globe_network_ready && this->globe_surface && this->vehicle_bounds
+        && this->host->mapViewVisible() && !panoramaShown()
+        && this->map_model->viewMode() == MapViewMode::Globe
+        && this->map_model->globeEyePose() && this->map_model->globeEyePose()->ground_walk;
+    const bool changed = ready && this->terrain_physics.toggleDriving(
+        this->globe_surface->preparation(), walking, *this->vehicle_bounds);
+    if (!changed)
+        parkSherpVehicles();
+    this->hud.setVehicleInteractionFailed(!changed);
+    requestRedraw();
+    return changed;
 }
 
 void MapBgfxMapView::clearVehicles()

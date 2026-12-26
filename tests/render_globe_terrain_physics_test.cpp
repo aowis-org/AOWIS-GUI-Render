@@ -256,6 +256,34 @@ int main()
     CHECK(distance(vehicles[0].physical_state->center,saved_vehicle.center) < 0.002);
     CHECK(distance(vehicles[0].physical_state->axisY,saved_vehicle.axisY) < 0.001);
     CHECK(distance(vehicles[0].physical_state->linearVelocity,saved_vehicle.linearVelocity) < 0.001);
+    // Move the test's walking state into access range beside the restored
+    // stopped SHERP. Enter uses its live chassis; the driving camera
+    // replaces the capsule until a clear terrain exit is available.
+    double board_lon = 0.0, board_lat = 0.0;
+    CHECK(GeoWgs84Ellipsoid::ecefToGeodetic(
+        GeoWgs84Ellipsoid::EcefPositionD{saved_vehicle.center.x,saved_vehicle.center.y,saved_vehicle.center.z},
+        &board_lon,&board_lat));
+    CHECK(GeoWgs84Ellipsoid::offsetGeodetic(board_lon,board_lat,0,1.8,&board_lon,&board_lat));
+    MapGlobeWalking driver(board_lon,board_lat,0,90);
+    CHECK(physics.toggleDriving(surface,driver,bounds));
+    CHECK(driver.drivingVehicle() && physics.drivingVehicle());
+    const auto boarded = *vehicles[0].physical_state;
+    for (int i=0; i<120; ++i)
+    {
+        CHECK(physics.advanceWalking(surface,driver,0,1,1.0/60.0,false) != Step::Waiting);
+        physics.captureVehicleStates(vehicles);
+    }
+    CHECK(distance(boarded.center,vehicles[0].physical_state->center) > 0.5);
+    for (int i=0; i<240; ++i)
+    {
+        CHECK(physics.advanceWalking(surface,driver,0,0,1.0/60.0,false) != Step::Waiting);
+        physics.captureVehicleStates(vehicles);
+    }
+    CHECK(physics.toggleDriving(surface,driver,bounds));
+    CHECK(!driver.drivingVehicle() && !physics.drivingVehicle());
+    CHECK(std::abs(driver.groundHeightM()) < 0.2);
+    CHECK(physics.advanceWalking(surface,driver,0,0,1.0/60.0,false) != Step::Waiting);
+
     physics.reset();
     CHECK(physics.bodyCount() == 0 && !physics.coverageReady() && physics.vehicleColliderCount() == 0);
 

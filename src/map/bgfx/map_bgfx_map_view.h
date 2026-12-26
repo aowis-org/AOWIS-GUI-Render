@@ -204,6 +204,8 @@ public:
     // Input is ignored when the local physics world cannot support it.
     bool setSherpDriveInput(std::uint64_t id, aowis::physics::VehicleDriveInput input);
     void parkSherpVehicles();
+    // Enter/exit from the same host walking state and physics session.
+    bool toggleSherpDriving(MapGlobeWalking &walking);
     void setVehicleMenu(bool open, bool failed)
     {
         if (open)

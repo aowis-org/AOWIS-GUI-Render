@@ -277,8 +277,15 @@ public:
     // The 2D/3D switch (default shown). The map editor has none.
     void setViewSwitchVisible(bool visible) { this->view_switch_visible = visible; }
     void setWalkingAvailable(bool available) { this->walking_available = available; }
-    void setVehicleMenu(bool open, bool failed) { this->vehicle_menu_open = open; this->vehicle_spawn_failed = failed; }
-    void setWalkingActive(bool active) { this->walking_active = active; }
+    void setVehicleMenu(bool open, bool failed) { this->vehicle_menu_open = open; this->vehicle_spawn_failed = failed; this->vehicle_interaction_failed = false; }
+    void setWalkingActive(bool active)
+    {
+        this->walking_active = active;
+        if (!active)
+            this->vehicle_interaction_failed = false;
+    }
+    void setDrivingActive(bool active) { this->driving_active = active; }
+    void setVehicleInteractionFailed(bool failed) { this->vehicle_interaction_failed = failed; }
     // Globe controls and their state (call per frame while the globe is
     // shown; visible=false hides them).
     void setGlobe(const Globe &globe);
@@ -614,6 +621,8 @@ private:
     bool vehicle_menu_open = false;
     bool vehicle_spawn_failed = false;
     bool walking_active = false;
+    bool driving_active = false;
+    bool vehicle_interaction_failed = false;
     // Derived afresh from FrameInputs for every draw; never persisted as a user setting.
     bool right_to_left = false;
     bool fullscreen_active = false;

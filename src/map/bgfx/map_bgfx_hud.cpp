@@ -592,8 +592,10 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
             if (!key.isEmpty())
                 move_keys.append(key);
         }
-        const QString title = this->vehicle_menu_open ? tr("Vehicles — SHERP")
-            : tr("Walking — Tab: vehicles · Esc: return to map");
+        const QString title = this->driving_active
+            ? tr("Driving SHERP — Enter: exit · Esc: return to map")
+            : this->vehicle_menu_open ? tr("Vehicles — SHERP")
+            : tr("Walking — Tab: vehicles · Enter: board · Esc: return to map");
         const QString keys = move_keys.isEmpty()
             ? tr("Arrow keys") : tr("%1 or arrows").arg(move_keys.join(QStringLiteral(" / ")));
 #ifdef Q_OS_WASM
@@ -601,10 +603,16 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
 #else
         QString detail = tr("Mouse: look · %1: move · Shift: run").arg(keys);
 #endif
-        if (this->vehicle_menu_open)
+        if (this->driving_active)
+            detail = this->vehicle_interaction_failed
+                ? tr("Exit unavailable — stop and try Enter again")
+                : tr("%1: drive · Release keys: brake").arg(keys);
+        else if (this->vehicle_menu_open)
             detail = this->vehicle_spawn_failed
                 ? tr("Spawn failed — Enter: retry · Tab / Esc: close")
                 : tr("Enter: spawn SHERP · Tab / Esc: close");
+        else if (this->vehicle_interaction_failed)
+            detail = tr("Cannot board — approach a stopped SHERP and try Enter");
         const int available = std::max(1, int(viewport_width - 2.0 * MarginPx - 2.0 * FramePaddingPx));
         const QString visible_title = QFontMetricsF(this->bold_font).elidedText(title, Qt::ElideRight, available);
         const QString visible_detail = QFontMetricsF(this->font).elidedText(detail, Qt::ElideRight, available);

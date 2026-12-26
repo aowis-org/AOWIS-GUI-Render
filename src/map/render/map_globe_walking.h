@@ -39,6 +39,13 @@ public:
     bool setFeetPosition(const GeoWgs84Ellipsoid::EcefPositionD &feet);
     GeoWgs84Ellipsoid::EcefPositionD feetPosition() const;
 
+    // During driving the state describes the chase camera, not a physical
+    // character capsule. The renderer is authoritative for camera heading
+    // and position; exiting installs a fresh ordinary walking state.
+    bool setDrivingCamera(const GeoWgs84Ellipsoid::EcefPositionD &eye,
+                          double heading_deg, double elevation_deg);
+    bool drivingVehicle() const { return this->driving_vehicle; }
+
     MapGlobeEyePose eyePose() const;
 
 private:
@@ -47,6 +54,7 @@ private:
     double ground_height_m;
     double heading_deg;
     double elevation_deg = 0.0;
+    bool driving_vehicle = false;
 };
 
 #endif // MAP_GLOBE_WALKING_H

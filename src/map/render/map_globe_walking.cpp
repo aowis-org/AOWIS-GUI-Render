@@ -16,6 +16,8 @@ MapGlobeWalking::MapGlobeWalking(double longitude_deg, double latitude_deg,
 
 bool MapGlobeWalking::move(double right, double forward, double seconds, bool running)
 {
+    if (this->driving_vehicle)
+        return false;
     const std::optional<MapGlobeWalkingMotion::Offset> offset =
         MapGlobeWalkingMotion::offset(this->heading_deg, right, forward, seconds, running);
     if (!offset)
@@ -33,7 +35,7 @@ bool MapGlobeWalking::move(double right, double forward, double seconds, bool ru
 
 bool MapGlobeWalking::look(double heading_delta_deg, double elevation_delta_deg)
 {
-    if (!std::isfinite(heading_delta_deg) || !std::isfinite(elevation_delta_deg))
+    if (this->driving_vehicle || !std::isfinite(heading_delta_deg) || !std::isfinite(elevation_delta_deg))
         return false;
     const double heading = std::remainder(this->heading_deg + heading_delta_deg, 360.0);
     const double elevation = std::clamp(this->elevation_deg + elevation_delta_deg,
@@ -47,7 +49,7 @@ bool MapGlobeWalking::look(double heading_delta_deg, double elevation_delta_deg)
 
 bool MapGlobeWalking::setGroundHeightM(double ground_height_m)
 {
-    if (!std::isfinite(ground_height_m)
+    if (this->driving_vehicle || !std::isfinite(ground_height_m)
         || std::abs(ground_height_m - this->ground_height_m) < 0.001)
         return false;
     this->ground_height_m = ground_height_m;
@@ -62,7 +64,7 @@ GeoWgs84Ellipsoid::EcefPositionD MapGlobeWalking::feetPosition() const
 
 bool MapGlobeWalking::setFeetPosition(const GeoWgs84Ellipsoid::EcefPositionD &feet)
 {
-    if (!std::isfinite(feet.x) || !std::isfinite(feet.y) || !std::isfinite(feet.z))
+    if (this->driving_vehicle || !std::isfinite(feet.x) || !std::isfinite(feet.y) || !std::isfinite(feet.z))
         return false;
     double longitude = 0.0, latitude = 0.0, height = 0.0;
     if (!GeoWgs84Ellipsoid::ecefToGeodetic(feet, &longitude, &latitude, &height)
@@ -75,6 +77,31 @@ bool MapGlobeWalking::setFeetPosition(const GeoWgs84Ellipsoid::EcefPositionD &fe
     this->latitude_deg = latitude;
     this->ground_height_m = height;
     return true;
+}
+
+bool MapGlobeWalking::setDrivingCamera(const GeoWgs84Ellipsoid::EcefPositionD &eye,
+                                       double heading_deg, double elevation_deg)
+{
+    double lon = 0.0, lat = 0.0, height = 0.0;
+    if (!std::isfinite(heading_deg) || !std::isfinite(elevation_deg)
+        || !std::isfinite(eye.x) || !std::isfinite(eye.y) || !std::isfinite(eye.z)
+        || !GeoWgs84Ellipsoid::ecefToGeodetic(eye, &lon, &lat, &height)
+        || !std::isfinite(lon) || !std::isfinite(lat) || !std::isfinite(height))
+        return false;
+    const auto previous = eyePose().eye;
+    const double heading = std::remainder(heading_deg, 360.0);
+    const double elevation = std::clamp(elevation_deg, -MaxElevationDeg, MaxElevationDeg);
+    const bool changed = !this->driving_vehicle
+        || std::hypot(eye.x-previous.x, eye.y-previous.y, eye.z-previous.z) > 0.0001
+        || std::abs(std::remainder(heading-this->heading_deg,360.0)) > 1e-5
+        || std::abs(elevation-this->elevation_deg) > 1e-5;
+    this->longitude_deg = lon;
+    this->latitude_deg = lat;
+    this->ground_height_m = height - EyeHeightM;
+    this->heading_deg = heading;
+    this->elevation_deg = elevation;
+    this->driving_vehicle = true;
+    return changed;
 }
 
 MapGlobeEyePose MapGlobeWalking::eyePose() const
