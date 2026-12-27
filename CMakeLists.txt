@@ -503,6 +503,9 @@ if(AOWIS_RENDER_BUILD_TERRAIN_DATA)
         src/map/data/map_terrain_dataset.cpp
         src/map/data/map_terrain_dataset.h
         src/map/data/map_terrain_tile.cpp
+        src/map/data/map_native_dem_geometry.h
+        src/map/data/map_native_dem_grid.h
+        src/map/data/map_native_dem_grid.cpp
         src/map/data/map_terrain_tile.h
         src/map/data/terrain_lod_metadata.h)
     add_library(AOWIS::RenderTerrainData ALIAS aowis-render-terrain-data)
@@ -512,6 +515,10 @@ if(AOWIS_RENDER_BUILD_TERRAIN_DATA)
     target_link_libraries(aowis-render-terrain-data PUBLIC Qt6::Core)
 
     if(AOWIS_RENDER_BUILD_GEOMETRY_TESTS)
+        add_executable(aowis-render-native-dem-grid-tests tests/render_native_dem_grid_test.cpp)
+        target_link_libraries(aowis-render-native-dem-grid-tests PRIVATE AOWIS::RenderTerrainData)
+        add_test(NAME aowis-render-native-dem-grid COMMAND aowis-render-native-dem-grid-tests)
+        set_tests_properties(aowis-render-native-dem-grid PROPERTIES LABELS "aowis;integration")
         add_executable(aowis-render-terrain-data-tests tests/render_terrain_data_test.cpp)
         target_link_libraries(aowis-render-terrain-data-tests PRIVATE AOWIS::RenderTerrainData)
         add_test(NAME aowis-render-terrain-data COMMAND aowis-render-terrain-data-tests)
@@ -651,6 +658,9 @@ if(AOWIS_RENDER_BUILD_GLOBE_TERRAIN)
         src/map/render/map_globe_surface_preparation.h
         src/map/render/map_globe_surface_preparation.cpp
         src/map/render/map_terrain_mesh_scheduler.h
+        src/map/render/map_native_dem_mesh.h
+        src/map/render/map_globe_native_dem.h
+        src/map/render/map_globe_native_dem.cpp
         src/map/render/map_terrain_mesh_scheduler.cpp
         src/map/render/map_globe_terrain_navigation.h
         src/map/render/map_globe_terrain_navigation.cpp)
@@ -671,6 +681,15 @@ if(AOWIS_RENDER_BUILD_GLOBE_TERRAIN)
             AOWIS::RenderGlobeTerrain AOWIS::RenderGeometry)
     endif()
     if(AOWIS_RENDER_BUILD_GEOMETRY_TESTS)
+        add_executable(aowis-render-native-dem-mesh-tests tests/render_native_dem_mesh_test.cpp)
+        target_include_directories(aowis-render-native-dem-mesh-tests PRIVATE src)
+        target_compile_features(aowis-render-native-dem-mesh-tests PRIVATE cxx_std_20)
+        add_test(NAME aowis-render-native-dem-mesh COMMAND aowis-render-native-dem-mesh-tests)
+        set_tests_properties(aowis-render-native-dem-mesh PROPERTIES LABELS "aowis;integration")
+        add_executable(aowis-render-globe-native-dem-tests tests/render_globe_native_dem_test.cpp)
+        target_link_libraries(aowis-render-globe-native-dem-tests PRIVATE AOWIS::RenderGlobeTerrain)
+        add_test(NAME aowis-render-globe-native-dem COMMAND aowis-render-globe-native-dem-tests)
+        set_tests_properties(aowis-render-globe-native-dem PROPERTIES LABELS "aowis;integration")
         add_executable(aowis-render-globe-terrain-tests tests/render_globe_terrain_test.cpp)
         target_link_libraries(aowis-render-globe-terrain-tests PRIVATE AOWIS::RenderGlobeTerrain)
         add_test(NAME aowis-render-globe-terrain COMMAND aowis-render-globe-terrain-tests)
