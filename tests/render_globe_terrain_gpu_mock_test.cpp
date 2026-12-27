@@ -38,7 +38,8 @@ int main()
     bgfx::mock::reset();
     CHECK(gpu.initialize(&loadProgram, missing, polar));
     CHECK(gpu.ready());
-    CHECK(bgfx::mock::created_uniforms == 7);
+    CHECK(bgfx::mock::created_uniforms == 13);
+    CHECK(gpu.shadowReady());
     CHECK(bgfx::mock::created_textures == 2);
     CHECK(bgfx::mock::created_texture_bytes == 8);
     CHECK(gpu.missingTexture().idx != 0xffff);
@@ -73,18 +74,50 @@ int main()
     CHECK(bgfx::mock::submissions[3].program == heatmap.program.idx);
     CHECK(bgfx::mock::texture_calls == 4);
     CHECK(bgfx::mock::uniform_calls == 21);
+    // A shadowed tile, with or without the engineering heatmap, is
+    // submitted once and still writes the same terrain depth.
+    MapBgfxGlobeTerrainGpu::Shadow shadow;
+    shadow.atlas = {95};
+    const std::optional<MapGlobeVehicleShadowFrame> light =
+        MapGlobeVehicleShadowFrame::make({-0.5,0.5,0.70710678},{0,0,1});
+    CHECK(light);
+    shadow.sampling.setAnchor({100,200,300});
+    CHECK(shadow.sampling.append({0,0,0},*light,4.0,5.0,-24.0));
+    CHECK(gpu.drawTile(view, window, 20, 30, tile_indices, tile_texture, uv, frame, nullptr, &shadow));
+    CHECK(bgfx::mock::submissions.size() == 5);
+    const std::uint16_t shadowProgram = bgfx::mock::submissions.back().program;
+    CHECK(shadowProgram != bgfx::mock::submissions[1].program && shadowProgram != heatmap.program.idx);
+    CHECK((bgfx::mock::submissions.back().state & BGFX_STATE_WRITE_Z) != 0);
+    CHECK(bgfx::mock::submissions.back().indexed);
+    CHECK(bgfx::mock::texture_calls == 7);
+    CHECK(bgfx::mock::uniform_calls == 31);
+    CHECK(gpu.drawTile(view, window, 20, 30, tile_indices, tile_texture, uv, frame, &heatmap, &shadow));
+    CHECK(bgfx::mock::submissions.size() == 6);
+    CHECK(bgfx::mock::submissions.back().program == shadowProgram);
+    CHECK(bgfx::mock::texture_calls == 10);
+    CHECK(bgfx::mock::uniform_calls == 41);
+    CHECK(bgfx::mock::last_uniform_array_count == MapGlobeVehicleShadowSampling::VectorCount);
+    CHECK(bgfx::mock::texture_bindings[8].stage == 2 &&
+          bgfx::mock::texture_bindings[8].texture == shadow.atlas.idx);
+    CHECK(bgfx::mock::texture_bindings[9].stage == 1 &&
+          bgfx::mock::texture_bindings[9].texture == heatmap.texture.idx);
+    // A frame with no casters returns to the ordinary heatmap variant.
+    shadow.sampling.setAnchor({0,0,0});
+    CHECK(gpu.drawTile(view, window, 20, 30, tile_indices, tile_texture, uv, frame, &heatmap, &shadow));
+    CHECK(bgfx::mock::submissions.size() == 7);
+    CHECK(bgfx::mock::submissions.back().program == heatmap.program.idx);
     CHECK(!gpu.drawTile(view, window, 0, 0, tile_indices, tile_texture, uv, frame));
     CHECK(!gpu.drawCap(view, caps, cap_indices, 0, 0, frame));
     CHECK(!gpu.drawWireframe(view, wireframe, 0, frame));
-    CHECK(bgfx::mock::submissions.size() == 4);
+    CHECK(bgfx::mock::submissions.size() == 7);
 
     gpu.release();
     CHECK(!gpu.ready());
-    CHECK(bgfx::mock::destroyed_programs == 2);
-    CHECK(bgfx::mock::destroyed_uniforms == 7);
+    CHECK(bgfx::mock::destroyed_programs == 3);
+    CHECK(bgfx::mock::destroyed_uniforms == 13);
     CHECK(bgfx::mock::destroyed_textures == 2);
     gpu.release();
-    CHECK(bgfx::mock::destroyed_programs == 2);
+    CHECK(bgfx::mock::destroyed_programs == 3);
 
     bgfx::mock::reset();
     fail_shader = true;
@@ -100,6 +133,16 @@ int main()
     CHECK(bgfx::mock::destroyed_uniforms == 3);
     CHECK(bgfx::mock::destroyed_programs == 2);
     CHECK(bgfx::mock::destroyed_textures == 2);
+
+    bgfx::mock::reset();
+    bgfx::mock::fail_uniform_after = 8; // Only the optional shadow material fails.
+    CHECK(gpu.initialize(&loadProgram, missing, polar));
+    CHECK(gpu.ready() && !gpu.shadowReady());
+    CHECK(shadow.sampling.append({0,0,0},*light,4.0,5.0,-24.0));
+    CHECK(gpu.drawTile(view, window, 20, 30, tile_indices, tile_texture, uv, frame, &heatmap, &shadow));
+    CHECK(bgfx::mock::submissions.back().program == heatmap.program.idx);
+    gpu.release();
+    CHECK(bgfx::mock::created_uniforms == bgfx::mock::destroyed_uniforms);
 
     bgfx::mock::reset();
     bgfx::mock::fail_uniform_after = -1;

@@ -49,6 +49,21 @@ bool MapBgfxGlobeTerrainGpu::initialize(ProgramLoader load_program,
         this->release();
         return false;
     }
+    // Optional material: base terrain remains available even if these
+    // extra shader resources cannot be created on this device.
+    this->shadow_program = load_program("vs_globe_surface_shadow", "fs_globe_surface_shadow");
+    if (bgfx::isValid(this->shadow_program))
+    {
+        this->shadow_anchor = bgfx::createUniform("u_globe_shadow_anchor", bgfx::UniformType::Vec4);
+        this->shadow_casters = bgfx::createUniform("u_globe_shadow_casters",
+            bgfx::UniformType::Vec4, MapGlobeVehicleShadowSampling::VectorCount);
+        this->shadow_sampler = bgfx::createUniform("s_globe_shadow_atlas", bgfx::UniformType::Sampler);
+        this->shadow_heat_sampler = bgfx::createUniform("s_globe_shadow_heatmap", bgfx::UniformType::Sampler);
+        this->shadow_heat_rect = bgfx::createUniform("u_globe_shadow_heat_rect", bgfx::UniformType::Vec4);
+        this->shadow_heat_style = bgfx::createUniform("u_globe_shadow_heat_style", bgfx::UniformType::Vec4);
+        if (!shadowReady())
+            releaseShadow();
+    }
     return true;
 }
 
@@ -62,8 +77,28 @@ bool MapBgfxGlobeTerrainGpu::ready() const
         && bgfx::isValid(this->cap_texture);
 }
 
+bool MapBgfxGlobeTerrainGpu::shadowReady() const
+{
+    return bgfx::isValid(this->shadow_program) && bgfx::isValid(this->shadow_anchor)
+        && bgfx::isValid(this->shadow_casters) && bgfx::isValid(this->shadow_sampler)
+        && bgfx::isValid(this->shadow_heat_sampler) && bgfx::isValid(this->shadow_heat_rect)
+        && bgfx::isValid(this->shadow_heat_style);
+}
+
+void MapBgfxGlobeTerrainGpu::releaseShadow()
+{
+    destroyHandle(&this->shadow_heat_style);
+    destroyHandle(&this->shadow_heat_rect);
+    destroyHandle(&this->shadow_heat_sampler);
+    destroyHandle(&this->shadow_sampler);
+    destroyHandle(&this->shadow_casters);
+    destroyHandle(&this->shadow_anchor);
+    destroyHandle(&this->shadow_program);
+}
+
 void MapBgfxGlobeTerrainGpu::release()
 {
+    releaseShadow();
     destroyHandle(&this->missing_texture);
     destroyHandle(&this->cap_texture);
     destroyHandle(&this->tile_sampler);
@@ -109,7 +144,7 @@ bool MapBgfxGlobeTerrainGpu::drawTile(bgfx::ViewId view,
                                       std::uint32_t first_vertex, std::uint32_t vertex_count,
                                       bgfx::IndexBufferHandle indices,
                                       bgfx::TextureHandle imagery, const float *tile_rect,
-                                      const Frame &frame, const Heatmap *heatmap) const
+                                      const Frame &frame, const Heatmap *heatmap, const Shadow *shadow) const
 {
     if (!this->ready() || !bgfx::isValid(vertices) || !bgfx::isValid(indices)
         || !bgfx::isValid(imagery) || tile_rect == nullptr || vertex_count == 0)
@@ -125,7 +160,24 @@ bool MapBgfxGlobeTerrainGpu::drawTile(bgfx::ViewId view,
     bgfx::setTexture(0, this->tile_sampler, imagery, std::uint32_t(kTileSamplerFlags));
     bindSurface(frame, tile_rect);
     bgfx::setState(kSurfaceState);
-    if (heatmap != nullptr)
+    if (shadow != nullptr && shadowReady() && bgfx::isValid(shadow->atlas)
+        && shadow->sampling.count() > 0 && shadow->sampling.count() <= MapGlobeVehicleShadowAtlas::Slots)
+    {
+        // One indexed terrain draw, normal depth test AND depth write.
+        // Heatmap still composites after terrain shading and shadowing.
+        constexpr float noHeatmap[4] = {0,0,0,0};
+        bgfx::setUniform(this->shadow_anchor, shadow->sampling.anchor_count.data());
+        bgfx::setUniform(this->shadow_casters, shadow->sampling.casters.data(),
+                         MapGlobeVehicleShadowSampling::VectorCount);
+        bgfx::setTexture(2, this->shadow_sampler, shadow->atlas, std::uint32_t(kTileSamplerFlags));
+        bgfx::setTexture(1, this->shadow_heat_sampler,
+                         heatmap != nullptr ? heatmap->texture : this->missing_texture,
+                         std::uint32_t(kTileSamplerFlags));
+        bgfx::setUniform(this->shadow_heat_rect, heatmap != nullptr ? heatmap->tile_rect : kWholeTexture);
+        bgfx::setUniform(this->shadow_heat_style, heatmap != nullptr ? heatmap->style : noHeatmap);
+        bgfx::submit(view, this->shadow_program);
+    }
+    else if (heatmap != nullptr)
     {
         bgfx::setTexture(1, heatmap->sampler, heatmap->texture, std::uint32_t(kTileSamplerFlags));
         bgfx::setUniform(heatmap->tile_uniform, heatmap->tile_rect);

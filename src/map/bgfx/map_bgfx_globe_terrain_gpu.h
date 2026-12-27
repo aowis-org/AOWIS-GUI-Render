@@ -2,6 +2,7 @@
 #define MAP_BGFX_GLOBE_TERRAIN_GPU_H
 
 #include <bgfx/bgfx.h>
+#include "map/render/map_globe_vehicle_shadow.h"
 
 #include <array>
 #include <cstdint>
@@ -36,6 +37,12 @@ public:
         const float *style = nullptr;     // vec4
     };
 
+    struct Shadow
+    {
+        bgfx::TextureHandle atlas = BGFX_INVALID_HANDLE;
+        MapGlobeVehicleShadowSampling sampling;
+    };
+
     MapBgfxGlobeTerrainGpu() = default;
     MapBgfxGlobeTerrainGpu(const MapBgfxGlobeTerrainGpu &) = delete;
     MapBgfxGlobeTerrainGpu &operator=(const MapBgfxGlobeTerrainGpu &) = delete;
@@ -45,6 +52,7 @@ public:
                     const std::array<std::uint8_t, 4> &cap_rgba);
     void release();
     bool ready() const;
+    bool shadowReady() const;
     bgfx::TextureHandle missingTexture() const { return this->missing_texture; }
 
     bool drawCap(bgfx::ViewId view, bgfx::DynamicVertexBufferHandle vertices,
@@ -54,12 +62,20 @@ public:
                   std::uint32_t first_vertex, std::uint32_t vertex_count,
                   bgfx::IndexBufferHandle indices, bgfx::TextureHandle imagery,
                   const float *tile_rect, const Frame &frame,
-                  const Heatmap *heatmap = nullptr) const;
+                  const Heatmap *heatmap = nullptr, const Shadow *shadow = nullptr) const;
     bool drawWireframe(bgfx::ViewId view, bgfx::DynamicVertexBufferHandle vertices,
                        std::uint32_t vertex_count, const Frame &frame) const;
 
 private:
     void bindSurface(const Frame &frame, const float *tile_rect) const;
+    void releaseShadow();
+    bgfx::ProgramHandle shadow_program = BGFX_INVALID_HANDLE;
+    bgfx::UniformHandle shadow_anchor = BGFX_INVALID_HANDLE;
+    bgfx::UniformHandle shadow_casters = BGFX_INVALID_HANDLE;
+    bgfx::UniformHandle shadow_sampler = BGFX_INVALID_HANDLE;
+    bgfx::UniformHandle shadow_heat_sampler = BGFX_INVALID_HANDLE;
+    bgfx::UniformHandle shadow_heat_rect = BGFX_INVALID_HANDLE;
+    bgfx::UniformHandle shadow_heat_style = BGFX_INVALID_HANDLE;
 
     bgfx::ProgramHandle surface_program = BGFX_INVALID_HANDLE;
     bgfx::ProgramHandle wireframe_program = BGFX_INVALID_HANDLE;

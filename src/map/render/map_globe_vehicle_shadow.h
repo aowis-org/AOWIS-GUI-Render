@@ -45,67 +45,6 @@ struct MapGlobeVehicleShadowFrame
     }
 };
 
-// Clip real terrain triangles to the bounded shadow prism in light space.
-// One triangle clipped by six planes has at most nine vertices. No skirt
-// or invented ground plane is used; interpolation preserves its plane.
-struct MapGlobeVehicleShadowPolygon
-{
-    std::array<aowis::physics::Vector,12> points{};
-    std::size_t count = 0;
-};
-
-inline MapGlobeVehicleShadowPolygon mapGlobeVehicleShadowClip(
-    const std::array<aowis::physics::Vector,3> &triangle,
-    double radius, double nearSun, double farSun)
-{
-    using Vector = aowis::physics::Vector;
-    MapGlobeVehicleShadowPolygon polygon;
-    if (!std::isfinite(radius) || radius <= 0 ||
-        !std::isfinite(nearSun) || !std::isfinite(farSun) || farSun >= nearSun)
-        return polygon;
-    for (Vector p : triangle)
-        if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z))
-            return polygon;
-    const auto component = [](Vector p,int axis) {
-        return axis == 0 ? p.x : (axis == 1 ? p.y : p.z);
-    };
-    const std::array<double,3> low{-radius,-radius,farSun}, high{radius,radius,nearSun};
-    // Cheap reject for the great majority of retained triangles.
-    for (int axis=0;axis<3;++axis) {
-        const double a = component(triangle[0],axis), b = component(triangle[1],axis), c = component(triangle[2],axis);
-        if (std::min({a,b,c}) > high[axis] || std::max({a,b,c}) < low[axis])
-            return polygon;
-    }
-    std::copy(triangle.begin(),triangle.end(),polygon.points.begin());
-    polygon.count = 3;
-    for (int axis=0;axis<3;++axis) {
-        for (bool upper : {false,true}) {
-            if (polygon.count == 0) return polygon;
-            MapGlobeVehicleShadowPolygon clipped;
-            const double plane = upper ? high[axis] : low[axis];
-            const auto signedDistance = [&](Vector p) {
-                return upper ? plane-component(p,axis) : component(p,axis)-plane;
-            };
-            Vector previous = polygon.points[polygon.count-1];
-            double d0 = signedDistance(previous);
-            for (std::size_t i=0;i<polygon.count;++i) {
-                const Vector current = polygon.points[i];
-                const double d1 = signedDistance(current);
-                if ((d0 > 0 && d1 < 0) || (d0 < 0 && d1 > 0)) {
-                    const double t = d0/(d0-d1);
-                    clipped.points[clipped.count++] = {std::lerp(previous.x,current.x,t),
-                        std::lerp(previous.y,current.y,t),std::lerp(previous.z,current.z,t)};
-                }
-                if (d1 >= 0) clipped.points[clipped.count++] = current;
-                previous = current;
-                d0 = d1;
-            }
-            polygon = clipped;
-        }
-    }
-    return polygon;
-}
-
 // Cell layout is expressed in texture UV coordinates, not in framebuffer
 // row coordinates. The caster clip matrix uses the same mapping with an
 // origin flip on renderers whose render-target textures start at the top.
@@ -114,7 +53,7 @@ struct MapGlobeVehicleShadowAtlas
     static constexpr int Columns = 4;
     static constexpr int Rows = 2;
     static constexpr int Slots = Columns*Rows;
-    static constexpr int CellSize = 128;
+    static constexpr int CellSize = 256;
     static constexpr int Width = Columns*CellSize;
     static constexpr int Height = Rows*CellSize;
     static std::array<double,2> uv(int slot,double x,double y,double radius) {
@@ -124,6 +63,58 @@ struct MapGlobeVehicleShadowAtlas
     static std::array<double,2> clip(int slot,double x,double y,double radius,bool bottomLeft) {
         const auto tex = uv(slot,x,y,radius);
         return {2*tex[0]-1,(bottomLeft ? 1.0 : -1.0)*(2*tex[1]-1)};
+    }
+};
+
+// Shader parameters in metres relative to a shared nearby caster anchor.
+// The anchor itself is relative to the sticky terrain origin. ECEF origin
+// subtraction is performed in double BEFORE the values are narrowed.
+struct MapGlobeVehicleShadowSampling
+{
+    using Vector = aowis::physics::Vector;
+    using Atlas = MapGlobeVehicleShadowAtlas;
+    static constexpr int VectorsPerCaster = 4;
+    static constexpr int VectorCount = Atlas::Slots*VectorsPerCaster;
+    // xyz: anchor relative to the terrain origin; w: populated caster count.
+    std::array<float,4> anchor_count{};
+    std::array<std::array<float,4>,VectorCount> casters{};
+
+    int count() const { return static_cast<int>(this->anchor_count[3]); }
+    void setAnchor(Vector relative) {
+        this->anchor_count = {float(relative.x),float(relative.y),float(relative.z),0};
+    }
+    bool append(Vector relative, const MapGlobeVehicleShadowFrame &light,
+                double radius, double nearSun, double farSun) {
+        const int slot = count();
+        if (slot < 0 || slot >= Atlas::Slots || !(radius > 0) || !(nearSun > farSun) ||
+            !std::isfinite(radius) || !std::isfinite(nearSun) || !std::isfinite(farSun))
+            return false;
+        const int base = slot*VectorsPerCaster;
+        this->casters[base] = {float(relative.x),float(relative.y),float(relative.z),float(radius)};
+        this->casters[base+1] = {float(light.right.x),float(light.right.y),float(light.right.z),float(nearSun)};
+        this->casters[base+2] = {float(light.up.x),float(light.up.y),float(light.up.z),float(farSun)};
+        this->casters[base+3] = {float(light.sun.x),float(light.sun.y),float(light.sun.z),0};
+        this->anchor_count[3] = float(slot+1);
+        return true;
+    }
+
+    // CPU reference of the fragment shader mapping for regression tests.
+    std::optional<std::array<double,2>> sampleUv(int slot, Vector position) const {
+        if (slot < 0 || slot >= count()) return std::nullopt;
+        const int base = slot*VectorsPerCaster;
+        const std::array<float,4> &o = this->casters[base];
+        const std::array<float,4> &r = this->casters[base+1];
+        const std::array<float,4> &u = this->casters[base+2];
+        const std::array<float,4> &s = this->casters[base+3];
+        const Vector v{position.x-this->anchor_count[0]-o[0],
+                       position.y-this->anchor_count[1]-o[1],
+                       position.z-this->anchor_count[2]-o[2]};
+        const double x = v.x*r[0]+v.y*r[1]+v.z*r[2];
+        const double y = v.x*u[0]+v.y*u[1]+v.z*u[2];
+        const double z = v.x*s[0]+v.y*s[1]+v.z*s[2];
+        if (std::abs(x)>o[3] || std::abs(y)>o[3] || z>r[3] || z<u[3])
+            return std::nullopt;
+        return Atlas::uv(slot,x,y,o[3]);
     }
 };
 

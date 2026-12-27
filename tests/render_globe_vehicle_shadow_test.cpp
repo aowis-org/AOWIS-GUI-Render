@@ -34,24 +34,37 @@ int main()
     CHECK(!Frame::make({0,0,-1},{0,0,1}));
     CHECK(!Frame::make({1,0,0},{0,0,1}));
 
-    // A very large DEM triangle over a steep slope still receives a
-    // small, correctly clipped shadow; all clipped vertices stay on it.
-    const std::array<Vector,3> slope{{{-40,-30,-24},{40,-30,16},{0,50,12}}};
-    const auto normal = Frame::cross({80,0,40},{40,80,36});
-    const auto clipped = mapGlobeVehicleShadowClip(slope,3,7,-24);
-    CHECK(clipped.count>=3 && clipped.count<=9);
-    for (std::size_t i=0;i<clipped.count;++i)
-    {
-        const Vector p=clipped.points[i];
-        CHECK(std::abs(p.x)<=3+1e-8 && std::abs(p.y)<=3+1e-8 && p.z>=-24-1e-8 && p.z<=7+1e-8);
-        CHECK(std::abs(Frame::dot(normal,{p.x-slope[0].x,p.y-slope[0].y,p.z-slope[0].z}))<1e-6);
-    }
-    CHECK(mapGlobeVehicleShadowClip({{{4,-1,0},{5,1,0},{6,0,0}}},3,7,-24).count==0);
-    CHECK(mapGlobeVehicleShadowClip({{{0,0,9},{1,0,9},{0,1,10}}},3,7,-24).count==0);
-    CHECK(mapGlobeVehicleShadowClip({{{0,0,-25},{1,0,-25},{0,1,-26}}},3,7,-24).count==0);
-    CHECK(mapGlobeVehicleShadowClip({{{0,0,0},{1,0,0},{0,1,0}}},3,7,-24).count==3);
-    CHECK(mapGlobeVehicleShadowClip(slope,0,7,-24).count==0);
-    CHECK(mapGlobeVehicleShadowClip({{{-3,-3,-24},{3,-3,-24},{3,3,7}}},3,7,-24).count==3);
+    using Sampling = MapGlobeVehicleShadowSampling;
+    Sampling sampling;
+    // The Earth radius never enters the GPU. Origin rebases alter only
+    // the local anchor, not the sampled shadow position.
+    const Vector earth{6378137.0,1000000.0,1000000.0};
+    const Vector caster{earth.x+123.4,earth.y-20.2,earth.z+4.0};
+    const Vector localGround{caster.x+ground.x, caster.y+ground.y, caster.z+ground.z};
+    const auto subtract = [](Vector a,Vector b) { return Vector{a.x-b.x,a.y-b.y,a.z-b.z}; };
+    sampling.setAnchor(subtract(caster,earth));
+    CHECK(sampling.append({0,0,0},*light,3,7,-24));
+    const auto roofUv = sampling.sampleUv(0,subtract({caster.x,caster.y,caster.z+2.0},earth));
+    const auto groundUv = sampling.sampleUv(0,subtract(localGround,earth));
+    CHECK(roofUv && groundUv);
+    CHECK(std::abs((*roofUv)[0]-(*groundUv)[0])<1e-6);
+    CHECK(std::abs((*roofUv)[1]-(*groundUv)[1])<1e-6);
+    CHECK(!sampling.sampleUv(0,subtract({caster.x+100,caster.y,caster.z},earth)));
+    const Vector closerOrigin{earth.x+120.0,earth.y-21.0,earth.z+2.0};
+    sampling.setAnchor(subtract(caster,closerOrigin));
+    CHECK(sampling.append({0,0,0},*light,3,7,-24));
+    const auto rebasedUv = sampling.sampleUv(0,subtract(localGround,closerOrigin));
+    CHECK(rebasedUv && std::abs((*rebasedUv)[0]-(*groundUv)[0])<1e-6
+        && std::abs((*rebasedUv)[1]-(*groundUv)[1])<1e-6);
+    const Vector above = light->unproject({0,0,8});
+    const Vector below = light->unproject({0,0,-25});
+    CHECK(!sampling.sampleUv(0,subtract({caster.x+above.x,caster.y+above.y,caster.z+above.z},closerOrigin)));
+    CHECK(!sampling.sampleUv(0,subtract({caster.x+below.x,caster.y+below.y,caster.z+below.z},closerOrigin)));
+    for (int i=1;i<Atlas::Slots;++i)
+        CHECK(sampling.append({double(i)*30.0,0,0},*light,3,7,-24));
+    CHECK(!sampling.append({0,0,0},*light,3,7,-24));
+    CHECK(sampling.count()==Atlas::Slots);
+    CHECK(!sampling.sampleUv(Atlas::Slots,{0,0,0}));
 
     // Every atlas cell maps identically between the render-target caster
     // and the terrain texture sampler on either framebuffer origin.
@@ -75,25 +88,26 @@ int main()
     std::sort(sorted.begin(),sorted.end());
     for (std::size_t i=0;i<sorted.size();++i) CHECK(sorted[i]==17+i);
 
-    // Fuzz clipping over large terrain triangles including the prism's
-    // boundaries. Check the bound and original plane under UBSan.
+    // Stress direct terrain sampling, including 50 km sticky render
+    // origins. Camera/view matrices are not part of this mapping.
     std::mt19937 rng(12345);
-    std::uniform_real_distribution<double> coordinate(-80,80);
+    std::uniform_real_distribution<double> drift(-50000,50000);
+    std::uniform_real_distribution<double> inside(-2.8,2.8);
     for (int i=0;i<20000;++i) {
-        std::array<Vector,3> triangle;
-        for (Vector &v : triangle) v={coordinate(rng),coordinate(rng),coordinate(rng)};
-        const auto poly=mapGlobeVehicleShadowClip(triangle,3,7,-24);
-        CHECK(poly.count<=9);
-        const Vector v0=triangle[0],v1=triangle[1],v2=triangle[2];
-        const Vector n=Frame::cross({v1.x-v0.x,v1.y-v0.y,v1.z-v0.z},
-                                    {v2.x-v0.x,v2.y-v0.y,v2.z-v0.z});
-        for (std::size_t j=0;j<poly.count;++j) {
-            const Vector p=poly.points[j];
-            CHECK(std::abs(p.x)<=3+1e-8 && std::abs(p.y)<=3+1e-8 &&
-                p.z>=-24-1e-8 && p.z<=7+1e-8);
-            CHECK(std::abs(Frame::dot(n,{p.x-v0.x,p.y-v0.y,p.z-v0.z}))<1e-6);
-        }
+        const Vector anchor{drift(rng),drift(rng),drift(rng)};
+        const Vector p{inside(rng),inside(rng),inside(rng)-5};
+        const Vector world = light->unproject(p);
+        Sampling instance;
+        instance.setAnchor(anchor);
+        CHECK(instance.append({0,0,0},*light,3,7,-24));
+        // Emulate float terrain vertex input and GPU-side subtraction.
+        const Vector position{float(anchor.x+world.x),float(anchor.y+world.y),float(anchor.z+world.z)};
+        const auto actual = instance.sampleUv(0,position);
+        const auto expected = Atlas::uv(0,p.x,p.y,3);
+        CHECK(actual);
+        CHECK(std::abs((*actual)[0]-expected[0])*Atlas::Width < 0.5);
+        CHECK(std::abs((*actual)[1]-expected[1])*Atlas::Height < 0.5);
     }
-    std::cout << "20,000 clipped terrain triangles; light frame, atlas and view order passed\n";
+    std::cout << "20,000 local shadow samples; origin rebases, atlas and view order passed\n";
     return EXIT_SUCCESS;
 }

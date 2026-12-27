@@ -35,7 +35,8 @@ set(AOWIS_BGFX_SHADER_NAMES
     vs_imagery_2d fs_imagery_2d
     fs_heatmap_2d
     vs_hud fs_hud fs_label_sdf
-    vs_globe_surface fs_globe_surface vs_globe_wireframe fs_globe_wireframe
+    vs_globe_surface fs_globe_surface vs_globe_surface_shadow fs_globe_surface_shadow
+    vs_globe_wireframe fs_globe_wireframe
     vs_globe_link fs_globe_link fs_globe_link_xray vs_globe_flow
     vs_globe_node fs_globe_node vs_globe_junction fs_globe_junction fs_globe_junction_xray
     vs_globe_icon fs_globe_icon vs_globe_model fs_globe_model
@@ -48,6 +49,8 @@ set(AOWIS_BGFX_SHADER_VARYINGS_vs_globe_surface varying_globe.def.sc)
 set(AOWIS_BGFX_SHADER_VARYINGS_fs_globe_surface varying_globe.def.sc)
 set(AOWIS_BGFX_SHADER_VARYINGS_vs_globe_wireframe varying_globe.def.sc)
 set(AOWIS_BGFX_SHADER_VARYINGS_fs_globe_wireframe varying_globe.def.sc)
+set(AOWIS_BGFX_SHADER_VARYINGS_vs_globe_surface_shadow varying_globe_shadow.def.sc)
+set(AOWIS_BGFX_SHADER_VARYINGS_fs_globe_surface_shadow varying_globe_shadow.def.sc)
 set(AOWIS_BGFX_SHADER_VARYINGS_vs_globe_surface_heatmap varying_globe.def.sc)
 set(AOWIS_BGFX_SHADER_VARYINGS_fs_globe_surface_heatmap varying_globe.def.sc)
 # The globe heatmap bake into atlas cells (map_bgfx_globe_surface.h).
@@ -95,6 +98,7 @@ endforeach()
 list(APPEND AOWIS_BGFX_SHADER_INPUTS
     "${AOWIS_BGFX_SHADER_DIR}/varying.def.sc"
     "${AOWIS_BGFX_SHADER_DIR}/varying_globe.def.sc"
+    "${AOWIS_BGFX_SHADER_DIR}/varying_globe_shadow.def.sc"
     "${AOWIS_BGFX_SHADER_DIR}/varying_globe_network.def.sc"
     "${AOWIS_BGFX_SHADER_DIR}/varying_globe_heatmap.def.sc"
     "${AOWIS_BGFX_SHADER_DIR}/globe_network.sh"

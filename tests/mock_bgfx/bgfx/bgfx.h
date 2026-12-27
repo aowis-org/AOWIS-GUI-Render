@@ -92,7 +92,10 @@ inline unsigned int uniform_calls = 0;
 // Opt-in only: other tests pass uniforms of different sizes.
 inline std::uint16_t capture_matrix_uniform = 0xffff;
 inline std::vector<std::array<float, 16>> captured_matrices;
+struct TextureBinding { std::uint8_t stage; std::uint16_t texture; };
+inline std::vector<TextureBinding> texture_bindings;
 inline unsigned int texture_calls = 0;
+inline std::uint16_t last_uniform_array_count = 0;
 inline unsigned int index_calls = 0;
 inline unsigned int created_vertex_buffers = 0;
 inline unsigned int created_static_vertex_buffers = 0;
@@ -145,6 +148,8 @@ inline void reset()
     capture_matrix_uniform = 0xffff;
     captured_matrices.clear();
     texture_calls = 0;
+    texture_bindings.clear();
+    last_uniform_array_count = 0;
     index_calls = 0;
     created_vertex_buffers = 0;
     created_static_vertex_buffers = 0;
@@ -289,7 +294,7 @@ inline void update(DynamicIndexBufferHandle handle, std::uint32_t first, const M
     mock::uploaded_bytes += static_cast<unsigned int>(memory->bytes.size());
     delete memory;
 }
-inline UniformHandle createUniform(const char *, UniformType::Enum)
+inline UniformHandle createUniform(const char *, UniformType::Enum, std::uint16_t = 1)
 {
     if (mock::fail_uniform_after >= 0
         && mock::created_uniforms >= static_cast<unsigned int>(mock::fail_uniform_after))
@@ -344,10 +349,11 @@ inline void setIndexBuffer(DynamicIndexBufferHandle, std::uint32_t, std::uint32_
 // Raw pointer payloads are captured only for the explicitly selected
 // matrix handle. For array arguments, preserve the compile-time size so
 // a Vec4 (e.g. the vehicle light) can never be read as a 16-float matrix.
-inline void setUniform(UniformHandle handle, const void *value)
+inline void setUniform(UniformHandle handle, const void *value, std::uint16_t count = 1)
 {
     ++mock::uniform_calls;
-    if (isValid(handle) && handle.idx == mock::capture_matrix_uniform && value) {
+    if (count > 1) mock::last_uniform_array_count = count;
+    if (count == 1 && isValid(handle) && handle.idx == mock::capture_matrix_uniform && value) {
         std::array<float,16> matrix;
         std::memcpy(matrix.data(), value, sizeof(matrix));
         mock::captured_matrices.push_back(matrix);
@@ -361,7 +367,11 @@ inline void setUniform(UniformHandle handle, const float (&value)[Count])
     else
         ++mock::uniform_calls;
 }
-inline void setTexture(std::uint8_t, UniformHandle, TextureHandle, std::uint32_t = 0xffffffffu) { ++mock::texture_calls; }
+inline void setTexture(std::uint8_t stage, UniformHandle, TextureHandle texture, std::uint32_t = 0xffffffffu)
+{
+    ++mock::texture_calls;
+    mock::texture_bindings.push_back({stage, texture.idx});
+}
 inline void setState(std::uint64_t state) { mock::current_state = state; }
 inline void submit(ViewId, ProgramHandle program)
 {

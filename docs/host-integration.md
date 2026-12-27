@@ -195,20 +195,28 @@ rejected input is not queued for a later body.
 
 In globe mode, nearby SHERP vehicles cast a translucent silhouette onto the
 rendered terrain using the same northwest, 45-degree light direction as
-hillshade and vehicle lighting. The silhouette is rasterized from the opaque
-chassis and articulated wheel meshes into an optional 512 × 256 render
-target; no extra shader family or host integration is required. Receivers
-are clipped from the actual successfully submitted terrain triangles,
-excluding tile skirts. The pass does not relight the globe or affect the
-2D minimap, collision geometry or vehicle physics.
+hillshade and vehicle lighting. The opaque chassis and articulated wheel
+meshes are rasterized into an optional 1024 × 512 silhouette atlas. The
+terrain material samples that atlas in light space in its normal indexed
+draw, like heatmap compositing. There is no separate terrain receiver mesh,
+depth bias or coplanar depth test. The atlas and heatmap bakes execute before
+the main terrain view. Shadows attenuate the hillshaded imagery, and the
+engineering heatmap retains its independent colour and opacity on top.
 
-The atlas supports the eight closest vehicles within 250 m of the eye,
-with receiver search limited to 24 m down-light from each vehicle. Blended
-glass is omitted. This is a local projected silhouette, not a fully
-depth-compared shadow map: it does not calculate vehicle self-shadowing
-or shadows on other objects, and steep terrain intersecting the caster
-may produce an approximation. If GPU resources or the local receiver
-budget are unavailable, the vehicle remains visible without its shadow.
+Coordinates are derived from double-precision ECEF differences, then kept
+local to a nearby caster in the GPU. The atlas supports the eight closest
+vehicles within 250 m of the eye, with projection bounded to 24 m down-light
+from each vehicle. Blended glass is omitted. This is a local projected
+silhouette, not a fully depth-compared shadow map: it does not calculate
+vehicle self-shadowing or shadows on other objects, and steep terrain
+intersecting the caster may produce an approximation. The base terrain
+remains available if the optional shadow material cannot initialize.
+The 2D minimap, collision geometry and vehicle physics are unchanged.
+
+The shadow material is an additional shader pair. Regenerate and commit
+the embedded shader binaries using the standard native shader-tools build
+(`-DAOWIS_BGFX_SHADER_TOOLS=ON`, target `aowis-bgfx-shaders`) when changing
+its source, as for the other globe shader families.
 
 ### SHERP chase-camera diagnostics
 

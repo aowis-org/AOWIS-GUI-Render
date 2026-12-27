@@ -4,10 +4,11 @@
 #include "map/bgfx/map_bgfx_globe_gpu.h"
 #include "map/bgfx/map_bgfx_globe_vehicle_gpu.h"
 #include "geo/geo_wgs84_ellipsoid.h"
+#include "map/bgfx/map_bgfx_globe_terrain_gpu.h"
 #include <span>
 
 class MapGlobeCamera;
-class MapGlobeSurfacePreparation;
+struct MapGlobeSurfaceTile;
 
 // Frame-local model transforms, shared by the visible model and shadow.
 struct MapBgfxGlobeVehicleDrawPose
@@ -19,9 +20,19 @@ struct MapBgfxGlobeVehicleDrawPose
     const aowis::physics::VehicleWheelStates *wheels = nullptr;
 };
 
-// Optional silhouette atlas. No new shader binaries are required: render
-// the existing articulated model into black alpha masks, then sample those
-// masks on clipped copies of the actual retained terrain triangles.
+// Information shared with the main terrain pass. Regions are just a
+// conservative tile filter; the shader tests the actual terrain point.
+struct MapBgfxGlobeVehicleShadowFrame
+{
+    struct Region { double longitude = 0, latitude = 0, reach_m = 0; };
+    MapBgfxGlobeTerrainGpu::Shadow shadow;
+    std::array<Region,MapGlobeVehicleShadowAtlas::Slots> regions{};
+    unsigned draw_calls = 0;
+    bool affectsTile(const MapGlobeSurfaceTile &tile) const;
+};
+
+// Optional silhouette atlas, sampled by the terrain material itself.
+// No second terrain draw, terrain decal or depth bias.
 class MapBgfxGlobeVehicleShadowGpu final
 {
 public:
@@ -30,13 +41,10 @@ public:
     MapBgfxGlobeVehicleShadowGpu(const MapBgfxGlobeVehicleShadowGpu &) = delete;
     MapBgfxGlobeVehicleShadowGpu &operator=(const MapBgfxGlobeVehicleShadowGpu &) = delete;
     void release();
-    // The mask view must execute BEFORE the main view. The main-view
-    // receiver draws are submitted after terrain and before network/vehicle.
-    unsigned draw(bgfx::ViewId maskView, bgfx::ViewId mainView,
+    // Mask view executes before the terrain's main view.
+    MapBgfxGlobeVehicleShadowFrame bake(bgfx::ViewId maskView,
         const MapBgfxGlobeGpu::Input &resources, const MapBgfxGlobeVehicleGpu &vehicle,
         const MapGlobeVehicleBounds &bounds, const MapGlobeCamera &camera,
-        const MapGlobeSurfacePreparation &surface,
-        std::span<const qsizetype> drawnTiles,
         std::span<const MapBgfxGlobeVehicleDrawPose> poses);
 
 private:
@@ -44,7 +52,6 @@ private:
     bgfx::TextureHandle atlas = BGFX_INVALID_HANDLE;
     bgfx::TextureHandle caster_pixel = BGFX_INVALID_HANDLE;
     bgfx::FrameBufferHandle frame_buffer = BGFX_INVALID_HANDLE;
-    bgfx::VertexLayout layout;
     bool attempted = false;
 };
 

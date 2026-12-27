@@ -2130,27 +2130,6 @@ void MapBgfxMapView::renderGlobe(const QSizeF &logical, bool camera_moving)
     inputs.heatmap_opacity = this->distribution_network_visible
         && this->symbology.visual_heatmap != VisualHeatmap::None
         ? double(this->symbology.heatmap_opacity) / 100.0 : 0.0;
-    inputs.collect_shadow_receivers = !this->vehicles.isEmpty();
-    const MapBgfxGlobeSurface::FrameResult result =
-        this->globe_surface->render(this->map_view_id, this->globe_camera, &this->imagery_gpu, inputs);
-    // The atlas' frame (LRU, budget trim) advances in either mode.
-    this->imagery_gpu.endFrame();
-    this->globe_pending = result.pending;
-    // The surface has resolved its final CPU topology (including fallback).
-    // Only walking sessions retain collision terrain. The next navigation
-    // tick can advance the character once this coverage is complete.
-    const std::optional<MapGlobeEyePose> &walking_pose = this->map_model->globeEyePose();
-    if (walking_pose && walking_pose->ground_walk)
-    {
-        const bool collision_pending = this->terrain_physics.sync(
-            this->globe_surface->preparation(), *walking_pose);
-        this->globe_pending = this->globe_pending || collision_pending;
-        if (collision_pending)
-            requestRedraw();
-    }
-    else
-        this->terrain_physics.reset();
-    this->imagery_quad_count = result.tiles_drawn;
     std::vector<MapBgfxGlobeVehicleDrawPose> vehicle_poses;
     MapBgfxGlobeGpu::Input vehicle_resources;
     if (!this->vehicles.isEmpty() && this->globe_network_ready)
@@ -2222,24 +2201,45 @@ void MapBgfxMapView::renderGlobe(const QSizeF &logical, bool camera_moving)
             }
         }
     }
-    if (this->globe_surface->mapVisible() && this->vehicle_bounds && !result.shadow_receiver_tiles.isEmpty() &&
-        !vehicle_poses.empty())
+    // Bake before submitting terrain. Terrain samples this atlas in its
+    // normal material, independently of the engineering heatmap.
+    MapBgfxGlobeVehicleShadowFrame shadows;
+    if (this->globe_surface->mapVisible() && this->globe_surface->vehicleShadowsReady()
+        && this->vehicle_bounds && !vehicle_poses.empty())
     {
-        const unsigned shadow_draws = this->vehicle_shadow_gpu.draw(this->vehicle_shadow_view_id,
-            this->map_view_id,vehicle_resources,this->vehicle_gpu,*this->vehicle_bounds,this->globe_camera,
-            this->globe_surface->preparation(),
-            std::span(result.shadow_receiver_tiles.constData(),std::size_t(result.shadow_receiver_tiles.size())),
-            vehicle_poses);
-        if (shadow_draws > 0)
-        {
-            // The heatmap's order covers only its own views + main. Replace
-            // the complete reserved range to run both offscreen bakes before
-            // main; keep the minimap last even on a reused device.
-            const std::array<bgfx::ViewId,kMapBgfxViewCount> order = mapGlobeVehicleShadowViewOrder<MapBgfxGlobeSurface::HeatmapPageCount>(
-                this->map_view_id);
-            bgfx::setViewOrder(this->map_view_id,kMapBgfxViewCount,order.data());
-            this->network_frame_stats.draw_calls += shadow_draws;
-        }
+        shadows = this->vehicle_shadow_gpu.bake(this->vehicle_shadow_view_id,
+            vehicle_resources,this->vehicle_gpu,*this->vehicle_bounds,this->globe_camera,vehicle_poses);
+        if (shadows.draw_calls>0)
+            inputs.vehicle_shadows = &shadows;
+    }
+    const MapBgfxGlobeSurface::FrameResult result =
+        this->globe_surface->render(this->map_view_id, this->globe_camera, &this->imagery_gpu, inputs);
+    // The atlas' frame (LRU, budget trim) advances in either mode.
+    this->imagery_gpu.endFrame();
+    this->globe_pending = result.pending;
+    // The surface has resolved its final CPU topology (including fallback).
+    // Only walking sessions retain collision terrain. The next navigation
+    // tick can advance the character once this coverage is complete.
+    const std::optional<MapGlobeEyePose> &walking_pose = this->map_model->globeEyePose();
+    if (walking_pose && walking_pose->ground_walk)
+    {
+        const bool collision_pending = this->terrain_physics.sync(
+            this->globe_surface->preparation(), *walking_pose);
+        this->globe_pending = this->globe_pending || collision_pending;
+        if (collision_pending)
+            requestRedraw();
+    }
+    else
+        this->terrain_physics.reset();
+    this->imagery_quad_count = result.tiles_drawn;
+    if (shadows.draw_calls>0)
+    {
+        // The surface orders its existing heatmap bakes before main.
+        // Include our silhouette atlas in that same reserved view range.
+        const std::array<bgfx::ViewId,kMapBgfxViewCount> order =
+            mapGlobeVehicleShadowViewOrder<MapBgfxGlobeSurface::HeatmapPageCount>(this->map_view_id);
+        bgfx::setViewOrder(this->map_view_id,kMapBgfxViewCount,order.data());
+        this->network_frame_stats.draw_calls += shadows.draw_calls;
     }
     // The network on top of the terrain, in the same view (its depth
     // tests run against the terrain's depth).

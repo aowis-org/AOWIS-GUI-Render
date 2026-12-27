@@ -1,4 +1,5 @@
 #include "map/bgfx/map_bgfx_globe_surface.h"
+#include "map/bgfx/map_bgfx_globe_vehicle_shadow_gpu.h"
 #include "map/render/map_render_diagnostics.h"
 #include "map/render/map_globe_tile_topology.h"
 
@@ -76,6 +77,8 @@ bool MapBgfxGlobeSurface::initialize()
          std::uint8_t(GlobeMissingTileColor.blue()), std::uint8_t(255)},
         {std::uint8_t(GlobePolarCapColor.red()), std::uint8_t(GlobePolarCapColor.green()),
          std::uint8_t(GlobePolarCapColor.blue()), std::uint8_t(255)});
+    if (!this->terrain_gpu.shadowReady())
+        qWarning() << "bgfx globe vehicle shadows unavailable";
     // Both optional overlays are owned by Render. Failure retains the
     // previous plain-terrain fallback behavior.
     if (!this->heatmap_gpu.initialize(&MapBgfxBackend::loadProgram))
@@ -634,15 +637,16 @@ MapBgfxGlobeSurface::FrameResult MapBgfxGlobeSurface::render(
                     if (bgfx::isValid(heatmap.program))
                         overlay = &heatmap;
                 }
+                const MapBgfxGlobeTerrainGpu::Shadow *shadow = nullptr;
+                if (inputs.vehicle_shadows != nullptr && inputs.vehicle_shadows->affectsTile(tile))
+                    shadow = &inputs.vehicle_shadows->shadow;
                 if (this->terrain_gpu.drawTile(view, this->terrain_buffers.window(),
                                                std::uint32_t(tile.first_vertex),
                                                std::uint32_t(tile.vertex_count),
                                                tile_indices, state.texture,
-                                               state.uniform, gpu_frame, overlay))
+                                               state.uniform, gpu_frame, overlay, shadow))
                 {
                     ++result.tiles_drawn;
-                    if (inputs.collect_shadow_receivers)
-                        result.shadow_receiver_tiles.append(index);
                     if (diagnostics)
                     {
                         submitted_triangles += quint64(tile.index_count / 3);
