@@ -74,6 +74,10 @@ int main(int argc, char **argv)
         for (const auto &wheel : wheels) CHECK(wheel.grounded);
 
         CHECK(world.setVehicleDriveInput(vehicle,input));
+        VehicleDriveState drive;
+        CHECK(world.vehicleDriveState(vehicle,drive));
+        CHECK(sameVehicleDrive(drive.requested,*vehicleTrackedDrive(input)));
+        CHECK(sameVehicleDrive(drive.applied,drive.requested));
         BodyState after;
         double yaw = 0;
         double peakYaw = 0;
@@ -102,13 +106,25 @@ int main(int argc, char **argv)
             // remove the differential immediately and settle existing yaw.
             CHECK(world.setVehicleDriveInput(vehicle,{1,1}));
             double releaseYaw = 0;
+            float peakRecoveryBrake = 0;
+            float minimumRecoveryThrottle = 1;
             for (int i=0; i<120; ++i) {
                 CHECK(world.advance(dt));
                 CHECK(world.bodyState(vehicle,after));
+                CHECK(world.vehicleDriveState(vehicle,drive));
+                CHECK(drive.requested.throttle == 1 && drive.requested.brake == 0);
+                CHECK(drive.applied.leftRatio == 1 && drive.applied.rightRatio == 1);
+                CHECK(drive.applied.brake == 0 || drive.applied.throttle == 0);
+                peakRecoveryBrake = std::max(peakRecoveryBrake,drive.applied.brake);
+                minimumRecoveryThrottle = std::min(minimumRecoveryThrottle,drive.applied.throttle);
                 releaseYaw += std::abs(after.angularVelocity.y) * dt;
             }
             std::cerr << "Steering release yaw travel " << releaseYaw
-                      << " final yaw rate " << after.angularVelocity.y << " rad/s\n";
+                      << " final yaw rate " << after.angularVelocity.y
+                      << " rad/s; peak recovery brake " << peakRecoveryBrake
+                      << ", minimum throttle " << minimumRecoveryThrottle
+                      << ", final throttle " << drive.applied.throttle
+                      << ", final brake " << drive.applied.brake << '\n';
             CHECK(releaseYaw < 1.5);
             CHECK(std::abs(after.angularVelocity.y) < 0.3);
             CHECK(world.vehicleWheelStates(vehicle,wheels));
@@ -118,11 +134,15 @@ int main(int argc, char **argv)
         CHECK(std::abs(wheels[1].angularVelocity-wheels[3].angularVelocity) < 0.25);
 
         world.parkVehicles();
+        CHECK(world.vehicleDriveState(vehicle,drive));
+        CHECK(drive.requested.brake == 1 && drive.applied.brake == 1);
+        CHECK(drive.applied.throttle == 0);
         for (int i=0; i<240; ++i) CHECK(world.advance(dt));
         CHECK(world.bodyState(vehicle,after));
         CHECK(std::hypot(after.linearVelocity.x,after.linearVelocity.z) < 0.25);
         CHECK(std::abs(after.angularVelocity.y) < 0.2);
         CHECK(world.remove(vehicle));
+        CHECK(!world.vehicleDriveState(vehicle,drive));
         CHECK(!world.setVehicleDriveInput(vehicle,input));
         CHECK(world.advance(dt));
     }

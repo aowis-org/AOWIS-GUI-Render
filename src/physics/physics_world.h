@@ -52,6 +52,12 @@ struct VehicleWheelState {
     bool grounded = false;
 };
 using VehicleWheelStates = std::array<VehicleWheelState, 4>;
+// Requested driver command and the command actually passed to Jolt. The
+// recovery aid can lift off or brake while straight travel is requested.
+struct VehicleDriveState {
+    VehicleTrackedDrive requested;
+    VehicleTrackedDrive applied;
+};
 enum class CharacterGroundState { OnGround, OnSteepGround, NotSupported, InAir };
 struct CharacterState {
     Vector feet;
@@ -84,9 +90,12 @@ public:
     // of the last physics step, not a new collision query.
     bool vehicleWheelStates(Body body, VehicleWheelStates &result) const;
     // Signed normalized left/right drive demand, held until replaced.
-    // Zero/zero applies the parking brake. Invalid input or a non-vehicle
-    // handle returns false without changing the existing command.
+    // Zero/zero applies the parking brake immediately. The fixed-step
+    // recovery aid may reduce throttle or apply symmetric brakes when
+    // straight drive is requested on the ground but the chassis is
+    // still yawing/sliding. Invalid input leaves the request unchanged.
     bool setVehicleDriveInput(Body body, VehicleDriveInput input);
+    bool vehicleDriveState(Body body, VehicleDriveState &result) const;
     // Brake every vehicle (on an input/coverage/session interruption).
     void parkVehicles();
     // Static triangle mesh, local metres relative to origin; winding faces the collidable side.

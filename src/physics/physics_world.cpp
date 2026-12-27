@@ -84,13 +84,17 @@ struct World::Impl {
     std::unordered_map<Body, JPH::BodyID> bodies;
     // Constraints refer to their chassis bodies and are also registered
     // step listeners; detach both before removing/destroying a body.
-    std::unordered_map<Body, JPH::Ref<JPH::VehicleConstraint>> vehicles;
+    struct VehicleRecord {
+        JPH::Ref<JPH::VehicleConstraint> constraint;
+        VehicleTrackedDrive requested;
+    };
+    std::unordered_map<Body, VehicleRecord> vehicles;
     bool vehicleContactsDirty = false;
     void detachVehicle(Body handle) {
         const auto it = this->vehicles.find(handle);
         if (it == this->vehicles.end()) return;
-        this->system.RemoveStepListener(it->second.GetPtr());
-        this->system.RemoveConstraint(it->second.GetPtr());
+        this->system.RemoveStepListener(it->second.constraint.GetPtr());
+        this->system.RemoveConstraint(it->second.constraint.GetPtr());
         this->vehicles.erase(it);
     }
     void wakeVehiclesAfterGeometryChange() {
@@ -99,6 +103,44 @@ struct World::Impl {
         for (const auto &entry : this->vehicles)
             interface.ActivateBody(this->bodies.at(entry.first));
         this->vehicleContactsDirty = false;
+    }
+    static VehicleTrackedDrive appliedDriver(const JPH::TrackedVehicleController &controller) {
+        return {controller.GetForwardInput(), controller.GetLeftRatio(),
+                controller.GetRightRatio(), controller.GetBrakeInput()};
+    }
+    void updateVehicleDriver(Body handle, VehicleRecord &vehicle) {
+        JPH::TrackedVehicleController *controller =
+            static_cast<JPH::TrackedVehicleController *>(vehicle.constraint->GetController());
+        VehicleTrackedDrive command = vehicle.requested;
+        JPH::BodyInterface &interface = this->system.GetBodyInterface();
+        const JPH::BodyID id = this->bodies.at(handle);
+        // Only intervene on equal-ratio driving on the ground. Keep the
+        // new, now-working steering mapping and emergency parking intact.
+        if (command.brake == 0.0f && command.throttle != 0.0f &&
+            std::abs(command.leftRatio-command.rightRatio) <= 0.001f) {
+            unsigned grounded = 0;
+            for (JPH::uint i=0; i<4; ++i)
+                if (vehicle.constraint->GetWheel(i)->HasContact()) ++grounded;
+            if (grounded >= 2) {
+                JPH::RVec3 position;
+                JPH::Quat rotation;
+                JPH::Vec3 linear, angular;
+                interface.GetPositionAndRotation(id, position, rotation);
+                interface.GetLinearAndAngularVelocity(id, linear, angular);
+                const double yaw = angular.Dot(rotation * JPH::Vec3::sAxisY());
+                const double side = linear.Dot(rotation * JPH::Vec3::sAxisX());
+                command = vehicleStraightRecovery(vehicle.requested,yaw,side,true);
+            }
+        }
+        if (sameVehicleDrive(appliedDriver(*controller), command)) return;
+        controller->SetDriverInput(command.throttle, command.leftRatio,
+            command.rightRatio, command.brake);
+        interface.ActivateBody(id);
+    }
+    void advanceVehicleDrivers() {
+        for (auto &entry : this->vehicles)
+            if (entry.second.requested.brake == 0.0f)
+                updateVehicleDriver(entry.first, entry.second);
     }
     JPH::Ref<JPH::CharacterVirtual> character;
     Character characterHandle = 0;
@@ -368,7 +410,7 @@ World::Body World::addDynamicVehicleBody(const VehicleCollisionShape &shape, con
         lateral = vehicleCombinedGrip(vehicleLateralGrip(controller->GetLeftRatio(),
             controller->GetRightRatio(), sideSpeed, yawRate, scrubGrip), surfaceGrip);
     });
-    this->impl->vehicles.emplace(handle, constraint);
+    this->impl->vehicles.emplace(handle, Impl::VehicleRecord{constraint,{}});
     this->impl->system.AddConstraint(constraint.GetPtr());
     this->impl->system.AddStepListener(constraint.GetPtr());
     return handle;
@@ -404,7 +446,7 @@ bool World::vehicleWheelStates(Body body, VehicleWheelStates &result) const {
     if (it == this->impl->vehicles.end()) return false;
     VehicleWheelStates states{};
     for (std::size_t i = 0; i < states.size(); ++i) {
-        const JPH::Wheel *wheel = it->second->GetWheel(static_cast<JPH::uint>(i));
+        const JPH::Wheel *wheel = it->second.constraint->GetWheel(static_cast<JPH::uint>(i));
         VehicleWheelState state;
         state.suspensionLength = wheel->GetSuspensionLength();
         state.rotationAngle = wheel->GetRotationAngle();
@@ -422,16 +464,21 @@ bool World::setVehicleDriveInput(Body body, VehicleDriveInput input) {
     const auto command = vehicleTrackedDrive(input);
     const auto it = this->impl->vehicles.find(body);
     if (!command || it == this->impl->vehicles.end()) return false;
-    JPH::TrackedVehicleController *controller =
-        static_cast<JPH::TrackedVehicleController *>(it->second->GetController());
-    if (controller->GetForwardInput() == command->throttle &&
-        controller->GetLeftRatio() == command->leftRatio &&
-        controller->GetRightRatio() == command->rightRatio &&
-        controller->GetBrakeInput() == command->brake) return true;
-    controller->SetDriverInput(command->throttle, command->leftRatio,
-        command->rightRatio, command->brake);
-    // A vehicle can be asleep when the driver starts or releases input.
-    this->impl->system.GetBodyInterface().ActivateBody(this->impl->bodies.at(body));
+    Impl::VehicleRecord &vehicle = it->second;
+    if (sameVehicleDrive(vehicle.requested,*command)) return true;
+    vehicle.requested = *command;
+    // Apply changed requests immediately, including parking. Later fixed
+    // steps recompute only the actual command, not the driver's request.
+    this->impl->updateVehicleDriver(body,vehicle);
+    return true;
+}
+
+bool World::vehicleDriveState(Body body, VehicleDriveState &result) const {
+    const auto it = this->impl->vehicles.find(body);
+    if (it == this->impl->vehicles.end()) return false;
+    const JPH::TrackedVehicleController *controller =
+        static_cast<const JPH::TrackedVehicleController *>(it->second.constraint->GetController());
+    result = {it->second.requested, Impl::appliedDriver(*controller)};
     return true;
 }
 
@@ -584,6 +631,7 @@ bool World::advance(double seconds) {
     for (int i = 0; i < 8 && this->impl->accumulator + 1e-12 >= step; ++i) {
         this->impl->accumulator = std::max(0.0, this->impl->accumulator - step);
         this->impl->wakeVehiclesAfterGeometryChange();
+        this->impl->advanceVehicleDrivers();
         this->impl->advanceCharacter(static_cast<float>(step));
         if (this->impl->system.Update(static_cast<float>(step), 1, &this->impl->allocator, &this->impl->jobs) != JPH::EPhysicsUpdateError::None) return false;
     }

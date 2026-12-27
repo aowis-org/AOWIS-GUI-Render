@@ -126,6 +126,33 @@ int main()
         vehicleCombinedGrip(compact,surface),1.5f));
     CHECK(vehicleCombinedGrip(VehicleSideGrip,0.0f)==0.0f);
     CHECK(vehicleCombinedGrip(VehicleSideGrip,-1.0f)==0.0f);
-    std::cout << "Conservative skid-steer mapping, symmetry, bounds and tire grip response passed\n";
+    // Recovery must not alter ratios or retained driver input. With
+    // equal-ratio drive, excessive yaw/slip lifts off and uses the brakes,
+    // just as when the driver releases the forward key.
+    CHECK(sameVehicleDrive(vehicleStraightRecovery(*forwardControl,0.0,0.0,true),*forwardControl));
+    CHECK(sameVehicleDrive(vehicleStraightRecovery(*forwardControl,0.10,0.25,true),*forwardControl));
+    const auto lift = vehicleStraightRecovery(*forwardControl,0.20,0.0,true);
+    CHECK(lift.throttle > 0 && lift.throttle < 1 && lift.brake == 0);
+    const auto recovery = vehicleStraightRecovery(*forwardControl,1.0,0.0,true);
+    CHECK(recovery.throttle == 0 && recovery.brake == 1);
+    CHECK(recovery.leftRatio == 1 && recovery.rightRatio == 1);
+    const auto sliding = vehicleStraightRecovery(*forwardControl,0.0,2.0,true);
+    CHECK(sameVehicleDrive(recovery,sliding));
+    CHECK(sameVehicleDrive(recovery,vehicleStraightRecovery(*forwardControl,-1.0,0.0,true)));
+    CHECK(sameVehicleDrive(vehicleStraightRecovery(*weakSide,1.7,2.0,true),*weakSide));
+    CHECK(sameVehicleDrive(vehicleStraightRecovery(*parked,1.7,2.0,true),*parked));
+    CHECK(sameVehicleDrive(vehicleStraightRecovery(*forwardControl,1.7,2.0,false),*forwardControl));
+    CHECK(sameVehicleDrive(vehicleStraightRecovery(*forwardControl,nan,0.0,true),*forwardControl));
+    for (int i=0; i<=200; ++i) {
+        const double yawRate = i/100.0;
+        const double sideSpeed = i/50.0;
+        const auto forward = vehicleStraightRecovery(*forwardControl,yawRate,sideSpeed,true);
+        const auto backward = vehicleStraightRecovery(*reverseControl,-yawRate,-sideSpeed,true);
+        CHECK(forward.throttle == -backward.throttle && forward.brake == backward.brake);
+        CHECK(forward.leftRatio == 1 && forward.rightRatio == 1);
+        CHECK(forward.brake >= 0 && forward.brake <= 1);
+        CHECK(forward.brake == 0 || forward.throttle == 0);
+    }
+    std::cout << "Skid-steer mapping, tire grip and straight-drive recovery passed\n";
     return EXIT_SUCCESS;
 }

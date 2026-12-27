@@ -59,4 +59,40 @@ inline std::optional<VehicleTrackedDrive> vehicleTrackedDrive(VehicleDriveInput 
     };
     return VehicleTrackedDrive{static_cast<float>(throttle), ratio(left), ratio(right), 0.0f};
 }
+
+inline bool sameVehicleDrive(const VehicleTrackedDrive &a, const VehicleTrackedDrive &b)
+{
+    return a.throttle == b.throttle && a.leftRatio == b.leftRatio &&
+        a.rightRatio == b.rightRatio && a.brake == b.brake;
+}
+
+// When the driver requests straight travel but the chassis is still
+// moving sideways or rotating, briefly lift off the engine and, if
+// necessary, use the normal track brakes. Never vary the track speed
+// ratios or directly modify chassis velocity. This is a conservative
+// keyboard-driving aid, not counter-steering or a measured wet clutch.
+inline VehicleTrackedDrive vehicleStraightRecovery(const VehicleTrackedDrive &requested,
+    double yawRadPerSec, double sideMps, bool grounded)
+{
+    if (!grounded || requested.brake > 0.0f || requested.throttle == 0.0f ||
+        std::abs(requested.leftRatio-requested.rightRatio) > 0.001f ||
+        !std::isfinite(yawRadPerSec) || !std::isfinite(sideMps))
+        return requested;
+
+    const auto smooth = [](double value, double lower, double upper) {
+        const double t = std::clamp((value-lower)/(upper-lower),0.0,1.0);
+        return t*t*(3.0-2.0*t);
+    };
+    const double yaw = std::abs(yawRadPerSec);
+    const double side = std::abs(sideMps);
+    const double lift = std::max(smooth(yaw,0.10,0.30),smooth(side,0.25,0.80));
+    const double braking = std::max(smooth(yaw,0.30,0.70),smooth(side,0.80,1.60));
+    VehicleTrackedDrive applied = requested;
+    // Do not feed engine torque against the brakes. At excessive yaw or
+    // side speed this is the same brake input as releasing forward.
+    applied.throttle = braking > 0.0 ? 0.0f
+        : static_cast<float>(requested.throttle*(1.0-lift));
+    applied.brake = static_cast<float>(braking);
+    return applied;
+}
 }

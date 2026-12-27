@@ -155,7 +155,19 @@ mapping deliberately limits the inside side to a minimum 0.60 ratio and
 reduces throttle progressively to 65% at full steering. This conservative
 temporary mapping avoids the former extreme 10:1 speed split. It has no
 speed-dependent or retained steering state; releasing steering restores
-equal side ratios and the requested straight-line throttle immediately.
+equal side ratios immediately. The native tests showed that reapplying
+full throttle while the chassis was still rotating prolonged the original
+turn. A fixed-step recovery aid therefore reduces the straight-drive
+throttle when at least two wheels are grounded and chassis-local yaw or
+sideways speed remains significant. It progressively lifts off between
+0.10 and 0.30 rad/s of yaw or 0.25 and 0.80 m/s of lateral speed. At larger
+motion it applies symmetric track braking (full brake at 0.70 rad/s or
+1.60 m/s), without engine torque against the brakes. The requested throttle
+returns as the motion settles. Active steering, parking, terrain friction,
+and the actual steering ratios are not changed by this aid, which neither
+injects yaw torque nor overrides rigid-body velocities. It is a provisional
+keyboard-driving aid, not a physical wet-clutch model. Requested and
+applied commands are independently available for diagnostics.
 The larger minimum turning circle is a trade-off until dedicated clutch
 and brake steering is modeled. The wheels retain longitudinal friction
 2.0. A constant lateral coefficient of 1.8 locked steering in the native
@@ -172,8 +184,8 @@ toward 1.8 between 0.5 and 1.8 m/s of lateral slip or between 0.9 and
 parked. Higher friction at excessive yaw resists a spin rather than
 increasing differential steering as forward velocity falls. Jolt's
 geometric-mean rule combines these coefficients with actual surface
-friction. No torque, chassis velocity, steering ratio or terrain friction
-is overridden.
+friction. The contact-grip rule itself does not override torque, chassis
+velocity, steering ratio or terrain friction.
 This is a provisional contact approximation, not a measured pneumatic
 tire model or dedicated wet-clutch controller.
 Terrain changes wake parked vehicles so support is recomputed, and removal
