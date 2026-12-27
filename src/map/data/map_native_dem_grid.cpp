@@ -4,6 +4,8 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QtEndian>
+#include <QUrl>
+#include <QUrlQuery>
 
 #include <bit>
 #include <limits>
@@ -65,4 +67,23 @@ std::optional<MapNativeDemGrid> decodeMapNativeDemGrid(
         result.elevations_m[i] = elevation;
     }
     return result;
+}
+
+QString mapNativeDemWindowKey(const QString &dataset, MapNativeDemWindowAddress address)
+{
+    if (!isValidMapTerrainDatasetId(dataset) || !address.valid()) return {};
+    return QStringLiteral("native-dem/v1/%1/%2/%3").arg(dataset).arg(address.x).arg(address.y);
+}
+
+QString mapNativeDemWindowEndpoint(const QString &dataset, MapNativeDemWindowAddress address)
+{
+    if (mapNativeDemWindowKey(dataset,address).isEmpty()) return {};
+    const auto bounds = mapNativeDemWindowBounds(address);
+    QUrlQuery query;
+    query.addQueryItem(QStringLiteral("dataset"),dataset);
+    query.addQueryItem(QStringLiteral("west"),QString::number(bounds.west,'g',17));
+    query.addQueryItem(QStringLiteral("south"),QString::number(bounds.south,'g',17));
+    query.addQueryItem(QStringLiteral("east"),QString::number(bounds.east,'g',17));
+    query.addQueryItem(QStringLiteral("north"),QString::number(bounds.north,'g',17));
+    return QStringLiteral("/terrain/v1/native/grid?") + query.toString(QUrl::FullyEncoded);
 }

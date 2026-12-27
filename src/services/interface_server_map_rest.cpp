@@ -96,6 +96,11 @@ void InterfaceServerMapREST::initRestConnection(const MapServerRestConfiguration
     connect(this->rest, &RESTClient::requestFinishedControl, this,
             [this](const QString &request_key, const QByteArray &data)
     {
+        if (request_key.startsWith(QStringLiteral("native-dem-request/")))
+        {
+            emit signalNativeDemGridDataReceived(request_key,data);
+            return;
+        }
         if (request_key == QStringLiteral("terrain-datasets"))
         {
             this->terrain_datasets_pending = false;
@@ -139,6 +144,11 @@ void InterfaceServerMapREST::initRestConnection(const MapServerRestConfiguration
     connect(this->rest, &RESTClient::requestControlError, this,
             [this](const QString &request_key, const QString &error)
     {
+        if (request_key.startsWith(QStringLiteral("native-dem-request/")))
+        {
+            emit signalNativeDemGridFailed(request_key,error);
+            return;
+        }
         if (request_key == QStringLiteral("terrain-datasets"))
         {
             this->terrain_datasets_pending = false;
@@ -213,6 +223,11 @@ void InterfaceServerMapREST::requestTerrainTile(const QString &endpoint, const Q
 
     this->terrain_pending.insert(key);
     this->rest->getTerrainTile(endpoint, key);
+}
+
+void InterfaceServerMapREST::requestNativeDemGrid(const QString &endpoint, const QString &request_id)
+{
+    this->rest->getControl(endpoint,request_id,QByteArrayLiteral("application/vnd.aowis.native-dem-v1"));
 }
 
 void InterfaceServerMapREST::requestTerrainDatasets()

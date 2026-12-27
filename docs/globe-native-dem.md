@@ -27,11 +27,31 @@ sample spacing from the DEM mesh vertices. Exact alignment means the heatmap
 cell centre lands on the original DEM sample, not that every raster rectangle
 edge should coincide with a triangle edge.
 
+## Native acquisition (increment 2)
+
+The existing Map terrain repository and REST transport now expose native
+windows. Stable 1/32-degree geographic addresses define cache identity and
+core extents; the 1/512-degree halo gives adjacent Copernicus GLO30 requests
+overlap. These bounds are only a request envelope, never a new DEM lattice:
+coordinates and elevations always come from the returned source geometry.
+A window crossing a source spacing change or unsupported coverage can fail
+without changing the existing XYZ path. Mixed-grid stitching is deferred.
+
+The repository decodes native replies on the existing terrain decode pool,
+keeps up to four requests in flight, caches 64 MiB of decoded native data
+and uses the existing retry-delay policy. Native cache entries are snapshots
+with shared ownership for mesh workers. Source cache deletion invalidates
+native data and older attempts cannot repopulate the cache.
+
+This is the REST acquisition path. Standalone's in-process transport still
+reports native windows unavailable and retains the normalized fallback;
+it will need an adapter to the MAP library native-grid API. No native
+requests are automatically scheduled by the globe yet.
+
 ## Remaining integration
 
-1. Request/cache source windows at native detail through the existing map
-   transport and repository. Use stable source-aligned windows with shared
-   edges/neighbor samples; retain current coarse global overview tiles.
+1. Schedule native windows at native detail from the globe camera and connect
+   the in-process Standalone adapter. Retain the current coarse global overview tiles.
 2. Connect native patches to surface preparation and bgfx buffer submission.
    Separate imagery addresses from geometry addresses and handle texture
    boundaries and mixed native/overview edges without moving source vertices.
@@ -43,3 +63,6 @@ edge should coincide with a triangle edge.
 
 Tests: `aowis-render-native-dem-grid`, `aowis-render-native-dem-mesh`,
 `aowis-render-globe-native-dem`.
+
+Acquisition tests: `aowis-render-native-dem-window` and native cases in
+`aowis-render-map-data`.

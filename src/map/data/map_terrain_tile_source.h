@@ -3,6 +3,8 @@
 
 #include "map/data/map_terrain_dataset.h"
 #include "map/data/map_terrain_tile.h"
+#include "map/data/map_native_dem_grid.h"
+#include <memory>
 
 #include <QString>
 #include <QtGlobal>
@@ -24,6 +26,11 @@ public:
                                        quint32 x, quint32 y) const = 0;
     // Asynchronous; repeated requests for a pending tile are cheap.
     virtual void requestTile(const QString &dataset, int zoom, quint32 x, quint32 y) = 0;
+    // Optional source-grade windows. Shared ownership keeps a window alive
+    // while a worker builds a mesh, even if the repository evicts its entry.
+    virtual std::shared_ptr<const MapNativeDemGrid> nativeDemGrid(
+        const QString &, MapNativeDemWindowAddress) const { return {}; }
+    virtual void requestNativeDemGrid(const QString &, MapNativeDemWindowAddress) {}
     // The dataset the renderer draws, nullptr until the catalog is known.
     virtual const MapTerrainDatasetInfo *activeDataset() const = 0;
 };

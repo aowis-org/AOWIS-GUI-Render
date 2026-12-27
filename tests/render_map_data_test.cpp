@@ -17,6 +17,10 @@
 #include <QImage>
 #include <QStringList>
 #include <QTimer>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QUrl>
+#include <QUrlQuery>
 
 #include <cstdint>
 #include <cstdio>
@@ -65,6 +69,9 @@ public:
     QStringList terrain_keys;
     QStringList terrain_endpoints;
     int catalog_requests = 0;
+    QStringList native_ids;
+    QStringList native_endpoints;
+    quint64 source_deletion_id = 0;
 
     void requestTile(const QString &endpoint, const QString &key, int, int) override
     {
@@ -77,6 +84,23 @@ public:
         this->terrain_endpoints.append(endpoint);
         this->terrain_keys.append(key);
     }
+
+    void requestNativeDemGrid(const QString &endpoint, const QString &id) override
+    {
+        native_endpoints.append(endpoint);
+        native_ids.append(id);
+    }
+    void deleteTerrainCache(quint64 id, MapTerrainCacheDeletionScope, const QString &,
+                            int, int, int, int, int) override
+    {
+        source_deletion_id=id;
+    }
+    void answerNative(const QString &id,const QByteArray &data)
+    {
+        emit signalNativeDemGridDataReceived(id,data);
+    }
+    void failNative(const QString &id) { emit signalNativeDemGridFailed(id,QStringLiteral("unavailable")); }
+    void answerSourceDeletion() { emit signalTerrainCacheDeleted(source_deletion_id,1); }
 
     void requestTerrainDatasets() override
     {
@@ -281,6 +305,113 @@ void testTileRepository()
     expectTrue(fake->tile_keys.size() == 4, "a finished request frees one in-flight slot");
 }
 
+// Create a response using the original Copernicus sample lattice, not the
+// renderer's desired bounds. This independently mirrors the HTTP wire format.
+QByteArray nativeWindow(MapNativeDemWindowAddress address)
+{
+    const auto b=mapNativeDemWindowBounds(address);
+    constexpr double step=1.0/3600;
+    const auto first=[](double coordinate) {return std::floor(coordinate*3600+0.5+1e-8);};
+    const auto end=[](double coordinate) {return std::ceil(coordinate*3600+0.5-1e-8);};
+    const auto x=first(b.west), y=first(-b.north);
+    const int cols=int(end(b.east)-x), rows=int(end(-b.south)-y);
+    const QJsonObject metadata{
+        {QStringLiteral("dataset"),QStringLiteral("copernicus-glo30")},
+        {QStringLiteral("horizontal_crs"),QStringLiteral("EPSG:4326")},
+        {QStringLiteral("vertical_datum"),QStringLiteral("egm2008")},
+        {QStringLiteral("first_longitude_deg"),x*step},
+        {QStringLiteral("first_latitude_deg"),-y*step},
+        {QStringLiteral("step_lon_deg"),step},
+        {QStringLiteral("step_lat_deg"),step},
+        {QStringLiteral("columns"),cols},{QStringLiteral("rows"),rows},
+        {QStringLiteral("nodata"),QStringLiteral("NaN")}};
+    const QByteArray json=QJsonDocument(metadata).toJson(QJsonDocument::Compact);
+    QByteArray bytes(4,char(0));
+    putUInt32(bytes,0,std::uint32_t(json.size()));
+    bytes+=json;
+    const int offset=int(bytes.size());
+    bytes.resize(offset+cols*rows*4);
+    for(int i=0;i<cols*rows;++i) putFloat32(bytes,offset+i*4,-4.25f);
+    return bytes;
+}
+
+void testNativeRepository()
+{
+    FakeTransport *fake=nullptr;
+    MapServerTransport transport;
+    transport.create=[&](QObject *parent) -> InterfaceServerMap * {
+        return fake=new FakeTransport(parent);
+    };
+    MapTerrainRepository repository(transport);
+    const QString dataset=QStringLiteral("copernicus-glo30");
+    const auto address=*mapNativeDemWindowAt(18.004,12.004);
+    const auto key=mapNativeDemWindowKey(dataset,address);
+    QString available,failed;
+    QObject::connect(&repository,&MapTerrainRepository::signalNativeDemGridAvailable,
+                     [&](const QString &k) {available=k;});
+    QObject::connect(&repository,&MapTerrainRepository::signalNativeDemGridFailed,
+                     [&](const QString &k,const QString &) {failed=k;});
+    repository.requestNativeDemGrid(dataset,address);
+    repository.requestNativeDemGrid(dataset,address);
+    expectTrue(fake->native_ids.size()==1,"native request coalesced");
+    if (fake->native_ids.isEmpty()) return;
+    const auto endpoint=fake->native_endpoints.first();
+    const QUrl url(endpoint);
+    expectTrue(url.path()==QStringLiteral("/terrain/v1/native/grid")
+        && QUrlQuery(url).queryItemValue(QStringLiteral("dataset"))==dataset,
+        "native REST endpoint and dataset");
+    const auto first_id=fake->native_ids.first();
+    fake->answerNative(first_id,nativeWindow(address));
+    expectTrue(waitFor([&]{return available==key;}),"native result announced");
+    auto grid=repository.nativeDemGrid(dataset,address);
+    expectTrue(grid && grid->elevations_m.front()==-4.25f,"native float preserved in cache");
+    repository.requestNativeDemGrid(dataset,address);
+    expectTrue(fake->native_ids.size()==1,"native cache hit avoids request");
+
+    // Wrong window must not be accepted under another cache key.
+    auto other=address; ++other.x;
+    repository.requestNativeDemGrid(dataset,other);
+    if(fake->native_ids.size()!=2) {expectTrue(false,"second window submitted"); return;}
+    fake->answerNative(fake->native_ids.last(),nativeWindow(address));
+    const auto other_key=mapNativeDemWindowKey(dataset,other);
+    expectTrue(waitFor([&]{return failed==other_key;}),"mismatched geometry rejected");
+    repository.requestNativeDemGrid(dataset,other);
+    expectTrue(fake->native_ids.size()==2,"failed window backoff");
+
+    auto pending=other; ++pending.x;
+    repository.requestNativeDemGrid(dataset,pending);
+    if(fake->native_ids.size()!=3) {expectTrue(false,"third window submitted"); return;}
+    const auto stale_id=fake->native_ids.last();
+    repository.deleteCache(dataset,{},MapTerrainCacheDeletionRange{0,0,0,0,0});
+    expectTrue(!repository.nativeDemGrid(dataset,address),"source deletion invalidates cache");
+    expectTrue(grid && grid->elevations_m.front()==-4.25f,"retained worker snapshot survives");
+    repository.requestNativeDemGrid(dataset,pending);
+    expectTrue(fake->native_ids.size()==3,"native requests held during source deletion");
+    fake->answerSourceDeletion();
+    repository.requestNativeDemGrid(dataset,pending);
+    if(fake->native_ids.size()!=4) {expectTrue(false,"new generation requested"); return;}
+    const auto fresh_id=fake->native_ids.last();
+    expectTrue(stale_id!=fresh_id,"unique native attempt identities");
+    fake->answerNative(stale_id,nativeWindow(pending));
+    expectTrue(!repository.nativeDemGrid(dataset,pending),"stale response ignored");
+    fake->answerNative(fresh_id,nativeWindow(pending));
+    expectTrue(waitFor([&]{return bool(repository.nativeDemGrid(dataset,pending));}),
+        "fresh response accepted after deletion");
+
+    // Native acquisition has its own small bounded in-flight budget.
+    const auto count_before=fake->native_ids.size();
+    for (int i=0;i<5;++i)
+    {
+        auto window=pending; window.x+=i+1;
+        repository.requestNativeDemGrid(dataset,window);
+    }
+    expectTrue(fake->native_ids.size()==count_before+4,"four native requests maximum");
+    fake->failNative(fake->native_ids.at(count_before));
+    auto fifth=pending; fifth.x+=5;
+    repository.requestNativeDemGrid(dataset,fifth);
+    expectTrue(fake->native_ids.size()==count_before+5,"finished native request frees slot");
+}
+
 void testWithoutTransport()
 {
     MapServerTransport none;
@@ -302,6 +433,7 @@ int main(int argc, char **argv)
 {
     QGuiApplication application(argc, argv);
     testTerrainRepository();
+    testNativeRepository();
     testTileRepository();
     testWithoutTransport();
     if (g_failures != 0)

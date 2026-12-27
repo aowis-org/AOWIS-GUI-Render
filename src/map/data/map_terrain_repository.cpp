@@ -4,6 +4,7 @@
 #include <QDebug>
 #include <QStringList>
 #include <QTimer>
+#include <utility>
 #ifndef __EMSCRIPTEN__
 #include <QMetaObject>
 #include <QRunnable>
@@ -13,6 +14,9 @@
 namespace
 {
 constexpr int TerrainCacheMaximumCostKiB = 128 * 1024;
+constexpr int NativeDemCacheMaximumCostKiB = 64 * 1024;
+constexpr int NativeDemMaximumPending = 4;
+constexpr int NativeDemMaximumFailures = 512;
 constexpr qint64 TerrainRetryInitialDelayMs = 1000;
 constexpr qint64 TerrainRetryMaximumDelayMs = 30000;
 #ifndef __EMSCRIPTEN__
@@ -71,6 +75,8 @@ MapTerrainRepository::MapTerrainRepository(const MapServerTransport &transport, 
       transport(transport)
 {
     this->cache.setMaxCost(TerrainCacheMaximumCostKiB);
+    this->native_dem_cache.setMaxCost(NativeDemCacheMaximumCostKiB);
+    this->native_dem_failures.setMaxCost(NativeDemMaximumFailures);
 #ifndef __EMSCRIPTEN__
     const int decode_threads = qMax(1, qMin(TerrainDecodeThreadCountMaximum,
         qMax(1, QThread::idealThreadCount() / 2)));
@@ -142,6 +148,142 @@ void MapTerrainRepository::requestTile(const QString &dataset, int zoom, quint32
     this->terrain_pending.insert(key);
     this->terrain_requests_pending.insert(key, request);
     this->interface_map->requestTerrainTile(endpoint, key);
+}
+
+std::shared_ptr<const MapNativeDemGrid> MapTerrainRepository::nativeDemGrid(
+    const QString &dataset, MapNativeDemWindowAddress address) const
+{
+    const auto *entry = this->native_dem_cache.object(mapNativeDemWindowKey(dataset,address));
+    return entry ? *entry : nullptr;
+}
+
+void MapTerrainRepository::requestNativeDemGrid(const QString &dataset, MapNativeDemWindowAddress address)
+{
+    const QString key = mapNativeDemWindowKey(dataset,address);
+    if (key.isEmpty() || !this->interface_map || this->native_dem_cache.contains(key)
+        || this->native_dem_pending.size() >= NativeDemMaximumPending)
+        return;
+
+    // During source deletion do not start requests that can read old data.
+    for (const auto &batch : std::as_const(this->terrain_deletion_batches))
+        if (batch.source_requested && batch.dataset == dataset) return;
+
+    for (const auto &pending : std::as_const(this->native_dem_pending))
+        if (pending.key == key && pending.generation == this->native_dem_generation) return;
+
+    const auto *failure = this->native_dem_failures.object(key);
+    if (failure && QDateTime::currentMSecsSinceEpoch() < failure->retry_after_msecs) return;
+
+    const QString request_id = QStringLiteral("native-dem-request/%1").arg(this->next_native_dem_request++);
+    this->native_dem_pending.insert(request_id,{key,dataset,address,this->native_dem_generation,false});
+    this->interface_map->requestNativeDemGrid(mapNativeDemWindowEndpoint(dataset,address),request_id);
+}
+
+void MapTerrainRepository::nativeDemDataReceived(const QString &request_id, const QByteArray &data)
+{
+    auto it = this->native_dem_pending.find(request_id);
+    if (it == this->native_dem_pending.end() || it->decoding) return;
+    if (it->generation != this->native_dem_generation)
+    {
+        this->native_dem_pending.erase(it);
+        return;
+    }
+    const auto request = it.value();
+    it->decoding = true;
+    const auto decode = [data,request](QString *error) -> std::shared_ptr<const MapNativeDemGrid> {
+        auto result = decodeMapNativeDemGrid(data,request.dataset,error);
+        if (!result) return {};
+        if (!mapNativeDemCoversWindow(result->geometry,request.address))
+        {
+            *error = QStringLiteral("Native DEM geometry does not match the requested window");
+            return {};
+        }
+        return std::make_shared<const MapNativeDemGrid>(std::move(*result));
+    };
+#ifndef __EMSCRIPTEN__
+    this->terrain_decode_pool.start(QRunnable::create([this,request_id,decode] {
+        QString error;
+        auto grid=decode(&error);
+        QMetaObject::invokeMethod(this,[this,request_id,grid,error] {
+            finishNativeDemDecode(request_id,grid,error);
+        },Qt::QueuedConnection);
+    }));
+#else
+    QString error;
+    auto grid=decode(&error);
+    finishNativeDemDecode(request_id,grid,error);
+#endif
+}
+
+void MapTerrainRepository::finishNativeDemDecode(const QString &request_id,
+    std::shared_ptr<const MapNativeDemGrid> grid, const QString &error)
+{
+    auto it=this->native_dem_pending.find(request_id);
+    if (it==this->native_dem_pending.end()) return;
+    const auto request=it.value();
+    if (request.generation!=this->native_dem_generation)
+    {
+        this->native_dem_pending.erase(it);
+        return;
+    }
+    if (!grid)
+    {
+        nativeDemFailed(request_id,error);
+        return;
+    }
+    // A window from the current dataset must agree with the catalog datum.
+    if (this->active_dataset && this->active_dataset->dataset==grid->dataset
+        && this->active_dataset->vertical_datum!=MapTerrainVerticalDatum::Unknown
+        && this->active_dataset->vertical_datum!=grid->vertical_datum)
+    {
+        nativeDemFailed(request_id,QStringLiteral("Native DEM vertical datum differs from dataset catalog"));
+        return;
+    }
+    const auto cost=(grid->elevations_m.size()*sizeof(float)+sizeof(MapNativeDemGrid)
+                     +1023)/1024;
+    if (!this->native_dem_cache.insert(request.key,
+        new std::shared_ptr<const MapNativeDemGrid>(std::move(grid)),qMax(1,int(cost))))
+    {
+        nativeDemFailed(request_id,QStringLiteral("Could not cache native DEM window"));
+        return;
+    }
+    this->native_dem_pending.erase(it);
+    this->native_dem_failures.remove(request.key);
+    emit signalNativeDemGridAvailable(request.key);
+}
+
+void MapTerrainRepository::nativeDemFailed(const QString &request_id,const QString &error)
+{
+    auto it=this->native_dem_pending.find(request_id);
+    if (it==this->native_dem_pending.end()) return;
+    const auto request=it.value();
+    this->native_dem_pending.erase(it);
+    if (request.generation!=this->native_dem_generation) return;
+    TerrainFailure failure;
+    if (const auto *previous=this->native_dem_failures.object(request.key))
+        failure=*previous;
+    failure.count=qMin(failure.count+1,6);
+    const qint64 delay=qMin(TerrainRetryInitialDelayMs*(qint64(1)<<(failure.count-1)),
+                           TerrainRetryMaximumDelayMs);
+    failure.retry_after_msecs=QDateTime::currentMSecsSinceEpoch()+delay;
+    this->native_dem_failures.insert(request.key,new TerrainFailure(failure));
+    emit signalNativeDemGridFailed(request.key,error);
+    QTimer::singleShot(int(delay),this,[this,request,failure] {
+        if (request.generation!=this->native_dem_generation) return;
+        const auto *current=this->native_dem_failures.object(request.key);
+        if (current && current->retry_after_msecs==failure.retry_after_msecs)
+            emit signalNativeDemGridRetryReady(request.key);
+    });
+}
+
+void MapTerrainRepository::invalidateNativeDemGrids()
+{
+    ++this->native_dem_generation;
+    this->native_dem_cache.clear();
+    this->native_dem_failures.clear();
+    // Stale replies retain their in-flight slot until they finish, but can
+    // never populate the new cache generation.
+    emit signalNativeDemGridsInvalidated();
 }
 
 const MapTerrainDatasetInfo *MapTerrainRepository::activeDataset() const
@@ -282,6 +424,7 @@ void MapTerrainRepository::deleteCache(
             send_now.append(request);
     }
     this->terrain_deletion_batches.insert(batch_id, batch);
+    if (batch.source_requested) invalidateNativeDemGrids();
 
     // The interface may answer synchronously (no service in this mode).
     for (const TerrainDeletionRequest &request : send_now)
@@ -419,7 +562,9 @@ void MapTerrainRepository::finishTerrainDeletionRequest(quint64 request_id, int 
     const int deleted_source_files = batch.source_requested
         ? (batch.source_count_known ? batch.deleted_source_files : -1) : 0;
     const QString batch_error = batch.error;
+    const bool source_requested = batch.source_requested;
     this->terrain_deletion_batches.erase(batch_iterator);
+    if (source_requested) invalidateNativeDemGrids();
     emit signalTerrainCacheDeletionFinished(deleted_tiles, deleted_source_files, batch_error);
 }
 
@@ -449,6 +594,8 @@ void MapTerrainRepository::initServerMapInterface()
     abortTerrainDeletions(QStringLiteral("The map server connection changed before the "
                                          "terrain cache deletion finished"));
     this->terrain_generation++;
+    this->native_dem_pending.clear(); // disconnected old transport
+    invalidateNativeDemGrids();
     this->terrain_pending.clear();
     this->terrain_requests_pending.clear();
     this->terrain_failures.clear();
@@ -465,6 +612,10 @@ void MapTerrainRepository::initServerMapInterface()
     if (this->interface_map == nullptr)
         return;
 
+    connect(this->interface_map, &InterfaceServerMap::signalNativeDemGridDataReceived,
+            this, &MapTerrainRepository::nativeDemDataReceived);
+    connect(this->interface_map, &InterfaceServerMap::signalNativeDemGridFailed,
+            this, &MapTerrainRepository::nativeDemFailed);
     connect(this->interface_map, &InterfaceServerMap::signalTerrainTileDataReceived,
             this, &MapTerrainRepository::terrainDataReceived);
     connect(this->interface_map, &InterfaceServerMap::signalTerrainTileFailed,

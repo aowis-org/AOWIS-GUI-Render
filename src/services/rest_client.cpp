@@ -196,10 +196,10 @@ void RESTClient::post(const QString &endpoint, const QJsonObject &payload)
 }
 
 
-void RESTClient::getControl(const QString &endpoint, const QString &request_key)
+void RESTClient::getControl(const QString &endpoint, const QString &request_key, const QByteArray &accept)
 {
     QNetworkRequest request = createRequest(endpoint, this->api_key);
-    request.setRawHeader("Accept", "application/json, text/plain");
+    request.setRawHeader("Accept", accept);
     QNetworkReply *reply = this->network_manager.get(request);
     monitorReply(reply);
 

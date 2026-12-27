@@ -29,7 +29,8 @@ public:
     void getTile(const QString &endpoint, const QString &key);
     void getTerrainTile(const QString &endpoint, const QString &key);
     void post(const QString &endpoint, const QJsonObject &payload);
-    void getControl(const QString &endpoint, const QString &request_key);
+    void getControl(const QString &endpoint, const QString &request_key,
+                    const QByteArray &accept = QByteArrayLiteral("application/json, text/plain"));
     void deleteControl(const QString &endpoint, const QString &request_key);
     void deleteResource(const QString &endpoint, quint64 request_id);
 

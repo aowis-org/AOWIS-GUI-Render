@@ -47,6 +47,9 @@ public:
     const MapTerrainTile *tile(const QString &key) const override;
     const MapTerrainTile *tile(const QString &dataset, int zoom, quint32 x, quint32 y) const override;
     void requestTile(const QString &dataset, int zoom, quint32 x, quint32 y) override;
+    std::shared_ptr<const MapNativeDemGrid> nativeDemGrid(
+        const QString &dataset, MapNativeDemWindowAddress address) const override;
+    void requestNativeDemGrid(const QString &dataset, MapNativeDemWindowAddress address) override;
     // The dataset the map draws: the terrain service's default dataset, as
     // described by its catalog (GET /terrain/v1/datasets). nullptr until the
     // catalog arrived, or when it does not describe its default dataset:
@@ -68,6 +71,10 @@ public:
                      const std::optional<MapTerrainCacheDeletionRange> &source_range);
 
 signals:
+    void signalNativeDemGridAvailable(const QString &key);
+    void signalNativeDemGridFailed(const QString &key, const QString &error);
+    void signalNativeDemGridRetryReady(const QString &key);
+    void signalNativeDemGridsInvalidated();
     void signalTerrainTileAvailable(const QString &key);
     void signalTerrainTileRetryReady(const QString &key);
     void signalUpstreamActivityChanged(const MapUpstreamActivity &activity);
@@ -90,6 +97,21 @@ private:
         int count = 0;
         qint64 retry_after_msecs = 0;
     };
+
+    struct PendingNativeDemRequest
+    {
+        QString key;
+        QString dataset;
+        MapNativeDemWindowAddress address;
+        quint64 generation = 0;
+        bool decoding = false;
+    };
+    void nativeDemDataReceived(const QString &request_id, const QByteArray &data);
+    void nativeDemFailed(const QString &request_id, const QString &error);
+    void finishNativeDemDecode(const QString &request_id,
+                               std::shared_ptr<const MapNativeDemGrid> grid,
+                               const QString &error);
+    void invalidateNativeDemGrids();
 
     struct PendingTerrainRequest
     {
@@ -158,6 +180,13 @@ private:
     QThreadPool terrain_decode_pool;
 #endif
     QCache<QString, MapTerrainTile> cache;
+    QCache<QString, std::shared_ptr<const MapNativeDemGrid>> native_dem_cache;
+    // Unique attempt IDs keep a response from before a cache deletion from
+    // accidentally satisfying a later request for the same geographic window.
+    QHash<QString, PendingNativeDemRequest> native_dem_pending;
+    QCache<QString, TerrainFailure> native_dem_failures;
+    quint64 native_dem_generation = 0;
+    quint64 next_native_dem_request = 1;
 };
 
 #endif // MAP_TERRAIN_REPOSITORY_H
