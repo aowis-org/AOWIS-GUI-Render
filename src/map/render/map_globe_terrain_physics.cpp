@@ -89,18 +89,47 @@ bool updateDrivingCamera(const MapGlobePhysicsFrame &physics_frame,
         : mapGlobeVehicleChaseCamera(body,*extent,walking.drivingYaw(),walking.drivingPitch(),walking.chaseDistanceScale());
     if (!walking.cockpitCamera())
     {
-        const auto desired = physics_frame.toLocal(tangent->toEcef(chase.eye));
-        const aowis::physics::Vector delta{desired.x-local.center.x, desired.y-local.center.y, desired.z-local.center.z};
-        const double distance = std::hypot(delta.x,delta.y,delta.z);
-        if (distance > 0.001)
+        constexpr double radius = 0.25;
+        constexpr double clearance = 0.05;
+        const double minimum = mapGlobeChaseMinimumDistance(*extent, radius + clearance);
+        const auto permittedDistance = [&](const MapGlobeVehicleChase &candidate) {
+            const auto desired = physics_frame.toLocal(tangent->toEcef(candidate.eye));
+            const double distance = std::hypot(desired.x-local.center.x, desired.y-local.center.y,
+                                               desired.z-local.center.z);
+            const double fraction = world.cameraCastFraction(local.center, desired, radius, ignored);
+            return std::max(0.0, distance * fraction - (fraction < 1.0 ? clearance : 0.0));
+        };
+        double permitted = permittedDistance(chase);
+        // If retraction would enter the chassis, search upward for a clear
+        // orbit at the same yaw. Never force a minimum distance through terrain.
+        if (permitted < minimum)
         {
-            const double fraction = world.cameraCastFraction(local.center, desired, 0.25, ignored);
-            const double permitted = std::max(0.0, distance * fraction - (fraction < 1.0 ? 0.05 : 0.0));
-            const double scale = walking.resolveChaseDistance(permitted, seconds) / distance;
-            chase.eye = {body.center.x + (chase.eye.x-body.center.x)*scale,
-                         body.center.y + (chase.eye.y-body.center.y)*scale,
-                         body.center.z + (chase.eye.z-body.center.z)*scale};
+            const double requested = -chase.elevation_deg;
+            const double neutral = mapGlobeVehicleChaseDefaultAngle(*extent);
+            for (double angle = std::min(89.0, requested + 5.0); angle > requested; )
+            {
+                const auto candidate = mapGlobeVehicleChaseCamera(body, *extent,
+                    walking.drivingYaw(), neutral - angle, walking.chaseDistanceScale());
+                const double available = permittedDistance(candidate);
+                if (available >= minimum)
+                {
+                    chase = candidate;
+                    permitted = available;
+                    break;
+                }
+                if (angle >= 89.0) break;
+                angle = std::min(89.0, angle + 5.0);
+            }
         }
+        // No valid exterior position: retain the last published camera pose.
+        if (permitted < minimum)
+            return false;
+        const double distance = std::hypot(chase.eye.x-body.center.x, chase.eye.y-body.center.y,
+                                           chase.eye.z-body.center.z);
+        const double scale = std::max(minimum, walking.resolveChaseDistance(permitted, seconds)) / distance;
+        chase.eye = {body.center.x + (chase.eye.x-body.center.x)*scale,
+                     body.center.y + (chase.eye.y-body.center.y)*scale,
+                     body.center.z + (chase.eye.z-body.center.z)*scale};
     }
     const auto eye = tangent->toEcef(chase.eye);
     return walking.setDrivingCamera({eye.x,eye.y,eye.z},chase.heading_deg,chase.elevation_deg);

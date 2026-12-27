@@ -158,6 +158,7 @@ int main()
     aowis::physics::BodyState access;
     access.center = {0,1.2,0};
     const Vector access_extent{0.8,1.2,2.0};
+    CHECK(near(mapGlobeChaseMinimumDistance(access_extent,0.3), std::hypot(0.8,1.2,2.0)+0.3));
     CHECK(near(mapGlobeVehicleAccessDistance({0,0,-3},access,access_extent),1.0));
     CHECK(near(mapGlobeVehicleAccessDistance({1.8,0,0},access,access_extent),1.0));
     CHECK(near(mapGlobeVehicleAccessDistance({0,0,-10},access,access_extent),8.0));

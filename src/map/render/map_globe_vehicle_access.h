@@ -44,6 +44,12 @@ inline MapGlobeVehicleChase mapGlobeVehicleChaseCamera(
         heading, -std::atan2(above, back) * 180.0 / std::numbers::pi};
 }
 
+// Conservative clearance from the entire tilted vehicle, including its corners.
+inline double mapGlobeChaseMinimumDistance(aowis::physics::Vector half_extent, double clearance)
+{
+    return std::hypot(half_extent.x, half_extent.y, half_extent.z) + clearance;
+}
+
 // Driver eye in the SHERP asset's metric coordinates (left seat, above
 // the cushion and ahead of the backrest). GLB axes are right/up/forward.
 inline MapGlobeVehicleChase mapGlobeVehicleCockpitCamera(
