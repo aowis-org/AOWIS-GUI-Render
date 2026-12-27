@@ -641,6 +641,8 @@ MapBgfxGlobeSurface::FrameResult MapBgfxGlobeSurface::render(
                                                state.uniform, gpu_frame, overlay))
                 {
                     ++result.tiles_drawn;
+                    if (inputs.collect_shadow_receivers)
+                        result.shadow_receiver_tiles.append(index);
                     if (diagnostics)
                     {
                         submitted_triangles += quint64(tile.index_count / 3);

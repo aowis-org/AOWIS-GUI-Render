@@ -16,6 +16,7 @@
 #include "map/bgfx/map_bgfx_layer_visibility.h"
 #include "map/render/map_globe_vertical_transform.h"
 #include "map/render/map_globe_vehicle_spawn.h"
+#include "map/render/map_globe_vehicle_shadow.h"
 #include "map/render/map_terrain_mesh_scheduler.h"
 #include "map/render/map_render_diagnostics.h"
 #include "map/render/map_tile_streaming_policy.h"
@@ -54,6 +55,7 @@
 #include <bgfx/bgfx.h>
 
 #include <algorithm>
+#include <array>
 #include <iterator>
 #include <cmath>
 #include <cstdint>
@@ -98,7 +100,8 @@ EM_JS(void, aowisBgfxMapRemove, (), {
 #endif
 
 namespace {
-constexpr uint16_t kMapBgfxViewCount = 2 + MapBgfxGlobeSurface::HeatmapPageCount;
+// Main, heatmap bakes, vehicle silhouette atlas, minimap.
+constexpr uint16_t kMapBgfxViewCount = 3 + MapBgfxGlobeSurface::HeatmapPageCount;
 // Room for the editor overlay (one icon quad per visible node) on top of the
 // HUD and imagery: bgfx's defaults are 6 MiB vertices / 2 MiB indices.
 constexpr uint32_t kTransientVertexBytes = 16u << 20;
@@ -905,7 +908,7 @@ MapGlobeWalkingStep MapBgfxMapView::advanceWalkingPhysics(
         walking.toggleDrivingCamera();
     }
     const bool camera_mode_changed = previous_cockpit != walking.cockpitCamera();
-    const auto step = this->terrain_physics.advanceWalking(this->globe_surface->preparation(),
+    const MapGlobeWalkingStep step = this->terrain_physics.advanceWalking(this->globe_surface->preparation(),
         walking, right, forward, seconds, running);
     // The player may be stationary while a vehicle drops, rolls or settles.
     // Publish both before another frame can rebase or destroy the world.
@@ -1185,6 +1188,7 @@ void MapBgfxMapView::releaseGpuResources()
     this->terrain_physics.reset();
     this->globe_interaction_projector = GlobeProjector();
     this->entity_style.release();
+    this->vehicle_shadow_gpu.release();
     this->vehicle_gpu.clear();
     this->vehicle_bounds.reset();
     this->vehicle_upload_attempted = false;
@@ -2126,6 +2130,7 @@ void MapBgfxMapView::renderGlobe(const QSizeF &logical, bool camera_moving)
     inputs.heatmap_opacity = this->distribution_network_visible
         && this->symbology.visual_heatmap != VisualHeatmap::None
         ? double(this->symbology.heatmap_opacity) / 100.0 : 0.0;
+    inputs.collect_shadow_receivers = !this->vehicles.isEmpty();
     const MapBgfxGlobeSurface::FrameResult result =
         this->globe_surface->render(this->map_view_id, this->globe_camera, &this->imagery_gpu, inputs);
     // The atlas' frame (LRU, budget trim) advances in either mode.
@@ -2146,20 +2151,8 @@ void MapBgfxMapView::renderGlobe(const QSizeF &logical, bool camera_moving)
     else
         this->terrain_physics.reset();
     this->imagery_quad_count = result.tiles_drawn;
-    // The network on top of the terrain, in the same view (its depth
-    // tests run against the terrain's depth).
-    if (this->distribution_network_visible && this->globe_network_ready)
-    {
-        // The terrain as drawn this frame (demand points are draped on it).
-        this->globe_network.setTerrainSurfaceRevision(this->globe_surface->surfaceRevision());
-        // The themed icon fill of the globe (globeSymbology()).
-        this->entity_style.setIconDefaultFill(globeSymbology().icon_default_fill_color);
-        synchronizeEntityStyle();
-        const MapBgfxGlobeNetwork::FrameResult network = this->globe_network.render(
-            this->map_view_id, this->globe_camera, viewport, this->gpu_2d_scene.iconAtlasTexture(),
-            this->entity_style);
-        this->network_frame_stats.draw_calls += network.draw_calls;
-    }
+    std::vector<MapBgfxGlobeVehicleDrawPose> vehicle_poses;
+    MapBgfxGlobeGpu::Input vehicle_resources;
     if (!this->vehicles.isEmpty() && this->globe_network_ready)
     {
         if (!this->vehicle_upload_attempted)
@@ -2189,7 +2182,8 @@ void MapBgfxMapView::renderGlobe(const QSizeF &logical, bool camera_moving)
         }
         if (this->vehicle_ready)
         {
-            const MapBgfxGlobeGpu::Input resources = this->globe_network.vehicleDrawResources();
+            vehicle_resources = this->globe_network.vehicleDrawResources();
+            vehicle_poses.reserve(std::size_t(this->vehicles.size()));
             for (const MapGlobeVehiclePlacement &vehicle : this->vehicles)
             {
                 GeoWgs84Ellipsoid::EcefPositionD origin;
@@ -2197,9 +2191,9 @@ void MapBgfxMapView::renderGlobe(const QSizeF &logical, bool camera_moving)
                 if (vehicle.physical_state && this->vehicle_bounds)
                 {
                     const auto &state = *vehicle.physical_state;
-                    const auto model_origin = mapGlobeVehicleModelOrigin(state, *this->vehicle_bounds);
+                    const aowis::physics::Vector model_origin = mapGlobeVehicleModelOrigin(state, *this->vehicle_bounds);
                     origin = {model_origin.x, model_origin.y, model_origin.z};
-                    const auto axis = [](aowis::physics::Vector v) {
+                    QVector4D (*const axis)(aowis::physics::Vector) = [](aowis::physics::Vector v) {
                         return QVector4D(float(v.x), float(v.y), float(v.z), 0.0f);
                     };
                     basis.setColumn(0, axis(state.axisX)); // right
@@ -2220,26 +2214,64 @@ void MapBgfxMapView::renderGlobe(const QSizeF &logical, bool camera_moving)
                 double longitude = vehicle.longitude;
                 double latitude = vehicle.latitude;
                 GeoWgs84Ellipsoid::ecefToGeodetic(origin, &longitude, &latitude);
-                const auto frame = GeoWgs84Ellipsoid::localFrameAtGeodetic(longitude, latitude, 0.0);
+                const GeoWgs84Ellipsoid::LocalFrame frame = GeoWgs84Ellipsoid::localFrameAtGeodetic(longitude, latitude, 0.0);
                 const QVector3D enu = mapBgfxHillshadeLightEnu();
                 const QVector3D lightEcef = frame.east * enu.x() + frame.north * enu.y() + frame.up * enu.z();
-                const QVector3D lightLocal = basis.inverted().mapVector(lightEcef).normalized();
-                QMatrix4x4 clip = this->globe_camera.viewProjectionMatrixForOrigin(origin) * basis;
-                const bgfx::Caps *caps = bgfx::getCaps();
-                if (caps != nullptr && !caps->homogeneousDepth)
-                {
-                    const QMatrix4x4 correction(1,0,0,0, 0,1,0,0, 0,0,0.5f,0.5f, 0,0,0,1);
-                    clip = correction * clip;
-                }
-                this->network_frame_stats.draw_calls += this->vehicle_gpu.draw(this->map_view_id,
-                    resources.programs[static_cast<std::size_t>(MapBgfxGlobeProgram::Model)],
-                    resources.uniforms.view_projection, resources.albedo_sampler, clip,
-                    vehicle.wheel_states ? &*vehicle.wheel_states : nullptr,
-                    resources.uniforms.model_light, lightLocal);
+                vehicle_poses.push_back({origin,basis,lightEcef,frame.up,
+                    vehicle.wheel_states ? &*vehicle.wheel_states : nullptr});
             }
         }
     }
-
+    if (this->globe_surface->mapVisible() && this->vehicle_bounds && !result.shadow_receiver_tiles.isEmpty() &&
+        !vehicle_poses.empty())
+    {
+        const unsigned shadow_draws = this->vehicle_shadow_gpu.draw(this->vehicle_shadow_view_id,
+            this->map_view_id,vehicle_resources,this->vehicle_gpu,*this->vehicle_bounds,this->globe_camera,
+            this->globe_surface->preparation(),
+            std::span(result.shadow_receiver_tiles.constData(),std::size_t(result.shadow_receiver_tiles.size())),
+            vehicle_poses);
+        if (shadow_draws > 0)
+        {
+            // The heatmap's order covers only its own views + main. Replace
+            // the complete reserved range to run both offscreen bakes before
+            // main; keep the minimap last even on a reused device.
+            const std::array<bgfx::ViewId,kMapBgfxViewCount> order = mapGlobeVehicleShadowViewOrder<MapBgfxGlobeSurface::HeatmapPageCount>(
+                this->map_view_id);
+            bgfx::setViewOrder(this->map_view_id,kMapBgfxViewCount,order.data());
+            this->network_frame_stats.draw_calls += shadow_draws;
+        }
+    }
+    // The network on top of the terrain, in the same view (its depth
+    // tests run against the terrain's depth).
+    if (this->distribution_network_visible && this->globe_network_ready)
+    {
+        // The terrain as drawn this frame (demand points are draped on it).
+        this->globe_network.setTerrainSurfaceRevision(this->globe_surface->surfaceRevision());
+        // The themed icon fill of the globe (globeSymbology()).
+        this->entity_style.setIconDefaultFill(globeSymbology().icon_default_fill_color);
+        synchronizeEntityStyle();
+        const MapBgfxGlobeNetwork::FrameResult network = this->globe_network.render(
+            this->map_view_id, this->globe_camera, viewport, this->gpu_2d_scene.iconAtlasTexture(),
+            this->entity_style);
+        this->network_frame_stats.draw_calls += network.draw_calls;
+    }
+    // Visible vehicles use the identical poses (including wheel motion)
+    // that just cast their shadows onto the terrain.
+    for (const MapBgfxGlobeVehicleDrawPose &pose : vehicle_poses)
+    {
+        const QVector3D lightLocal = pose.basis.inverted().mapVector(pose.light_ecef).normalized();
+        QMatrix4x4 clip = this->globe_camera.viewProjectionMatrixForOrigin(pose.origin) * pose.basis;
+        const bgfx::Caps *caps = bgfx::getCaps();
+        if (caps != nullptr && !caps->homogeneousDepth)
+        {
+            const QMatrix4x4 correction(1,0,0,0, 0,1,0,0, 0,0,0.5f,0.5f, 0,0,0,1);
+            clip = correction * clip;
+        }
+        this->network_frame_stats.draw_calls += this->vehicle_gpu.draw(this->map_view_id,
+            vehicle_resources.programs[static_cast<std::size_t>(MapBgfxGlobeProgram::Model)],
+            vehicle_resources.uniforms.view_projection,vehicle_resources.albedo_sampler,clip,
+            pose.wheels,vehicle_resources.uniforms.model_light,lightLocal);
+    }
 }
 
 void MapBgfxMapView::renderGlobeOverlay(const QSizeF &logical)
@@ -2318,7 +2350,7 @@ void MapBgfxMapView::renderGlobeOverlay(const QSizeF &logical)
         return true;
     };
     // Both the draped and raised overlay use this exact same cached height.
-    const auto ground_height_at =
+    const std::function<double(double,double)> ground_height_at =
         [this, ray_start_height_m, vertical_exaggeration](
             double longitude_deg, double latitude_deg) -> double
     {
@@ -3093,6 +3125,7 @@ bool MapBgfxMapView::adoptInitializedDevice()
         return false;
     }
     this->map_view_id = views.at(0);
+    this->vehicle_shadow_view_id = views.at(kMapBgfxViewCount - 2);
     this->minimap_view_id = views.at(kMapBgfxViewCount - 1);
     bgfx::setViewFrameBuffer(this->minimap_view_id, BGFX_INVALID_HANDLE);
     // Keep the existing native window on bgfx's default swapchain.
@@ -3397,6 +3430,12 @@ void MapBgfxMapView::renderFrameAt(double elapsed_seconds)
     this->overlay_glyphs_deferred = false;
     // AOWIS_MAP_RENDER_DIAGNOSTICS: counts this frame and its CPU time.
     const MapRenderDiagnostics::Scope frame_timing(MapRenderDiagnostics::Counter::Frame);
+    // Reset this client's entire range. The globe can reorder its offscreen
+    // bakes below; no stale shadow order survives entering 2D/panorama.
+    std::array<bgfx::ViewId,kMapBgfxViewCount> natural_order{};
+    for (std::size_t i=0;i<natural_order.size();++i)
+        natural_order[i] = bgfx::ViewId(this->map_view_id+i);
+    bgfx::setViewOrder(this->map_view_id,kMapBgfxViewCount,natural_order.data());
     bgfx::setViewRect(this->map_view_id, 0, 0,
                       static_cast<uint16_t>(std::min(65535, pixels.width())),
                       static_cast<uint16_t>(std::min(65535, pixels.height())));
@@ -3623,7 +3662,7 @@ bool MapBgfxMapView::globeBenchmarkInputScope(QObject *receiver) const
     QWindow *focus = QGuiApplication::focusWindow();
     if (focus == nullptr)
         return false;
-    auto topLevel = [](QWindow *window) {
+    QWindow *(*const topLevel)(QWindow *) = [](QWindow *window) {
         while (window->parent() != nullptr)
             window = window->parent();
         return window;
@@ -3737,7 +3776,7 @@ bool MapBgfxMapView::handleGlobeBenchmarkKey(QKeyEvent *event)
 
 QJsonObject MapBgfxMapView::globeBenchmarkScene() const
 {
-    const auto camera = this->map_model->cameraViewState();
+    const MapCameraViewState camera = this->map_model->cameraViewState();
     const auto &levels = this->globe_surface->preparation().terrainLevels();
     const QSize pixels = physicalSize();
     const QSizeF logical = logicalSize();
@@ -3788,8 +3827,8 @@ void MapBgfxMapView::updateGlobeBenchmark(bool globe_shown)
         return;
     }
     using Counter = MapRenderDiagnostics::Counter;
-    const auto revision = this->globe_surface->surfaceRevision();
-    const auto uploads = MapRenderDiagnostics::value(Counter::TileGlobeUpload);
+    const quint64 revision = this->globe_surface->surfaceRevision();
+    const quint64 uploads = MapRenderDiagnostics::value(Counter::TileGlobeUpload);
     // The last frame's mesh work, local outstanding requests and no recent
     // geometry/imagery changes. Failed or permanently absent data may still
     // be quiet: own-DEM counts remain in the report for qualification.
@@ -3820,7 +3859,7 @@ void MapBgfxMapView::updateGlobeBenchmark(bool globe_shown)
         }
     }
     const bool was_measuring = this->globe_benchmark.measuring();
-    const auto action = this->globe_benchmark.update(this->globe_benchmark_clock.elapsed(), quiet);
+    const MapGlobeBenchmarkSequence::Action action = this->globe_benchmark.update(this->globe_benchmark_clock.elapsed(), quiet);
     using Action = MapGlobeBenchmarkSequence::Action;
     if (action == Action::Timeout)
     {
@@ -4150,7 +4189,7 @@ void MapBgfxMapView::renderMinimap(const QSizeF &logical, const QSize &pixels)
     imagery.viewport_height = side;
     const MapBgfx2dImagery::Availability resident = [this](const MapBgfx2dImagery::TileId &tile)
     { return this->imagery_gpu.hasTexture(tile); };
-    auto layout = MapBgfx2dImagery::buildLayout(imagery, MapModel::MinZoom,
+    MapBgfx2dImagery::Layout layout = MapBgfx2dImagery::buildLayout(imagery, MapModel::MinZoom,
         this->map_model->imageryMaximumZoom(), resident);
     this->imagery_gpu.markUsed(layout);
     if (this->tile_repository && !this->map_model->tileSourcePath(layout.imagery_zoom).isEmpty())
@@ -4195,7 +4234,7 @@ void MapBgfxMapView::renderMinimap(const QSizeF &logical, const QSize &pixels)
     overlay.strokeRoundedRect({1, 1, side - 2, side - 2}, 0, 2, 0xffb5c7ce);
     // North-up compass tick and centred player/vehicle heading arrow.
     overlay.line(side * 0.5, 3, side * 0.5, 13, 3, 0xffffffff);
-    const auto frame = GeoWgs84Ellipsoid::localFrameAtGeodetic(lon, lat, 0.0);
+    const GeoWgs84Ellipsoid::LocalFrame frame = GeoWgs84Ellipsoid::localFrameAtGeodetic(lon, lat, 0.0);
     const double heading = std::atan2(QVector3D::dotProduct(forward, frame.east),
                                       QVector3D::dotProduct(forward, frame.north));
     const double cx = side * 0.5, cy = side * 0.5;

@@ -144,6 +144,8 @@ public:
         int upload_budget = 0;
         // 0..1: heatmap opacity (symbology); 0 skips the heatmap.
         double heatmap_opacity = 0.0;
+        // Only needed when a vehicle may cast onto this frame's terrain.
+        bool collect_shadow_receivers = false;
     };
     struct FrameResult
     {
@@ -155,6 +157,8 @@ public:
         // Heatmap cells baked this frame / tiles drawn with a heatmap.
         int heatmap_bakes = 0;
         int heatmap_tiles = 0;
+        // Indices of successfully submitted window tiles, never caps/skirts.
+        QVector<qsizetype> shadow_receiver_tiles;
     };
     // Prepares (selection, terrain, imagery) and draws the surface into view
     // with camera (viewport and origin already synchronized by the caller).

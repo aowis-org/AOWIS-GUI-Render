@@ -18,12 +18,16 @@ public:
     void clear();
     const std::optional<MapGlobeVehicleWheelRig> &wheelRig() const { return this->wheel_rig; }
     // Matrix maps vehicle-local east/north/up metres to clip space.
+    // With a valid shadowMask, submit opaque geometry into a silhouette
+    // target without lighting, blending or depth writes. Wheel motion
+    // uses exactly the same transforms as the normal model.
     unsigned draw(bgfx::ViewId view, bgfx::ProgramHandle program,
                   bgfx::UniformHandle viewProjection, bgfx::UniformHandle sampler,
                   const QMatrix4x4 &clipFromVehicle,
                   const aowis::physics::VehicleWheelStates *wheels = nullptr,
                   bgfx::UniformHandle modelLight = BGFX_INVALID_HANDLE,
-                  const QVector3D &lightLocal = QVector3D(0, 0, 1)) const;
+                  const QVector3D &lightLocal = QVector3D(0, 0, 1),
+                  bgfx::TextureHandle shadowMask = BGFX_INVALID_HANDLE) const;
 private:
     struct Batch {
         bgfx::VertexBufferHandle vertices = BGFX_INVALID_HANDLE;

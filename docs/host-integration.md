@@ -191,6 +191,25 @@ Escape still returns directly to orbit. No driver state is persisted. Coverage i
 spawn HUD park all vehicles; recreated bodies also start parked. A
 rejected input is not queued for a later body.
 
+### SHERP terrain shadows
+
+In globe mode, nearby SHERP vehicles cast a translucent silhouette onto the
+rendered terrain using the same northwest, 45-degree light direction as
+hillshade and vehicle lighting. The silhouette is rasterized from the opaque
+chassis and articulated wheel meshes into an optional 512 × 256 render
+target; no extra shader family or host integration is required. Receivers
+are clipped from the actual successfully submitted terrain triangles,
+excluding tile skirts. The pass does not relight the globe or affect the
+2D minimap, collision geometry or vehicle physics.
+
+The atlas supports the eight closest vehicles within 250 m of the eye,
+with receiver search limited to 24 m down-light from each vehicle. Blended
+glass is omitted. This is a local projected silhouette, not a fully
+depth-compared shadow map: it does not calculate vehicle self-shadowing
+or shadows on other objects, and steep terrain intersecting the caster
+may produce an approximation. If GPU resources or the local receiver
+budget are unavailable, the vehicle remains visible without its shadow.
+
 ### SHERP chase-camera diagnostics
 
 Start the desktop application with `AOWIS_BGFX_DEBUG=1` for the live bgfx text

@@ -26,7 +26,8 @@ target_sources(aowis-render-geometry INTERFACE
     "${CMAKE_CURRENT_SOURCE_DIR}/src/map/bgfx/map_bgfx_2d_imagery_layout.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/map/render/map_globe_adaptive_mesh.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/map/render/map_globe_adaptive_policy.h"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/map/render/map_globe_walking_motion.h")
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/map/render/map_globe_walking_motion.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/map/render/map_globe_vehicle_shadow.h")
 
 option(AOWIS_RENDER_BUILD_DEVICE "Build the bgfx-dependent renderer device" ON)
 option(AOWIS_RENDER_BUILD_MAP_CORE
@@ -73,6 +74,10 @@ if(AOWIS_RENDER_BUILD_GEOMETRY_TESTS)
     target_link_libraries(aowis-render-globe-vehicle-collision-tests PRIVATE AOWIS::RenderGeometry)
     add_test(NAME aowis-render-globe-vehicle-collision COMMAND aowis-render-globe-vehicle-collision-tests)
     set_tests_properties(aowis-render-globe-vehicle-collision PROPERTIES LABELS "aowis;geometry")
+    add_executable(aowis-render-globe-vehicle-shadow-tests tests/render_globe_vehicle_shadow_test.cpp)
+    target_link_libraries(aowis-render-globe-vehicle-shadow-tests PRIVATE AOWIS::RenderGeometry)
+    add_test(NAME aowis-render-globe-vehicle-shadow COMMAND aowis-render-globe-vehicle-shadow-tests)
+    set_tests_properties(aowis-render-globe-vehicle-shadow PROPERTIES LABELS "aowis;geometry")
     add_executable(aowis-render-globe-chase-stress-tests tests/render_globe_chase_stress_test.cpp)
     target_link_libraries(aowis-render-globe-chase-stress-tests PRIVATE AOWIS::RenderGeometry)
     add_test(NAME aowis-render-globe-chase-stress COMMAND aowis-render-globe-chase-stress-tests)
@@ -951,6 +956,8 @@ if(AOWIS_RENDER_BUILD_MAP)
         src/map/bgfx/map_bgfx_globe_network.cpp
         src/map/bgfx/map_bgfx_globe_surface.h
         src/map/bgfx/map_bgfx_globe_surface.cpp
+        src/map/bgfx/map_bgfx_globe_vehicle_shadow_gpu.h
+        src/map/bgfx/map_bgfx_globe_vehicle_shadow_gpu.cpp
         src/map/bgfx/map_bgfx_hud.h
         src/map/bgfx/map_bgfx_hud.cpp
         src/map/bgfx/map_bgfx_labels.h

@@ -9,6 +9,7 @@
 #include "map/bgfx/map_bgfx_2d_symbology.h"
 #include "map/bgfx/map_bgfx_globe_network.h"
 #include "map/bgfx/map_bgfx_globe_vehicle_gpu.h"
+#include "map/bgfx/map_bgfx_globe_vehicle_shadow_gpu.h"
 #include "map/bgfx/map_bgfx_globe_icon_index.h"
 #include "map/bgfx/map_bgfx_globe_height_cache.h"
 #include "map/bgfx/map_bgfx_globe_surface.h"
@@ -645,6 +646,7 @@ private:
     std::uint64_t next_vehicle_id = 1;
     std::optional<MapGlobeVehicleBounds> vehicle_bounds;
     MapBgfxGlobeVehicleGpu vehicle_gpu;
+    MapBgfxGlobeVehicleShadowGpu vehicle_shadow_gpu;
     bool vehicle_upload_attempted = false;
     bool vehicle_ready = false;
     mutable MapBgfxGlobeNetwork globe_network;
@@ -802,6 +804,7 @@ private:
     MapUndergroundMode underground_mode = MapUndergroundMode::XRay;
     bgfx::ViewId map_view_id = 0;
     bgfx::ViewId minimap_view_id = 0;
+    bgfx::ViewId vehicle_shadow_view_id = 0;
     bool minimap_expanded = false;
     double minimap_progress = 0.0;
     quint64 minimap_layout_key = 0;

@@ -91,6 +91,15 @@ int main(int argc, char **argv)
             }
         }
         expect(draw(gpu) == 4 && bgfx::mock::created_static_vertex_buffers == 4 && bgfx::mock::created_textures == 4, "repeated draws reuse resources");
+        bgfx::mock::submissions.clear();
+        expect(gpu.draw(1,{1},{2},{3},QMatrix4x4{},nullptr,{4},QVector3D(0,0,1),{5})==2,
+            "silhouette mask casts only opaque batches");
+        expect(bgfx::mock::submissions.size()==2,"two mask submissions");
+        for (const auto &submission : bgfx::mock::submissions)
+            expect(submission.state == (BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A),
+                "silhouette overwrites alpha without blending or depth");
+        expect(gpu.draw(1,{1},{2},{3},QMatrix4x4{},nullptr,BGFX_INVALID_HANDLE,QVector3D(0,0,1),{5})==0,
+            "mask requires black-albedo lighting path");
         expect(gpu.draw(0, {0xffff}, {2}, {3}, QMatrix4x4{}) == 0, "invalid program rejected");
         expect(gpu.upload(asset), "replacement upload");
         expect(bgfx::mock::destroyed_static_vertex_buffers == 4 && bgfx::mock::destroyed_textures == 4, "replacement releases old resources");
@@ -168,6 +177,12 @@ int main(int argc, char **argv)
             expect((mapped(matrices[4],fr+QVector3D(0,0,0.8f))-fr-QVector3D(0,-0.8f,0)).length()<1e-5f,"reverse right wheel independently rotates");
             expect(mapped(matrices[0],fl)==fl && mapped(matrices[1],fl)==fl,"chassis and stationary rear wheel stay fixed");
         }
+        const auto visibleMatrices = bgfx::mock::captured_matrices;
+        bgfx::mock::captured_matrices.clear();
+        expect(gpu.draw(1,{1},{2},{3},QMatrix4x4{},&wheels,{4},QVector3D(0,0,1),{5})==5,
+            "chassis and all four wheels cast");
+        expect(bgfx::mock::captured_matrices==visibleMatrices,
+            "mask and visible vehicle share exactly the articulated transforms");
         expect(draw(gpu)==5 && bgfx::mock::created_static_vertex_buffers==5,"per-vehicle transforms never reupload meshes");
         // Drawing a different, unsimulated instance must not inherit the previous wheels.
         expect(bgfx::mock::captured_matrices.back()[0]==1 &&

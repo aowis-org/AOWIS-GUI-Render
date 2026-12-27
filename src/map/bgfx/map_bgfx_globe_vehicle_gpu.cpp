@@ -85,9 +85,12 @@ bool MapBgfxGlobeVehicleGpu::upload(const MapGlobeVehicleAsset &asset)
 }
 unsigned MapBgfxGlobeVehicleGpu::draw(bgfx::ViewId view, bgfx::ProgramHandle program,
     bgfx::UniformHandle viewProjection, bgfx::UniformHandle sampler, const QMatrix4x4 &clipFromVehicle,
-    const aowis::physics::VehicleWheelStates *wheels, bgfx::UniformHandle modelLight, const QVector3D &lightLocal) const
+    const aowis::physics::VehicleWheelStates *wheels, bgfx::UniformHandle modelLight, const QVector3D &lightLocal,
+    bgfx::TextureHandle shadowMask) const
 {
     if (!bgfx::isValid(program) || !bgfx::isValid(viewProjection) || !bgfx::isValid(sampler)) return 0;
+    const bool mask = bgfx::isValid(shadowMask);
+    if (mask && !bgfx::isValid(modelLight)) return 0;
     std::array<QMatrix4x4, 4> wheelClip;
     std::array<QVector3D, 4> wheelLight;
     wheelLight.fill(lightLocal);
@@ -95,7 +98,7 @@ unsigned MapBgfxGlobeVehicleGpu::draw(bgfx::ViewId view, bgfx::ProgramHandle pro
         for (std::size_t i = 0; i < wheelClip.size(); ++i)
         {
             wheelClip[i] = clipFromVehicle;
-            const auto motion = mapGlobeWheelMotion(this->wheel_rig->collisionShape.wheels[i].radius, (*wheels)[i]);
+            const std::optional<MapGlobeWheelMotion> motion = mapGlobeWheelMotion(this->wheel_rig->collisionShape.wheels[i].radius, (*wheels)[i]);
             if (!motion) continue;
             const QVector3D pivot = enu(this->wheel_rig->pivots[i]);
             QMatrix4x4 local;
@@ -107,6 +110,7 @@ unsigned MapBgfxGlobeVehicleGpu::draw(bgfx::ViewId view, bgfx::ProgramHandle pro
         }
     unsigned count=0;
     for (bool blend : {false,true}) {
+        if (mask && blend) continue; // Glass is not an opaque caster.
         for (const Batch &batch : this->batches) {
             if (batch.blend != blend) continue;
             bgfx::setVertexBuffer(0,batch.vertices);
@@ -120,9 +124,10 @@ unsigned MapBgfxGlobeVehicleGpu::draw(bgfx::ViewId view, bgfx::ProgramHandle pro
                 const float light[4] = {direction.x(), direction.y(), direction.z(), 1.0f};
                 bgfx::setUniform(modelLight, light);
             }
-            bgfx::setTexture(0,sampler,batch.texture);
-            bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_DEPTH_TEST_LEQUAL | BGFX_STATE_MSAA |
-                (blend ? BGFX_STATE_BLEND_ALPHA : BGFX_STATE_WRITE_Z));
+            bgfx::setTexture(0,sampler,mask ? shadowMask : batch.texture);
+            bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A |
+                (mask ? 0 : (BGFX_STATE_DEPTH_TEST_LEQUAL | BGFX_STATE_MSAA |
+                (blend ? BGFX_STATE_BLEND_ALPHA : BGFX_STATE_WRITE_Z))));
             bgfx::submit(view,program);
             ++count;
         }
