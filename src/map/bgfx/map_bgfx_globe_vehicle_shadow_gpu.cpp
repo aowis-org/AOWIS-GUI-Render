@@ -115,7 +115,9 @@ std::vector<Vertex> receiver(const MapGlobeSurfacePreparation &surface,std::span
 // travel and several empty texels so neighbouring atlas cells cannot bleed.
 double maskRadius(const MapGlobeVehicleBounds &bounds,const std::optional<MapGlobeVehicleWheelRig> &rig)
 {
-    const double (*extent)(double,double) = [](double a,double b) { return std::max(std::abs(a),std::abs(b)); };
+    double (*const extent)(double,double) = [](double a,double b) {
+        return std::max(std::abs(a),std::abs(b));
+    };
     double radius = std::hypot(extent(bounds.minimum.x,bounds.maximum.x),
         extent(bounds.minimum.y,bounds.maximum.y),extent(bounds.minimum.z,bounds.maximum.z));
     if (rig)

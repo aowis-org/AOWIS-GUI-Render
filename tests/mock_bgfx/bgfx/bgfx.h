@@ -5,6 +5,7 @@
 // target's include path; only the mock test compiles Render's actual .cpp
 // against it. No graphics device, Qt or bgfx checkout is required.
 #include <cstdint>
+#include <cstddef>
 #include <array>
 #include <algorithm>
 #include <limits>
@@ -340,13 +341,25 @@ inline void setIndexBuffer(DynamicIndexBufferHandle, std::uint32_t, std::uint32_
     mock::current_indexed = true;
     ++mock::index_calls;
 }
-inline void setUniform(UniformHandle handle, const void *value) {
+// Raw pointer payloads are captured only for the explicitly selected
+// matrix handle. For array arguments, preserve the compile-time size so
+// a Vec4 (e.g. the vehicle light) can never be read as a 16-float matrix.
+inline void setUniform(UniformHandle handle, const void *value)
+{
     ++mock::uniform_calls;
-    if (handle.idx == mock::capture_matrix_uniform && value) {
+    if (isValid(handle) && handle.idx == mock::capture_matrix_uniform && value) {
         std::array<float,16> matrix;
         std::memcpy(matrix.data(), value, sizeof(matrix));
         mock::captured_matrices.push_back(matrix);
     }
+}
+template<std::size_t Count>
+inline void setUniform(UniformHandle handle, const float (&value)[Count])
+{
+    if constexpr (Count >= 16)
+        setUniform(handle, static_cast<const void *>(value));
+    else
+        ++mock::uniform_calls;
 }
 inline void setTexture(std::uint8_t, UniformHandle, TextureHandle, std::uint32_t = 0xffffffffu) { ++mock::texture_calls; }
 inline void setState(std::uint64_t state) { mock::current_state = state; }

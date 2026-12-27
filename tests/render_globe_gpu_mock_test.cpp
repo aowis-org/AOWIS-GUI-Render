@@ -18,6 +18,23 @@ int main()
     std::cerr << "Globe GPU mock test failed at line " << __LINE__ << ": " << #condition << '\n'; \
     return 1; \
 } } while (false)
+    // A selected matrix handle must not cause a short array payload to
+    // be over-read. Check arrays and the raw-pointer path used by Qt matrices.
+    bgfx::mock::reset();
+    bgfx::mock::capture_matrix_uniform = 7;
+    const float vec4[4] = {0, 0, 1, 1};
+    const float matrix[16] = {1, 2, 3, 4};
+    bgfx::setUniform({7}, vec4);
+    CHECK(bgfx::mock::captured_matrices.empty());
+    bgfx::setUniform({8}, matrix);
+    CHECK(bgfx::mock::captured_matrices.empty());
+    bgfx::setUniform({7}, matrix);
+    bgfx::setUniform({7}, static_cast<const void *>(matrix));
+    CHECK(bgfx::mock::uniform_calls == 4);
+    CHECK(bgfx::mock::captured_matrices.size() == 2);
+    CHECK(bgfx::mock::captured_matrices[0] == bgfx::mock::captured_matrices[1]);
+    CHECK(bgfx::mock::captured_matrices[0][3] == 4);
+
     MapBgfxGlobeGpu::Input input;
     for (std::uint16_t index = 0; index < static_cast<std::uint16_t>(MapBgfxGlobeStream::Count); ++index)
         input.setStream(static_cast<MapBgfxGlobeStream>(index), bgfx::DynamicVertexBufferHandle{static_cast<std::uint16_t>(index + 1)}, 6);
