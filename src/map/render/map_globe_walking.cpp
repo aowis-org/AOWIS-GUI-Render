@@ -40,7 +40,10 @@ bool MapGlobeWalking::look(double heading_delta_deg, double elevation_delta_deg)
     if (this->driving_vehicle)
     {
         if (heading_delta_deg != 0.0 || elevation_delta_deg != 0.0)
+        {
             this->chase_reset_active = false;
+            this->chase_transition_active = false;
+        }
         this->driving_yaw = std::remainder(this->driving_yaw + heading_delta_deg, 360.0);
         const double neutral = this->cockpit_camera ? 0.0 : this->chase_default_angle;
         this->driving_pitch = std::clamp(this->driving_pitch + elevation_delta_deg,
@@ -71,8 +74,12 @@ double MapGlobeWalking::resolveChaseDistance(double permitted, double seconds)
     if (this->chase_actual_distance < 0.0 || permitted <= this->chase_actual_distance)
         this->chase_actual_distance = permitted;
     else
+    {
         this->chase_actual_distance += (permitted - this->chase_actual_distance) *
             (1.0 - std::exp(-8.0 * std::max(0.0, seconds)));
+        if (seconds > 0.0 && permitted - this->chase_actual_distance < 0.001)
+            this->chase_actual_distance = permitted;
+    }
     return this->chase_actual_distance;
 }
 
@@ -89,18 +96,36 @@ bool MapGlobeWalking::releaseChaseEmergency(double seconds)
     return true;
 }
 
+bool MapGlobeWalking::chaseStateChanged(const MapGlobeWalking &previous) const
+{
+    // Hosts copy the transient walking state back only on a Moved result.
+    // Persist hysteresis and transition progress even if the eye is stationary.
+    return this->chase_default_angle != previous.chase_default_angle ||
+        this->chase_actual_distance != previous.chase_actual_distance ||
+        this->chase_correction != previous.chase_correction ||
+        this->chase_emergency_yaw != previous.chase_emergency_yaw ||
+        this->chase_clear_seconds != previous.chase_clear_seconds ||
+        this->chase_exterior != previous.chase_exterior ||
+        this->chase_transition_active != previous.chase_transition_active ||
+        this->chase_published_emergency_yaw != previous.chase_published_emergency_yaw;
+}
+
 void MapGlobeWalking::zoomChaseCamera(double steps)
 {
     if (!this->driving_vehicle || this->cockpit_camera || !std::isfinite(steps) || steps == 0.0)
         return;
     this->chase_reset_active = false;
+    this->chase_transition_active = false;
     this->chase_distance_scale = std::clamp(this->chase_distance_scale * std::exp(-0.15 * steps), 0.65, 4.0);
 }
 
 void MapGlobeWalking::resetChaseCamera()
 {
     if (this->driving_vehicle && !this->cockpit_camera)
+    {
         this->chase_reset_active = true;
+        this->chase_transition_active = false;
+    }
 }
 
 bool MapGlobeWalking::advanceChaseCamera(double seconds)

@@ -55,6 +55,21 @@ public:
     double chaseEmergencyYaw() const { return this->chase_emergency_yaw; }
     void holdChaseEmergency(double yaw) { this->chase_emergency_yaw = yaw; this->chase_clear_seconds = 0.0; }
     bool releaseChaseEmergency(double seconds);
+    bool chaseTransitionNeeded(double emergency_yaw) const {
+        return this->chase_exterior && (this->chase_transition_active ||
+            this->chase_published_emergency_yaw != emergency_yaw);
+    }
+    void recordChaseExterior(double emergency_yaw, bool transitioning) {
+        this->chase_exterior = true;
+        this->chase_published_emergency_yaw = emergency_yaw;
+        this->chase_transition_active = transitioning;
+    }
+    void clearChaseTransition() {
+        this->chase_exterior = false;
+        this->chase_published_emergency_yaw = 0.0;
+        this->chase_transition_active = false;
+    }
+    bool chaseStateChanged(const MapGlobeWalking &previous) const;
     void zoomChaseCamera(double steps);
     void resetChaseCamera();
     bool advanceChaseCamera(double seconds);
@@ -67,6 +82,7 @@ public:
         this->chase_correction = 0.0;
         this->chase_emergency_yaw = 0.0;
         this->chase_clear_seconds = 0.0;
+        clearChaseTransition();
     }
     void requestJump() { if (!this->driving_vehicle) this->jump_requested = true; }
     bool takeJumpRequest() { const bool requested = this->jump_requested; this->jump_requested = false; return requested; }
@@ -92,6 +108,9 @@ private:
     double chase_emergency_yaw = 0.0;
     double chase_clear_seconds = 0.0;
     bool chase_reset_active = false;
+    bool chase_exterior = false;
+    bool chase_transition_active = false;
+    double chase_published_emergency_yaw = 0.0;
 };
 
 #endif // MAP_GLOBE_WALKING_H

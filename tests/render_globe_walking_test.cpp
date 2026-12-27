@@ -131,9 +131,30 @@ int main()
           "obstruction restarts clearance timer");
     check(driving.releaseChaseEmergency(0.1) && near(driving.chaseEmergencyYaw(),0),
           "sustained clearance releases emergency orbit");
+    // Hosts must commit timer-only state during a stationary emergency
+    // hold, otherwise the accumulated clearance never reaches the threshold.
+    driving.holdChaseEmergency(45.0);
+    const MapGlobeWalking before_hold = driving;
+    check(!driving.releaseChaseEmergency(0.1) && driving.chaseStateChanged(before_hold),
+          "clearance timer advances even without a new eye pose");
+    driving.holdChaseEmergency(0.0);
+    check(!driving.chaseTransitionNeeded(45.0), "first exterior publication cuts directly");
+    driving.recordChaseExterior(45.0,false);
+    check(!driving.chaseTransitionNeeded(45.0) && driving.chaseTransitionNeeded(0.0),
+          "only a changed emergency orbit starts a transition");
+    driving.recordChaseExterior(0.0,true);
+    const MapGlobeWalking mid_transition = driving;
+    check(driving.chaseTransitionNeeded(0.0), "transition continues with unchanged target");
+    driving.look(1.0,0.0);
+    check(!driving.chaseTransitionNeeded(0.0) && driving.chaseStateChanged(mid_transition),
+          "manual look cancels active transition");
+    driving.clearChaseTransition();
+    check(!driving.chaseTransitionNeeded(-45.0), "cockpit fallback does not interpolate into exterior");
+    driving.recordChaseExterior(45.0,true);
     driving.holdChaseEmergency(-45.0);
     driving.toggleDrivingCamera();
     check(near(driving.chaseEmergencyYaw(),0), "camera toggle clears emergency orbit");
+    check(!driving.chaseTransitionNeeded(45.0), "camera toggle clears transition history");
     check(near(driving.chaseRecoveryAngle(0.0,0.0),0), "camera toggle clears correction");
     driving.zoomChaseCamera(2);
     check(near(driving.chaseDistanceScale(),1), "cockpit ignores chase zoom");

@@ -196,6 +196,61 @@ int main()
         [](double t) -> std::optional<double> { return t >= 0.5 ? 0.0 : 1.0; }), 1.75));
     CHECK(near(mapGlobeChaseTerrainDistance(4.0, 0.3,
         [](double) -> std::optional<double> { return 0.0; }), 0.0));
+    // Emergency transitions use an angular orbit around the current body,
+    // not a straight interpolation through its cabin.
+    const Vector center{1,2,3};
+    const Vector old_eye{1,2,9};
+    const MapGlobeVehicleChase target{{1,2,-3},180,0};
+    const auto clear = [](Vector) { return true; };
+    const auto clear_path = [](Vector,Vector) { return true; };
+    CHECK(!mapGlobeChaseSegmentOutside(center,old_eye,target.eye,3.0));
+    CHECK(mapGlobeChaseSegmentOutside(center,old_eye,{7,2,3},3.0));
+    CHECK(!mapGlobeChaseSegmentOutside(center,center,center,3.0));
+    CHECK(mapGlobeChaseSegmentOutside(center,old_eye,old_eye,3.0));
+    auto step = mapGlobeChaseTransition(center,old_eye,target,3.0,0.016,clear,clear_path);
+    CHECK(step && std::abs(step->heading_deg) > 0 && std::abs(step->heading_deg) < 180);
+    CHECK(near(std::hypot(step->eye.x-center.x,step->eye.y-center.y,step->eye.z-center.z),6));
+    CHECK(mapGlobeChaseSegmentOutside(center,old_eye,step->eye,3.0));
+    // Reject a blocked intermediate, an invalid previous eye, or a wall
+    // between individually unobstructed endpoints.
+    CHECK(!mapGlobeChaseTransition(center,old_eye,target,3.0,0.016,
+        [&](Vector point) { return near(point,old_eye); },clear_path));
+    CHECK(!mapGlobeChaseTransition(center,old_eye,target,3.0,0.016,
+        [&](Vector point) { return !near(point,old_eye); },clear_path));
+    CHECK(!mapGlobeChaseTransition(center,old_eye,target,3.0,0.016,clear,
+        [](Vector,Vector) { return false; }));
+    CHECK(!mapGlobeChaseTransition(center,center,target,3.0,0.016,clear,clear_path));
+    CHECK(!mapGlobeChaseTransition(center,target.eye,target,3.0,0.016,clear,clear_path));
+    // Even an angular step at the minimum distance may cut the corner
+    // through the clearance sphere: refuse that chord.
+    CHECK(!mapGlobeChaseTransition(center,{1,2,6},{{1,2,0},180,0},3.0,0.016,clear,clear_path));
+    const auto paused = mapGlobeChaseTransition(center,old_eye,target,3.0,0.0,clear,clear_path);
+    CHECK(paused && near(paused->eye,old_eye));
+    const auto stalled = mapGlobeChaseTransition(center,old_eye,target,3.0,10.0,clear,clear_path);
+    const auto bounded = mapGlobeChaseTransition(center,old_eye,target,3.0,0.1,clear,clear_path);
+    CHECK(stalled && bounded && near(stalled->eye,bounded->eye));
+
+    // The angular path wraps across +/-180 degrees by the short way.
+    aowis::physics::BodyState wrap_body;
+    const auto before_wrap = mapGlobeVehicleChaseCamera(wrap_body,access_extent,179);
+    const auto after_wrap = mapGlobeVehicleChaseCamera(wrap_body,access_extent,-179);
+    const auto wrapped_step = mapGlobeChaseTransition(wrap_body.center,before_wrap.eye,
+        after_wrap,3.0,0.016,clear,clear_path);
+    CHECK(wrapped_step && wrapped_step->heading_deg > 179 && wrapped_step->heading_deg < 181);
+    // Frame-to-frame recovery converges without a blind final interpolation.
+    Vector current = old_eye;
+    int steps = 0;
+    for (; steps < 200; ++steps)
+    {
+        const auto next = mapGlobeChaseTransition(center,current,target,3.0,0.016,clear,clear_path);
+        if (!next)
+            break;
+        CHECK(mapGlobeChaseSegmentOutside(center,current,next->eye,3.0));
+        current = next->eye;
+    }
+    CHECK(steps > 1 && steps < 200);
+    CHECK(std::hypot(current.x-target.eye.x,current.y-target.eye.y,current.z-target.eye.z) < 0.01);
+
     const double nan = std::numeric_limits<double>::quiet_NaN();
     CHECK(!mapGlobeSherpCollisionShape({{0,nan,0},{1,1,1}}));
     CHECK(!mapGlobeVehicleCollisionBox(*frame, origin, 0, 0, nan, bounds));

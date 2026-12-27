@@ -50,6 +50,58 @@ inline double mapGlobeChaseMinimumDistance(aowis::physics::Vector half_extent, d
     return std::hypot(half_extent.x, half_extent.y, half_extent.z) + clearance;
 }
 
+// The occupied vehicle is ignored by the physics sweep. Independently
+// reject chords that pass through its conservative clearance sphere.
+inline bool mapGlobeChaseSegmentOutside(aowis::physics::Vector center,
+    aowis::physics::Vector start, aowis::physics::Vector end, double minimum)
+{
+    using Vector = aowis::physics::Vector;
+    const Vector a{start.x-center.x, start.y-center.y, start.z-center.z};
+    const Vector d{end.x-start.x, end.y-start.y, end.z-start.z};
+    const double length2 = d.x*d.x + d.y*d.y + d.z*d.z;
+    const double t = length2 > 0.0
+        ? std::clamp(-(a.x*d.x + a.y*d.y + a.z*d.z) / length2, 0.0, 1.0) : 0.0;
+    return std::hypot(a.x+t*d.x, a.y+t*d.y, a.z+t*d.z) + 1e-6 >= minimum;
+}
+
+// The destination has already been accepted by the orbit solver. Only
+// return an intermediate pose if both its sightline and the swept movement
+// from the previously published eye are clear. Otherwise the caller cuts
+// to the validated destination, rather than animating through an obstacle.
+template<class Visible, class SweepClear>
+inline std::optional<MapGlobeVehicleChase> mapGlobeChaseTransition(
+    aowis::physics::Vector center, aowis::physics::Vector previous,
+    const MapGlobeVehicleChase &target, double minimum, double seconds,
+    Visible visible, SweepClear sweepClear)
+{
+    using Vector = aowis::physics::Vector;
+    constexpr double rad = std::numbers::pi / 180.0;
+    const Vector a{previous.x-center.x, previous.y-center.y, previous.z-center.z};
+    const Vector b{target.eye.x-center.x, target.eye.y-center.y, target.eye.z-center.z};
+    const double r0 = std::hypot(a.x,a.y,a.z);
+    const double r1 = std::hypot(b.x,b.y,b.z);
+    if (!std::isfinite(r0) || !std::isfinite(r1) || r0 + 1e-6 < minimum ||
+        r1 + 1e-6 < minimum || r0 <= 0.0 || r1 <= 0.0 ||
+        std::hypot(a.x-b.x,a.y-b.y,a.z-b.z) < 0.01)
+        return std::nullopt;
+    const double h0 = std::atan2(-a.x,a.z) / rad;
+    const double e0 = -std::atan2(a.y,std::hypot(a.x,a.z)) / rad;
+    const double dt = std::isfinite(seconds) ? std::clamp(seconds,0.0,0.1) : 0.0;
+    const double blend = 1.0 - std::exp(-8.0 * dt);
+    const double heading = h0 + std::remainder(target.heading_deg-h0,360.0)*blend;
+    const double elevation = std::lerp(e0,target.elevation_deg,blend);
+    const double radius = std::max(minimum,std::lerp(r0,r1,blend));
+    const double back = radius * std::cos(elevation*rad);
+    const MapGlobeVehicleChase intermediate{
+        {center.x-std::sin(heading*rad)*back,center.y-radius*std::sin(elevation*rad),
+         center.z+std::cos(heading*rad)*back},heading,elevation};
+    if (!mapGlobeChaseSegmentOutside(center,previous,intermediate.eye,minimum) ||
+        !visible(previous) || !visible(intermediate.eye) ||
+        !sweepClear(previous,intermediate.eye))
+        return std::nullopt;
+    return intermediate;
+}
+
 // Supplement the physics cast with samples of the retained rendered surface.
 // Unknown samples do not imply sea level or override a physics hit.
 // Return the last sampled distance before a known obstruction.

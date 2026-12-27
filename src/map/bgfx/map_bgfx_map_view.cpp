@@ -898,11 +898,13 @@ MapGlobeWalkingStep MapBgfxMapView::advanceWalkingPhysics(
             this->vehicle_gpu.wheelRig() ? &this->vehicle_gpu.wheelRig()->collisionShape : nullptr);
     else
         this->terrain_physics.clearVehicleColliders();
+    const bool previous_cockpit = walking.cockpitCamera();
     if (this->vehicle_camera_toggle_pending)
     {
         this->vehicle_camera_toggle_pending = false;
         walking.toggleDrivingCamera();
     }
+    const bool camera_mode_changed = previous_cockpit != walking.cockpitCamera();
     const auto step = this->terrain_physics.advanceWalking(this->globe_surface->preparation(),
         walking, right, forward, seconds, running);
     // The player may be stationary while a vehicle drops, rolls or settles.
@@ -910,7 +912,10 @@ MapGlobeWalkingStep MapBgfxMapView::advanceWalkingPhysics(
     if (this->terrain_physics.captureVehicleStates(
             std::span(this->vehicles.data(), std::size_t(this->vehicles.size()))))
         requestRedraw();
-    return step;
+    // A temporary in-seat fallback can already have the exact cockpit pose.
+    // Still publish an explicit C toggle (including cleared transition state)
+    // so hosts that copy back only Moved steps retain the requested mode.
+    return camera_mode_changed ? MapGlobeWalkingStep::Moved : step;
 }
 
 bool MapBgfxMapView::cachedTerrainElevationAtCoordinate(const CoordinateWGS84 &coordinate,
