@@ -99,13 +99,13 @@ bool updateDrivingCamera(const MapGlobePhysicsFrame &physics_frame,
             const double fraction = world.cameraCastFraction(local.center, desired, radius, ignored);
             return std::max(0.0, distance * fraction - (fraction < 1.0 ? clearance : 0.0));
         };
+        const double requested = -chase.elevation_deg;
+        const double neutral = mapGlobeVehicleChaseDefaultAngle(*extent);
         double permitted = permittedDistance(chase);
         // If retraction would enter the chassis, search upward for a clear
         // orbit at the same yaw. Never force a minimum distance through terrain.
         if (permitted < minimum)
         {
-            const double requested = -chase.elevation_deg;
-            const double neutral = mapGlobeVehicleChaseDefaultAngle(*extent);
             for (double angle = std::min(89.0, requested + 5.0); angle > requested; )
             {
                 const auto candidate = mapGlobeVehicleChaseCamera(body, *extent,
@@ -124,6 +124,23 @@ bool updateDrivingCamera(const MapGlobePhysicsFrame &physics_frame,
         // No valid exterior position: retain the last published camera pose.
         if (permitted < minimum)
             return false;
+        // Recover only the automatic correction, not the user's mouse input.
+        // Every interpolated angle must independently pass the collision query.
+        const double required = std::max(0.0, -chase.elevation_deg - requested);
+        const double recovering = std::min(89.0 - requested,
+            walking.chaseRecoveryAngle(required, seconds));
+        if (recovering > required)
+        {
+            const auto candidate = mapGlobeVehicleChaseCamera(body, *extent,
+                walking.drivingYaw(), neutral - requested - recovering, walking.chaseDistanceScale());
+            const double available = permittedDistance(candidate);
+            if (available >= minimum)
+            {
+                chase = candidate;
+                permitted = available;
+            }
+        }
+        walking.setChaseCorrection(std::max(0.0, -chase.elevation_deg - requested));
         const double distance = std::hypot(chase.eye.x-body.center.x, chase.eye.y-body.center.y,
                                            chase.eye.z-body.center.z);
         const double scale = std::max(minimum, walking.resolveChaseDistance(permitted, seconds)) / distance;

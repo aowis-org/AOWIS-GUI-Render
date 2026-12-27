@@ -118,7 +118,14 @@ int main()
     check(driving.advanceChaseCamera(0.1) && driving.drivingYaw() > 0 && driving.drivingYaw() < 5, "reset animates orbit");
     driving.advanceChaseCamera(2.0);
     check(near(driving.chaseDistanceScale(),1) && near(driving.drivingYaw(),0) && near(driving.drivingPitch(),0), "reset restores default chase pose");
+    driving.setChaseCorrection(30.0);
+    const double recovery = driving.chaseRecoveryAngle(0.0, 0.1);
+    check(recovery > 0.0 && recovery < 30.0, "automatic angle recovers smoothly");
+    check(near(driving.chaseRecoveryAngle(40.0, 0.1),40.0), "urgent correction is immediate");
+    check(near(driving.chaseRecoveryAngle(0.0, 0.0),30.0), "zero time preserves correction");
+    check(near(driving.drivingPitch(),0), "automatic correction preserves requested pitch");
     driving.toggleDrivingCamera();
+    check(near(driving.chaseRecoveryAngle(0.0,0.0),0), "camera toggle clears correction");
     driving.zoomChaseCamera(2);
     check(near(driving.chaseDistanceScale(),1), "cockpit ignores chase zoom");
     check(driving.cockpitCamera() && near(driving.drivingYaw(),0), "cockpit toggle resets look");

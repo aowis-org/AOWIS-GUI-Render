@@ -57,6 +57,15 @@ bool MapGlobeWalking::look(double heading_delta_deg, double elevation_delta_deg)
     return true;
 }
 
+double MapGlobeWalking::chaseRecoveryAngle(double required, double seconds) const
+{
+    if (required >= this->chase_correction)
+        return required;
+    const double dt = std::isfinite(seconds) ? std::max(0.0, seconds) : 0.0;
+    const double result = required + (this->chase_correction - required) * std::exp(-8.0 * dt);
+    return result - required < 0.01 ? required : result;
+}
+
 double MapGlobeWalking::resolveChaseDistance(double permitted, double seconds)
 {
     if (this->chase_actual_distance < 0.0 || permitted <= this->chase_actual_distance)
