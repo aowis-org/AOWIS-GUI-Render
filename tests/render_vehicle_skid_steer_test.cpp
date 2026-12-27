@@ -1,4 +1,5 @@
 #include "physics/vehicle_skid_steer.h"
+#include "physics/vehicle_tire_grip.h"
 #include <cstdlib>
 #include <iostream>
 #include <limits>
@@ -75,6 +76,34 @@ int main()
             CHECK(symmetric && symmetric->leftRatio == v->rightRatio &&
                 symmetric->rightRatio == v->leftRatio && symmetric->throttle == v->throttle);
         }
-    std::cout << "Conservative skid-steer mapping, symmetry and bounds passed\n";
+    // Grip has two distinct functions: steering-induced axle scrub and
+    // resistance to chassis translation. A pure pivot at rest must not
+    // receive the same high lateral coefficient as a straight-line skid.
+    const auto near = [](float a, float b) { return std::abs(a-b) < 1e-6f; };
+    CHECK(near(vehicleLateralGrip(1.0,1.0,0.0),VehicleSideGrip));
+    CHECK(near(vehicleLateralGrip(1.0,1.0,3.0),VehicleSideGrip));
+    CHECK(near(vehicleLateralGrip(1.0,0.6,0.0),VehicleScrubGrip));
+    CHECK(near(vehicleLateralGrip(0.6,1.0,0.0),VehicleScrubGrip));
+    CHECK(near(vehicleLateralGrip(1.0,0.6,0.5),VehicleScrubGrip));
+    CHECK(near(vehicleLateralGrip(1.0,0.6,1.8),VehicleSideGrip));
+    CHECK(near(vehicleLateralGrip(1.0,0.6,-3.0),VehicleSideGrip));
+    const float mid = vehicleLateralGrip(1.0,0.6,1.1);
+    CHECK(mid > VehicleScrubGrip && mid < VehicleSideGrip);
+    CHECK(near(vehicleLateralGrip(1.0,0.6,nan),VehicleScrubGrip));
+    float previous = VehicleScrubGrip;
+    for (int i=0; i<=300; ++i) {
+        const double speed = i/100.0;
+        const float grip = vehicleLateralGrip(1.0,0.6,speed);
+        CHECK(grip >= previous && grip >= VehicleScrubGrip && grip <= VehicleSideGrip);
+        CHECK(near(grip,vehicleLateralGrip(0.6,1.0,-speed)));
+        previous = grip;
+    }
+    const float surface = 0.2f;
+    CHECK(near(vehicleCombinedGrip(VehicleLongitudinalGrip,surface),std::sqrt(2.0f*surface)));
+    CHECK(near(vehicleCombinedGrip(VehicleSideGrip,surface) /
+        vehicleCombinedGrip(VehicleScrubGrip,surface),1.5f));
+    CHECK(vehicleCombinedGrip(VehicleSideGrip,0.0f)==0.0f);
+    CHECK(vehicleCombinedGrip(VehicleSideGrip,-1.0f)==0.0f);
+    std::cout << "Conservative skid-steer mapping, symmetry, bounds and tire grip response passed\n";
     return EXIT_SUCCESS;
 }

@@ -157,13 +157,17 @@ temporary mapping avoids the former extreme 10:1 speed split. It has no
 speed-dependent or retained steering state; releasing steering restores
 equal side ratios and the requested straight-line throttle immediately.
 The larger minimum turning circle is a trade-off until dedicated clutch
-and brake steering is modeled. The wheels use longitudinal friction 2.0
-and lateral friction 1.8; raising lateral friction from 0.8 increases the
-combined lateral coefficient on the same surface by 50% under Jolt's
-geometric-mean friction rule. Terrain friction, straight drive torque and
-the conservative steering mapping are unchanged. This targets sideways
-slip rather than increasing the longitudinal forces available to drive a
-spin. Motor torque, single low-range transmission and grip are provisional.
+and brake steering is modeled. The wheels retain longitudinal friction
+2.0. A constant lateral coefficient of 1.8 locked steering in the native
+drive test, so the Jolt contact-friction callback distinguishes intentional
+steering scrub from unwanted sideways translation. It uses 0.8 lateral
+friction for full steering with little chassis-side velocity, recovers
+progressively toward 1.8 between 0.5 and 1.8 m/s of lateral slip, and uses
+1.8 when driving straight or parked. It combines these coefficients with
+the actual surface friction via Jolt's geometric-mean rule. No torque,
+chassis velocity, steering ratio or terrain friction is overridden.
+This is a provisional contact approximation, not a measured pneumatic
+tire model or dedicated wet-clutch controller.
 Terrain changes wake parked vehicles so support is recomputed, and removal
 detaches both constraint and step listener.
 Wheel casts handle tire/terrain and tire/body support, but are not solid

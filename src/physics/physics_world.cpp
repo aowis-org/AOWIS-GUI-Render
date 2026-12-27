@@ -1,4 +1,5 @@
 #include "physics_world.h"
+#include "vehicle_tire_grip.h"
 #include <Jolt/Jolt.h>
 #include <Jolt/RegisterTypes.h>
 #include <Jolt/Core/Factory.h>
@@ -302,14 +303,10 @@ World::Body World::addDynamicVehicleBody(const VehicleCollisionShape &shape, con
         wheel->mSuspensionMinLength = static_cast<float>(suspension.minLength);
         wheel->mSuspensionMaxLength = static_cast<float>(suspension.maxLength);
         wheel->mSuspensionSpring = JPH::SpringSettings(JPH::ESpringMode::FrequencyAndDamping, 2.6f, 0.8f);
-        // Improve resistance to sideways sliding without increasing the
-        // longitudinal force that can drive a turn into a spin. Jolt uses
-        // the geometric mean of tire and surface friction, so changing only
-        // 0.8 -> 1.8 raises effective lateral grip by 50% on the same surface.
-        // Retain a little lower lateral than longitudinal grip for tire scrub.
-        // These are tuning parameters, not measured SHERP coefficients.
-        wheel->mLongitudinalFriction = 2.0f;
-        wheel->mLateralFriction = 1.8f;
+        // Baseline tire coefficients. The per-contact friction callback
+        // below allows steering scrub without sacrificing straight-line grip.
+        wheel->mLongitudinalFriction = VehicleLongitudinalGrip;
+        wheel->mLateralFriction = VehicleScrubGrip;
         settings.mWheels.push_back(wheel.GetPtr());
     }
 
@@ -342,6 +339,24 @@ World::Body World::addDynamicVehicleBody(const VehicleCollisionShape &shape, con
     JPH::TrackedVehicleController *controller =
         static_cast<JPH::TrackedVehicleController *>(constraint->GetController());
     controller->SetDriverInput(0.0f, 1.0f, 1.0f, 1.0f);
+    // Jolt invokes its friction-combination callback for each contacted
+    // wheel during the simulation step. This only changes friction limits;
+    // the solver applies contact impulses, never a synthetic yaw/velocity
+    // correction. Capture non-owning pointers whose lifetime is the
+    // constraint's own lifetime (detached before the body is destroyed).
+    const JPH::Body *chassisBody = constraint->GetVehicleBody();
+    constraint->SetCombineFriction([chassisBody, controller](
+        JPH::uint, float &longitudinal, float &lateral,
+        const JPH::Body &surfaceBody, const JPH::SubShapeID &) {
+        const JPH::Vec3 right = chassisBody->GetRotation() * JPH::Vec3::sAxisX();
+        const JPH::Vec3 surfaceVelocity = surfaceBody.IsStatic() ? JPH::Vec3::sZero()
+                                                               : surfaceBody.GetLinearVelocity();
+        const double sideSpeed = (chassisBody->GetLinearVelocity() - surfaceVelocity).Dot(right);
+        const float surfaceGrip = surfaceBody.GetFriction();
+        longitudinal = vehicleCombinedGrip(longitudinal, surfaceGrip);
+        lateral = vehicleCombinedGrip(vehicleLateralGrip(controller->GetLeftRatio(),
+            controller->GetRightRatio(), sideSpeed), surfaceGrip);
+    });
     this->impl->vehicles.emplace(handle, constraint);
     this->impl->system.AddConstraint(constraint.GetPtr());
     this->impl->system.AddStepListener(constraint.GetPtr());

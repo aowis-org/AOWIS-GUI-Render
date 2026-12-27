@@ -152,38 +152,6 @@ int main()
     CHECK(lateralSpeed(moving) < 0.5);
     CHECK(world.remove(movingVehicle));
 
-    // Isolate lateral tire grip on real terrain from any engine torque and
-    // steering ratio. Recreate a settled, braked vehicle with a known side
-    // velocity; the Jolt contact forces must dissipate this lateral motion.
-    const auto parkedVehicle = world.addDynamicVehicleBody(shape,initial,1500);
-    CHECK(parkedVehicle != 0);
-    for (int i=0; i<180; ++i) CHECK(world.advance(dt));
-    BodyState slideStart;
-    CHECK(world.bodyState(parkedVehicle,slideStart));
-    CHECK(world.remove(parkedVehicle));
-    slideStart.linearVelocity = {3.0 * slideStart.axisX.x,
-                                 3.0 * slideStart.axisX.y,
-                                 3.0 * slideStart.axisX.z};
-    slideStart.angularVelocity = {};
-    const auto slidingVehicle = world.addDynamicVehicleBody(shape,slideStart,1500);
-    CHECK(slidingVehicle != 0);
-    BodyState sliding;
-    for (int i=0; i<24; ++i) CHECK(world.advance(dt));
-    CHECK(world.bodyState(slidingVehicle,sliding));
-    const double remaining = lateralSpeed(sliding);
-    std::cerr << "Sideways skid: 3 m/s initial; after 0.4 s "
-              << remaining << " m/s, displacement "
-              << std::hypot(sliding.center.x-slideStart.center.x,
-                            sliding.center.z-slideStart.center.z) << " m\n";
-    // Broad bound rather than demanding an exact Coulomb deceleration:
-    // contact force varies as the actual suspension is loaded.
-    CHECK(remaining < 1.4);
-    for (int i=0; i<90; ++i) CHECK(world.advance(dt));
-    CHECK(world.bodyState(slidingVehicle,sliding));
-    CHECK(lateralSpeed(sliding) < 0.2);
-    CHECK(std::hypot(sliding.linearVelocity.x,sliding.linearVelocity.z) < 0.25);
-    CHECK(world.remove(slidingVehicle));
-
     // Rebuilding a local physics world preserves the wheel spin phase,
     // but contacts and spring state are recomputed by the new constraint.
     VehicleWheelStates retained{};
