@@ -68,10 +68,11 @@ bool liftNewVehicleAboveTerrain(const MapGlobeSurfacePreparation &surface,
 
 // Build the chase pose in a tangent frame at the actual vehicle rather
 // than the older (potentially kilometre-distant) Jolt world origin.
-bool updateDrivingCamera(const MapGlobePhysicsFrame &physics_frame,
+bool updateDrivingCamera(const MapGlobeSurfacePreparation &surface,
+    const MapGlobePhysicsFrame &physics_frame,
     const aowis::physics::BodyState &local, const MapGlobeVehicleBounds &bounds,
     MapGlobeWalking &walking, const aowis::physics::World &world,
-    aowis::physics::World::Body ignored, double seconds)
+    aowis::physics::World::Body ignored, double seconds, bool coverage_ready)
 {
     const auto ecef = mapGlobeVehicleBodyToEcef(physics_frame, local);
     double lon = 0.0, lat = 0.0;
@@ -97,7 +98,29 @@ bool updateDrivingCamera(const MapGlobePhysicsFrame &physics_frame,
             const double distance = std::hypot(desired.x-local.center.x, desired.y-local.center.y,
                                                desired.z-local.center.z);
             const double fraction = world.cameraCastFraction(local.center, desired, radius, ignored);
-            return std::max(0.0, distance * fraction - (fraction < 1.0 ? clearance : 0.0));
+            const double physical = std::max(0.0, distance * fraction - (fraction < 1.0 ? clearance : 0.0));
+            if (coverage_ready || physical <= 0.0)
+                return physical;
+            return mapGlobeChaseTerrainDistance(physical, radius + clearance,
+                [&](double sample) -> std::optional<double> {
+                    const double t = sample * physical / distance;
+                    const auto point = physics_frame.toEcef({
+                        local.center.x + (desired.x-local.center.x)*t,
+                        local.center.y + (desired.y-local.center.y)*t,
+                        local.center.z + (desired.z-local.center.z)*t});
+                    CoordinateWGS84 coordinate;
+                    double height = 0.0, ground = 0.0;
+                    if (!GeoWgs84Ellipsoid::ecefToGeodetic(GeoWgs84Ellipsoid::EcefPositionD{point.x, point.y, point.z},
+                        &coordinate.longitude_deg, &coordinate.latitude_deg, &height))
+                        return std::nullopt;
+                    constexpr double ray_start = 9000.0 * MapModel::MaxView3dVerticalExaggeration + 1000.0;
+                    const auto kind = surface.drawnSurfaceHeightAt(coordinate, ray_start, &ground);
+                    if (kind == MapGlobeSurfacePreparation::DrawnSurfaceHeight::Unknown)
+                        return std::nullopt;
+                    if (kind == MapGlobeSurfacePreparation::DrawnSurfaceHeight::Flat)
+                        ground = 0.0;
+                    return height - ground;
+                });
         };
         const double requested = -chase.elevation_deg;
         const double neutral = mapGlobeVehicleChaseDefaultAngle(*extent);
@@ -320,7 +343,7 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advanceWalking(
     using Step = MapGlobeWalkingStep;
     using aowis::physics::CharacterState;
     using aowis::physics::Vector;
-    if (!this->coverage_ready || !this->impl || surface.windowDirty())
+    if (!this->impl || surface.windowDirty())
     {
         parkVehicles();
         return Step::Waiting;
@@ -329,6 +352,25 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advanceWalking(
         !std::isfinite(right) || !std::isfinite(forward))
         return Step::Unchanged;
 
+    if (!this->coverage_ready)
+    {
+        parkVehicles();
+        if (this->occupied_vehicle_id != 0)
+        {
+            const auto it = this->impl->vehicle_bodies.find(this->occupied_vehicle_id);
+            aowis::physics::BodyState body;
+            if (it != this->impl->vehicle_bodies.end() && it->second != 0 &&
+                this->impl->world.bodyState(it->second, body))
+            {
+                const bool resetting = walking.advanceChaseCamera(seconds);
+                const bool moved = updateDrivingCamera(surface, this->impl->frame, body,
+                    this->occupied_bounds, walking, this->impl->world, it->second, seconds, false);
+                if (moved || resetting)
+                    return Step::Moved;
+            }
+        }
+        return Step::Waiting;
+    }
     if (this->occupied_vehicle_id != 0)
     {
         const auto it = this->impl->vehicle_bodies.find(this->occupied_vehicle_id);
@@ -347,8 +389,8 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advanceWalking(
             return Step::Waiting;
         }
         const bool resetting = walking.advanceChaseCamera(seconds);
-        const bool camera_moved = updateDrivingCamera(this->impl->frame,body,this->occupied_bounds,walking,
-                                                       this->impl->world,it->second,seconds);
+        const bool camera_moved = updateDrivingCamera(surface, this->impl->frame,body,this->occupied_bounds,walking,
+                                                       this->impl->world,it->second,seconds,true);
         return camera_moved || resetting ? Step::Moved : Step::Unchanged;
     }
     // A vanished vehicle/disabled render must not respawn the character
@@ -613,8 +655,8 @@ bool MapGlobeTerrainPhysics::toggleDriving(const MapGlobeSurfacePreparation &sur
         if (selected == 0)
             return false;
         MapGlobeWalking camera = walking;
-        if (!updateDrivingCamera(this->impl->frame,selected_body,bounds,camera,
-                                 this->impl->world,this->impl->vehicle_bodies.at(selected),0.0))
+        if (!updateDrivingCamera(surface, this->impl->frame,selected_body,bounds,camera,
+                                 this->impl->world,this->impl->vehicle_bodies.at(selected),0.0,true))
             return false;
         if (this->impl->character != 0 && !this->impl->world.removeCharacter(this->impl->character))
             return false;

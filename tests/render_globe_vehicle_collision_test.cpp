@@ -190,6 +190,12 @@ int main()
     CHECK(left_exit.z < -2.0 && right_exit.z > 2.0);
     CHECK(mapGlobeVehicleAccessDistance(right_exit,access,access_extent) > 0.8);
 
+    CHECK(near(mapGlobeChaseTerrainDistance(4.0, 0.3,
+        [](double) -> std::optional<double> { return std::nullopt; }), 4.0));
+    CHECK(near(mapGlobeChaseTerrainDistance(4.0, 0.3,
+        [](double t) -> std::optional<double> { return t >= 0.5 ? 0.0 : 1.0; }), 1.75));
+    CHECK(near(mapGlobeChaseTerrainDistance(4.0, 0.3,
+        [](double) -> std::optional<double> { return 0.0; }), 0.0));
     const double nan = std::numeric_limits<double>::quiet_NaN();
     CHECK(!mapGlobeSherpCollisionShape({{0,nan,0},{1,1,1}}));
     CHECK(!mapGlobeVehicleCollisionBox(*frame, origin, 0, 0, nan, bounds));

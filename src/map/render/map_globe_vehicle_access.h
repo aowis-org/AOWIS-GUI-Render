@@ -50,6 +50,26 @@ inline double mapGlobeChaseMinimumDistance(aowis::physics::Vector half_extent, d
     return std::hypot(half_extent.x, half_extent.y, half_extent.z) + clearance;
 }
 
+// Supplement the physics cast with samples of the retained rendered surface.
+// Unknown samples do not imply sea level or override a physics hit.
+// Return the last sampled distance before a known obstruction.
+template<class HeightClearance>
+inline double mapGlobeChaseTerrainDistance(double distance, double clearance,
+                                           HeightClearance heightClearance)
+{
+    if (!std::isfinite(distance) || distance <= 0.0)
+        return 0.0;
+    const int steps = std::max(1, int(std::ceil(distance / 0.25)));
+    for (int i = 0; i <= steps; ++i)
+    {
+        const double fraction = double(i) / steps;
+        const std::optional<double> height = heightClearance(fraction);
+        if (height && std::isfinite(*height) && *height < clearance)
+            return distance * double(std::max(0, i - 1)) / steps;
+    }
+    return distance;
+}
+
 // Driver eye in the SHERP asset's metric coordinates (left seat, above
 // the cushion and ahead of the backrest). GLB axes are right/up/forward.
 inline MapGlobeVehicleChase mapGlobeVehicleCockpitCamera(
