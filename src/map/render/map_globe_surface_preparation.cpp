@@ -243,6 +243,7 @@ void MapGlobeSurfacePreparation::restoreRegularTopology(MapGlobeSurfaceTile *til
         tile->native_dem=false;
         tile->native_dem_rejected=true; // avoid retrying a GPU allocation failure each frame
         tile->native_surface_vertex_count=0;
+        tile->native_wire_indices.clear();
         tile->native_cell_size_m=0;
         tile->grid_cell_count=tile->terrain_cell_count;
         tile->vertex_count=mapGlobeTileVertexCount(tile->grid_cell_count);
@@ -1530,6 +1531,7 @@ bool MapGlobeSurfacePreparation::applyNativeTerrainMeshes(bool *more_ready)
             this->reported_native_mesh_ready=true;
         }
         tile->native_surface_vertex_count=mesh->surface_vertex_count;
+        tile->native_wire_indices=QVector<quint16>(mesh->mesh.wire_indices.begin(),mesh->mesh.wire_indices.end());
         tile->native_cell_size_m=GeoWgs84Ellipsoid::EquatorialRadiusM
             * qDegreesToRadians(std::max(grid.geometry.step_lat_deg,
                 grid.geometry.step_lon_deg*std::cos(qDegreesToRadians(grid.geometry.first_latitude_deg))));
@@ -2029,17 +2031,26 @@ bool MapGlobeSurfacePreparation::visibleTerrainSamplingAtCoordinate(
 void MapGlobeSurfacePreparation::rebuildWireframeVertices()
 {
     this->wireframe_vertices.clear();
-    qsizetype grid_index_count = this->cap_indices.size();
+    qsizetype grid_index_count = this->cap_indices.size()*2;
     for (const MapGlobeSurfaceTile &tile : this->window_tiles)
-        grid_index_count += tile.surfaceIndexCount();
-    this->wireframe_vertices.reserve(grid_index_count * 2);
+        grid_index_count += tile.native_dem ? tile.native_wire_indices.size() : tile.surfaceIndexCount()*2;
+    this->wireframe_vertices.reserve(grid_index_count);
     // Each tile's grid; its skirt is a hidden crack filler, not mesh
     // structure worth showing.
     for (const MapGlobeSurfaceTile &tile : this->window_tiles)
     {
-        // Always show the actual retained triangle mesh when requested,
-        // including a temporary normalized surface. The original source
-        // geometry replaces this topology as soon as its mesh is ready.
+        // Native terrain has a separate line topology: only genuine DEM
+        // triangle edges. Texture clipping must never create visible grid
+        // lines. Fallback terrain retains its ordinary wireframe.
+        if (tile.native_dem)
+        {
+            for (const auto index:tile.native_wire_indices)
+            {
+                const auto &v=this->window_vertices.at(tile.first_vertex+index);
+                this->wireframe_vertices.append(MapGlobeSurfaceWireframeVertex{v.x,v.y,v.z});
+            }
+            continue;
+        }
         const QVector<quint16> &tile_indices = tile.meshIndices();
         if (tile.grid_cell_count >= 1 && tile.index_count == tile_indices.size())
         {

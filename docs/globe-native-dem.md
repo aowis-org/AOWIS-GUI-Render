@@ -62,8 +62,10 @@ The tile is replaced only if its full surface is covered by one native
 window. No-data, unsupported coverage and mixed grid boundaries use the
 normalized fallback. Skirts mask edges, including native-to-normalized
 transitions; this is not yet a continuous mixed-LOD stitching algorithm.
-Picking, draping and the terrain wireframe use the retained source
-triangles, excluding skirts. The collision export can consume the same
+Picking and draping use the retained surface triangles, excluding skirts.
+The native terrain wireframe instead uses only original DEM triangle edges
+clipped to the tile. The line indices reference the same retained surface
+vertices, but imagery-tile cuts and triangulation fan edges do not appear. The collision export can consume the same
 surface prefix, but walking/physics-coverage tiles deliberately stay
 normalized for this increment, pending the navigation consistency work.
 
@@ -101,9 +103,10 @@ texture addressing, not the native sample spacing. Overview and
 walking/physics-coverage tiles retain the previous policy.
 
 While the source is being loaded or is unavailable, the normalized terrain
-provides a temporary visual surface. The wireframe switch always draws the
-retained surface triangles, including fallback terrain; it must never leave
-terrain undrawn merely because native data is unavailable. Turning the
+provides a temporary visual surface. The wireframe switch draws original
+DEM edges for native tiles, and retained surface triangles for fallback
+terrain; it must never leave terrain undrawn merely because native data
+is unavailable. Turning the
 wireframe on prints native transport availability and the numbers of native,
 waiting, rejected and other terrain tiles in the retained window. The
 explicit diagnostic switch `AOWIS_GLOBE_NATIVE_DEM=0` restores the normalized

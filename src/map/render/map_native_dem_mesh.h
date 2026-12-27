@@ -50,6 +50,8 @@ struct MapNativeDemMesh
     std::vector<MapGlobeSurfaceVertex> vertices;
     // Same outward winding / diagonal as mapGlobeTileIndices().
     std::vector<std::uint16_t> indices;
+    // Populated by tile clipping: original DEM triangle edges only.
+    std::vector<std::uint16_t> wire_indices;
 };
 
 struct MapNativeDemPosition { double x, y, z; };

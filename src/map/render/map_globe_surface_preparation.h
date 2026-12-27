@@ -74,6 +74,7 @@ struct MapGlobeSurfaceTile
     bool native_dem = false;
     bool native_dem_rejected = false;
     int native_surface_vertex_count = 0;
+    QVector<quint16> native_wire_indices; // original DEM edges, relative to first_vertex
     double native_cell_size_m = 0.0;
     int surfaceIndexCount() const;
     const QVector<quint16> &meshIndices() const;

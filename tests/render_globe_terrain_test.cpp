@@ -452,11 +452,11 @@ void testNativeSurfaceReplacement(bool reduced_normalized=false)
     preparation.setRenderOriginEcef(GeoWgs84Ellipsoid::geodeticToEcefD(18,12,0));
     expectTrue(preparation.prepareVisibleWindow(viewport),"prepare high detail native test view");
     const auto verifyWireframe=[&] {
-        qsizetype surface_indices=preparation.capIndices().size();
+        qsizetype wire_vertices=preparation.capIndices().size()*2;
         for (const auto &tile:preparation.windowTiles())
-            surface_indices+=tile.surfaceIndexCount();
-        expectTrue(preparation.wireframeVertices().size()==surface_indices*2,
-                   "wireframe always includes actual retained surface triangles");
+            wire_vertices+=tile.native_dem?tile.native_wire_indices.size():tile.surfaceIndexCount()*2;
+        expectTrue(preparation.wireframeVertices().size()==wire_vertices,
+                   "wireframe uses native source edges and ordinary fallback triangles");
     };
     verifyWireframe();
     bool more=false;
@@ -465,6 +465,10 @@ void testNativeSurfaceReplacement(bool reduced_normalized=false)
     for (auto &tile:preparation.windowTiles())
     {
         if (!tile.native_dem) continue;
+        expectTrue(!tile.native_wire_indices.isEmpty() && tile.native_wire_indices.size()%2==0,
+                   "native DEM has original wire edges");
+        for (auto index:tile.native_wire_indices)
+            expectTrue(index<tile.native_surface_vertex_count,"native wire index references surface");
         if (reduced_normalized)
             expectTrue(tile.terrain_zoom<preparation.terrainLevels().maximum_zoom,
                        "native mesh does not depend on maximum normalized terrain LOD");
