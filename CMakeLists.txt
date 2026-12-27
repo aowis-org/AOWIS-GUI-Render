@@ -899,6 +899,10 @@ if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING AND AOWIS_RENDER_BUILD_PHYSICS)
     target_link_libraries(aowis-render-physics-vehicle-drive-tests PRIVATE AOWIS::RenderPhysics)
     add_test(NAME aowis-render-physics-vehicle-drive COMMAND aowis-render-physics-vehicle-drive-tests)
     set_tests_properties(aowis-render-physics-vehicle-drive PROPERTIES LABELS "aowis;physics;integration" TIMEOUT 30)
+    add_test(NAME aowis-render-physics-vehicle-compact-drive
+        COMMAND aowis-render-physics-vehicle-drive-tests --compact)
+    set_tests_properties(aowis-render-physics-vehicle-compact-drive PROPERTIES
+        LABELS "aowis;physics;integration" TIMEOUT 30)
     # Keep lateral sliding independent of steering so a turn failure cannot
     # conceal the measured sideways stopping result.
     add_executable(aowis-render-physics-vehicle-lateral-tests tests/render_physics_vehicle_lateral_test.cpp)

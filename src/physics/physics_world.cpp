@@ -288,6 +288,14 @@ World::Body World::addDynamicVehicleBody(const VehicleCollisionShape &shape, con
         track.mDifferentialRatio = 6.0f;
     }
     settings.mController = controllerSettings.GetPtr();
+    // Lateral scrub moment scales with wheelbase, whereas longitudinal
+    // traction's turning moment scales with track width. Compute the
+    // coefficient from the actual axle centres rather than chassis bounds.
+    const double trackWidth = 0.5 * (std::abs(shape.wheels[1].center.x-shape.wheels[0].center.x) +
+                                    std::abs(shape.wheels[3].center.x-shape.wheels[2].center.x));
+    const double wheelbase = 0.5 * (std::abs(shape.wheels[2].center.z-shape.wheels[0].center.z) +
+                                   std::abs(shape.wheels[3].center.z-shape.wheels[1].center.z));
+    const float scrubGrip = vehicleScrubGripForGeometry(trackWidth, wheelbase);
     for (const WheelCollisionShape &part : shape.wheels) {
         JPH::Ref<JPH::WheelSettingsTV> wheel = new JPH::WheelSettingsTV();
         // Scale suspension travel to the tire size, with nominal ride
@@ -306,7 +314,7 @@ World::Body World::addDynamicVehicleBody(const VehicleCollisionShape &shape, con
         // Baseline tire coefficients. The per-contact friction callback
         // below allows steering scrub without sacrificing straight-line grip.
         wheel->mLongitudinalFriction = VehicleLongitudinalGrip;
-        wheel->mLateralFriction = VehicleScrubGrip;
+        wheel->mLateralFriction = scrubGrip;
         settings.mWheels.push_back(wheel.GetPtr());
     }
 
@@ -345,17 +353,20 @@ World::Body World::addDynamicVehicleBody(const VehicleCollisionShape &shape, con
     // correction. Capture non-owning pointers whose lifetime is the
     // constraint's own lifetime (detached before the body is destroyed).
     const JPH::Body *chassisBody = constraint->GetVehicleBody();
-    constraint->SetCombineFriction([chassisBody, controller](
+    constraint->SetCombineFriction([chassisBody, controller, scrubGrip](
         JPH::uint, float &longitudinal, float &lateral,
         const JPH::Body &surfaceBody, const JPH::SubShapeID &) {
-        const JPH::Vec3 right = chassisBody->GetRotation() * JPH::Vec3::sAxisX();
+        const JPH::Quat rotation = chassisBody->GetRotation();
+        const JPH::Vec3 right = rotation * JPH::Vec3::sAxisX();
+        const JPH::Vec3 up = rotation * JPH::Vec3::sAxisY();
         const JPH::Vec3 surfaceVelocity = surfaceBody.IsStatic() ? JPH::Vec3::sZero()
                                                                : surfaceBody.GetLinearVelocity();
         const double sideSpeed = (chassisBody->GetLinearVelocity() - surfaceVelocity).Dot(right);
+        const double yawRate = chassisBody->GetAngularVelocity().Dot(up);
         const float surfaceGrip = surfaceBody.GetFriction();
         longitudinal = vehicleCombinedGrip(longitudinal, surfaceGrip);
         lateral = vehicleCombinedGrip(vehicleLateralGrip(controller->GetLeftRatio(),
-            controller->GetRightRatio(), sideSpeed), surfaceGrip);
+            controller->GetRightRatio(), sideSpeed, yawRate, scrubGrip), surfaceGrip);
     });
     this->impl->vehicles.emplace(handle, constraint);
     this->impl->system.AddConstraint(constraint.GetPtr());

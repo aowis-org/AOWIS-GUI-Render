@@ -76,32 +76,54 @@ int main()
             CHECK(symmetric && symmetric->leftRatio == v->rightRatio &&
                 symmetric->rightRatio == v->leftRatio && symmetric->throttle == v->throttle);
         }
-    // Grip has two distinct functions: steering-induced axle scrub and
-    // resistance to chassis translation. A pure pivot at rest must not
-    // receive the same high lateral coefficient as a straight-line skid.
+    // Geometry-aware scrub: the 2.6m wheelbase / 1.8m track test
+    // rig needs less lateral resistance than the compact SHERP.
     const auto near = [](float a, float b) { return std::abs(a-b) < 1e-6f; };
-    CHECK(near(vehicleLateralGrip(1.0,1.0,0.0),VehicleSideGrip));
-    CHECK(near(vehicleLateralGrip(1.0,1.0,3.0),VehicleSideGrip));
-    CHECK(near(vehicleLateralGrip(1.0,0.6,0.0),VehicleScrubGrip));
-    CHECK(near(vehicleLateralGrip(0.6,1.0,0.0),VehicleScrubGrip));
-    CHECK(near(vehicleLateralGrip(1.0,0.6,0.5),VehicleScrubGrip));
-    CHECK(near(vehicleLateralGrip(1.0,0.6,1.8),VehicleSideGrip));
-    CHECK(near(vehicleLateralGrip(1.0,0.6,-3.0),VehicleSideGrip));
-    const float mid = vehicleLateralGrip(1.0,0.6,1.1);
-    CHECK(mid > VehicleScrubGrip && mid < VehicleSideGrip);
-    CHECK(near(vehicleLateralGrip(1.0,0.6,nan),VehicleScrubGrip));
-    float previous = VehicleScrubGrip;
-    for (int i=0; i<=300; ++i) {
-        const double speed = i/100.0;
-        const float grip = vehicleLateralGrip(1.0,0.6,speed);
-        CHECK(grip >= previous && grip >= VehicleScrubGrip && grip <= VehicleSideGrip);
-        CHECK(near(grip,vehicleLateralGrip(0.6,1.0,-speed)));
-        previous = grip;
+    const float compact = vehicleScrubGripForGeometry(1.9,1.8);
+    const float longRig = vehicleScrubGripForGeometry(1.8,2.6);
+    CHECK(near(compact,VehicleScrubGrip));
+    CHECK(near(longRig,static_cast<float>(2.0 * std::pow(0.60*1.8/2.6,2))));
+    CHECK(longRig < compact && longRig >= VehicleMinScrubGrip);
+    CHECK(near(vehicleScrubGripForGeometry(3.6,5.2),longRig)); // same proportions
+    CHECK(near(vehicleScrubGripForGeometry(0.001,2.6),VehicleScrubGrip));
+    CHECK(near(vehicleScrubGripForGeometry(nan,2.6),VehicleScrubGrip));
+    CHECK(near(vehicleScrubGripForGeometry(0.5,20),VehicleMinScrubGrip));
+    // The torque-balance approximation actually reduces the scrub moment
+    // perceived by the long wheelbase without changing straight grip.
+    const double scrubMomentRatio = std::sqrt(longRig/VehicleLongitudinalGrip)*2.6/1.8;
+    CHECK(std::abs(scrubMomentRatio-0.60)<1e-6);
+    for (float scrub : {compact,longRig}) {
+        CHECK(near(vehicleLateralGrip(1.0,1.0,0.0,0.0,scrub),VehicleSideGrip));
+        CHECK(near(vehicleLateralGrip(1.0,1.0,3.0,0.0,scrub),VehicleSideGrip));
+        CHECK(near(vehicleLateralGrip(1.0,0.6,0.0,0.0,scrub),scrub));
+        CHECK(near(vehicleLateralGrip(0.6,1.0,0.0,0.0,scrub),scrub));
+        CHECK(near(vehicleLateralGrip(1.0,0.6,0.5,0.9,scrub),scrub));
+        CHECK(near(vehicleLateralGrip(1.0,0.6,1.8,0.0,scrub),VehicleSideGrip));
+        CHECK(near(vehicleLateralGrip(1.0,0.6,-3.0,0.0,scrub),VehicleSideGrip));
+        CHECK(near(vehicleLateralGrip(1.0,0.6,0.0,1.7,scrub),VehicleSideGrip));
+        CHECK(near(vehicleLateralGrip(1.0,0.6,0.0,-2.0,scrub),VehicleSideGrip));
+        CHECK(near(vehicleLateralGrip(1.0,0.6,nan,0.0,scrub),VehicleSideGrip));
+        const float mid = vehicleLateralGrip(1.0,0.6,1.1,0.0,scrub);
+        const float yawMid = vehicleLateralGrip(1.0,0.6,0.0,1.3,scrub);
+        CHECK(mid > scrub && mid < VehicleSideGrip);
+        CHECK(yawMid > scrub && yawMid < VehicleSideGrip);
+        float previousSlide = scrub, previousYaw = scrub;
+        for (int i=0; i<=300; ++i) {
+            const double speed = i/100.0;
+            const float slideGrip = vehicleLateralGrip(1.0,0.6,speed,0.0,scrub);
+            const float yawGrip = vehicleLateralGrip(1.0,0.6,0.0,speed,scrub);
+            CHECK(slideGrip >= previousSlide && slideGrip <= VehicleSideGrip);
+            CHECK(yawGrip >= previousYaw && yawGrip <= VehicleSideGrip);
+            CHECK(near(slideGrip,vehicleLateralGrip(0.6,1.0,-speed,0.0,scrub)));
+            CHECK(near(yawGrip,vehicleLateralGrip(0.6,1.0,0.0,-speed,scrub)));
+            previousSlide = slideGrip;
+            previousYaw = yawGrip;
+        }
     }
     const float surface = 0.2f;
     CHECK(near(vehicleCombinedGrip(VehicleLongitudinalGrip,surface),std::sqrt(2.0f*surface)));
     CHECK(near(vehicleCombinedGrip(VehicleSideGrip,surface) /
-        vehicleCombinedGrip(VehicleScrubGrip,surface),1.5f));
+        vehicleCombinedGrip(compact,surface),1.5f));
     CHECK(vehicleCombinedGrip(VehicleSideGrip,0.0f)==0.0f);
     CHECK(vehicleCombinedGrip(VehicleSideGrip,-1.0f)==0.0f);
     std::cout << "Conservative skid-steer mapping, symmetry, bounds and tire grip response passed\n";

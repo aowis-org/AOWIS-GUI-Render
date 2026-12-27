@@ -1,8 +1,10 @@
 #include "physics/physics_world.h"
+#include "physics/vehicle_tire_grip.h"
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
 #include <limits>
+#include <string_view>
 
 using namespace aowis::physics;
 #define CHECK(condition) do { if (!(condition)) { \
@@ -21,8 +23,10 @@ double lateralSpeed(const BodyState &state)
 }
 }
 
-int main()
+int main(int argc, char **argv)
 {
+    const bool compact = argc == 2 && std::string_view(argv[1]) == "--compact";
+    CHECK(argc == 1 || compact);
     World world;
     const auto ground = world.addBox({0,-0.5,0},{80,0.5,80},false);
     CHECK(ground != 0);
@@ -33,6 +37,22 @@ int main()
                      {{ 0.9,-0.3,-1.3},0.7,0.35},
                      {{-0.9,-0.3, 1.3},0.7,0.35},
                      {{ 0.9,-0.3, 1.3},0.7,0.35}}};
+    // Keep the original long-wheelbase stress fixture. Run the same
+    // assertions separately with the compact proportions of the SHERP's
+    // axle centres, so one failure cannot hide the other result.
+    if (compact) {
+        for (std::size_t i=0; i<shape.wheels.size(); ++i) {
+            shape.wheels[i].center.x = i%2 == 0 ? -0.95 : 0.95;
+            shape.wheels[i].center.z = i<2 ? -0.90 : 0.90;
+            shape.wheels[i].radius = 0.8;
+        }
+    }
+    const double track = std::abs(shape.wheels[1].center.x-shape.wheels[0].center.x);
+    const double wheelbase = std::abs(shape.wheels[2].center.z-shape.wheels[0].center.z);
+    std::cerr << (compact ? "Compact" : "Long-wheelbase") << " test rig: track "
+              << track << " m, wheelbase " << wheelbase << " m, steering scrub "
+              << vehicleScrubGripForGeometry(track,wheelbase) << '\n';
+
     BodyState initial;
     initial.center = {0,1.3,0};
     constexpr double dt = 1.0/60.0;

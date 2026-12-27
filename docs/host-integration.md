@@ -160,12 +160,20 @@ The larger minimum turning circle is a trade-off until dedicated clutch
 and brake steering is modeled. The wheels retain longitudinal friction
 2.0. A constant lateral coefficient of 1.8 locked steering in the native
 drive test, so the Jolt contact-friction callback distinguishes intentional
-steering scrub from unwanted sideways translation. It uses 0.8 lateral
-friction for full steering with little chassis-side velocity, recovers
-progressively toward 1.8 between 0.5 and 1.8 m/s of lateral slip, and uses
-1.8 when driving straight or parked. It combines these coefficients with
-the actual surface friction via Jolt's geometric-mean rule. No torque,
-chassis velocity, steering ratio or terrain friction is overridden.
+steering scrub from unwanted sideways translation. For full steering
+with little sideways motion, the scrub coefficient depends on axle
+geometry: a provisional friction-moment ratio of 0.60 limits the lateral
+scrub coefficient to 2.0 * (0.60 * track width / wheelbase)^2, clamped to
+0.20–0.80. This gives about 0.35 for the long-wheelbase test fixture
+(1.8 m track, 2.6 m wheelbase), and 0.80 for the compact SHERP wheel rig
+(approximately 1.9 m track, 1.8 m wheelbase). It recovers progressively
+toward 1.8 between 0.5 and 1.8 m/s of lateral slip or between 0.9 and
+1.7 rad/s of actual chassis yaw, and uses 1.8 when driving straight or
+parked. Higher friction at excessive yaw resists a spin rather than
+increasing differential steering as forward velocity falls. Jolt's
+geometric-mean rule combines these coefficients with actual surface
+friction. No torque, chassis velocity, steering ratio or terrain friction
+is overridden.
 This is a provisional contact approximation, not a measured pneumatic
 tire model or dedicated wet-clutch controller.
 Terrain changes wake parked vehicles so support is recomputed, and removal
