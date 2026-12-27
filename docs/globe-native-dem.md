@@ -72,10 +72,29 @@ To compare with the existing renderer, launch the GUI with
 Standalone (in-process MAP) remains on normalized terrain until its transport
 adapter is implemented.
 
+## Multi-window native terrain (increment 4)
+
+The native-detail geometry selection now starts at XYZ zoom 14 (the terrain
+detail setting still determines when the dataset reaches maximum detail).
+All geographic core windows intersecting a geometry tile are requested using
+the same repository. Overlapping samples are merged by their integer indices
+on the source lattice, without interpolation or averaging. Any inconsistent
+spacing, vertical datum or overlapping sample value rejects the mosaic; the
+normalized tile remains visible. Missing acquisition and actual NaN no-data
+are distinguished. One surrounding sample is retained when available for
+normals; the existing halo can be insufficient near coverage/spacing changes.
+
+Native tiles spanning more than 65 samples are built from non-overlapping
+source quads in rectangular CPU patches, with shared source boundaries.
+The combined source topology is clipped once, and interior vertices are
+indexed rather than duplicated for every triangle. Coarser native tiles
+have a larger per-frame build cost; an elapsed-time budget bounds further
+work after each build. This is still synchronous per individual tile, not a
+hard frame-time limit.
+
 ## Remaining integration
 
-1. Extend native coverage to coarser engineering zooms and multiple adjacent
-   windows where one window cannot cover an imagery tile. Stitch mixed LODs.
+1. Stitch native-to-normalized mixed LOD edges (skirts are still the fallback).
 2. Connect native terrain to camera elevation sampling and walking/physics
    coverage. Implement Standalone native transport.
 3. Verify native terrain and hydrology sample positions against the same
@@ -86,3 +105,5 @@ Tests: `aowis-render-native-dem-grid`, `aowis-render-native-dem-mesh`,
 `aowis-render-native-dem-window`, `aowis-render-native-dem-tile-clip`,
 `aowis-render-globe-native-dem`, plus native cases in
 `aowis-render-map-data` and `aowis-render-globe-terrain`.
+
+Multi-window test: `aowis-render-native-dem-mosaic`.

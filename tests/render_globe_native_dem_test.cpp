@@ -63,5 +63,29 @@ int main()
     // All source samples absent: preserve the old complete normalized tile.
     close_grid.elevations_m.assign(close_grid.geometry.sampleCount(),std::numeric_limits<float>::quiet_NaN());
     require(!buildMapGlobeNativeDemTile(close_grid,close_tile,origin,1.0),"no-data fallback");
+    // z14 geometry may span more than one 65-sample CPU patch. It must
+    // retain the source grid and clip all patches as a single tile.
+    constexpr int wide_zoom=14;
+    const MapTerrainTileAddress wide_tile{wide_zoom,
+        quint32(std::floor(GeoWebMercator::lonToTileX(18,wide_zoom))),
+        quint32(std::floor(GeoWebMercator::latToTileY(12,wide_zoom)))};
+    const double west=GeoWebMercator::tileXToLon(wide_tile.x,wide_zoom);
+    const double east=GeoWebMercator::tileXToLon(double(wide_tile.x)+1,wide_zoom);
+    const double north=GeoWebMercator::tileYToLat(wide_tile.y,wide_zoom);
+    const double south=GeoWebMercator::tileYToLat(double(wide_tile.y)+1,wide_zoom);
+    constexpr double step=1.0/3600;
+    const double first_x=std::floor(west/step)-1,first_y=std::floor(-north/step)-1;
+    MapNativeDemGrid wide;
+    wide.dataset=grid.dataset;
+    wide.vertical_datum=grid.vertical_datum;
+    wide.geometry={first_x*step,-first_y*step,step,step,
+        int(std::ceil(east/step)-first_x)+2,int(std::ceil(-south/step)-first_y)+2};
+    require(wide.geometry.columns>65 && wide.geometry.rows>65,"wide native fixture");
+    wide.elevations_m.assign(wide.geometry.sampleCount(),25.f);
+    auto wide_mesh=buildMapGlobeNativeDemTile(wide,wide_tile,origin,1.0);
+    require(wide_mesh && wide_mesh->surface_vertex_count>65*65
+        && wide_mesh->mesh.vertices.size()<=65536,"multi-patch native tile");
+    for(int i=0;i<wide_mesh->surface_index_count;++i)
+        require(wide_mesh->mesh.indices[i]<wide_mesh->surface_vertex_count,"wide tile surface topology");
     std::puts("Native DEM globe projection passed.");
 }

@@ -4,6 +4,7 @@
 #include "map/data/map_native_dem_geometry.h"
 #include <algorithm>
 #include <optional>
+#include <vector>
 
 // Stable geographic request/cache address, not a resampling grid. Map server
 // snaps the padded bounds to the provider's actual native sample lattice.
@@ -42,6 +43,25 @@ inline MapNativeDemBounds mapNativeDemWindowBounds(MapNativeDemWindowAddress add
     const double north = 85 - address.y * span;
     return {std::max(-180.0,west-padding),std::max(-85.0,north-span-padding),
             std::min(180.0,west+span+padding),std::min(85.0,north+padding)};
+}
+
+// Enumerate core windows intersecting a geometry tile. No resampling:
+// the fixed addresses are only acquisition keys. The halo in each request
+// provides the samples just across the core boundaries.
+inline std::vector<MapNativeDemWindowAddress> mapNativeDemWindowsForBounds(MapNativeDemBounds b)
+{
+    if (!std::isfinite(b.west)||!std::isfinite(b.east)||!std::isfinite(b.south)||!std::isfinite(b.north)
+        || b.west>=b.east || b.south>=b.north || b.west< -180 || b.east>180
+        || b.south< -85 || b.north>85) return {};
+    const auto first=mapNativeDemWindowAt(b.west,b.north);
+    const auto last=mapNativeDemWindowAt(std::nextafter(b.east,b.west),std::nextafter(b.south,b.north));
+    if (!first||!last) return {};
+    // Native engineering tiles cover a few core windows, not continents.
+    if(last->x-first->x>3||last->y-first->y>3) return {};
+    std::vector<MapNativeDemWindowAddress> windows;
+    for(int y=first->y;y<=last->y;++y)
+        for(int x=first->x;x<=last->x;++x) windows.push_back({x,y});
+    return windows;
 }
 
 inline bool mapNativeDemCoversWindow(const MapNativeDemGeometry &geometry, MapNativeDemWindowAddress address)

@@ -23,8 +23,40 @@ inline std::optional<MapNativeDemMesh> mapNativeDemClipToTile(const MapNativeDem
         return p;
     };
     if (source.indices.size()%3) return std::nullopt;
+    // Interior triangles reuse the original vertex once, rather than
+    // expanding every face into three copies. Only clipped boundary
+    // triangles need new vertices.
+    constexpr auto missing=std::numeric_limits<std::uint32_t>::max();
+    std::vector<std::uint32_t> remap(source.vertices.size(),missing);
+    const auto area2=[](const MapGlobeSurfaceVertex &a,const MapGlobeSurfaceVertex &b,
+                        const MapGlobeSurfaceVertex &c) {
+        return (double(b.u)-a.u)*(double(c.v)-a.v)-(double(b.v)-a.v)*(double(c.u)-a.u);
+    };
     for (std::size_t i=0;i<source.indices.size();i+=3)
     {
+        const auto a=source.indices[i],b=source.indices[i+1],c=source.indices[i+2];
+        if(a>=source.vertices.size()||b>=source.vertices.size()||c>=source.vertices.size())
+            return std::nullopt;
+        const auto inside=[](const MapGlobeSurfaceVertex &v) {
+            return v.u>=0&&v.u<=1&&v.v>=0&&v.v<=1;
+        };
+        if(inside(source.vertices[a])&&inside(source.vertices[b])&&inside(source.vertices[c]))
+        {
+            const double area=std::abs(area2(source.vertices[a],source.vertices[b],source.vertices[c]))*.5;
+            if(area<=1e-14) continue;
+            for(auto index:{a,b,c})
+            {
+                if(remap[index]==missing)
+                {
+                    if(result.vertices.size()>=65536) return std::nullopt;
+                    remap[index]=std::uint32_t(result.vertices.size());
+                    result.vertices.push_back(source.vertices[index]);
+                }
+                result.indices.push_back(std::uint16_t(remap[index]));
+            }
+            covered_area+=area;
+            continue;
+        }
         std::vector<MapGlobeSurfaceVertex> polygon;
         for (int j=0;j<3;++j) {
             if (source.indices[i+j]>=source.vertices.size()) return std::nullopt;
@@ -61,10 +93,6 @@ inline std::optional<MapNativeDemMesh> mapNativeDemClipToTile(const MapNativeDem
             polygon.swap(next);
         }
         if(polygon.size()<3) continue;
-        const auto area2=[](const MapGlobeSurfaceVertex &a,const MapGlobeSurfaceVertex &b,
-                            const MapGlobeSurfaceVertex &c) {
-            return (double(b.u)-a.u)*(double(c.v)-a.v)-(double(b.v)-a.v)*(double(c.u)-a.u);
-        };
         // Compact triangle list. At close zoom a tile contains few original
         // samples; the 16-bit index bound is enforced before appending.
         for(std::size_t j=1;j+1<polygon.size();++j)

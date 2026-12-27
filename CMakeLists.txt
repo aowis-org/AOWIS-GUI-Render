@@ -505,6 +505,7 @@ if(AOWIS_RENDER_BUILD_TERRAIN_DATA)
         src/map/data/map_terrain_tile.cpp
         src/map/data/map_native_dem_geometry.h
         src/map/data/map_native_dem_window.h
+        src/map/data/map_native_dem_mosaic.h
         src/map/data/map_native_dem_grid.h
         src/map/data/map_native_dem_grid.cpp
         src/map/data/map_terrain_tile.h
@@ -521,6 +522,11 @@ if(AOWIS_RENDER_BUILD_TERRAIN_DATA)
         target_compile_features(aowis-render-native-dem-window-tests PRIVATE cxx_std_20)
         add_test(NAME aowis-render-native-dem-window COMMAND aowis-render-native-dem-window-tests)
         set_tests_properties(aowis-render-native-dem-window PROPERTIES LABELS "aowis;integration")
+        add_executable(aowis-render-native-dem-mosaic-tests tests/render_native_dem_mosaic_test.cpp)
+        target_include_directories(aowis-render-native-dem-mosaic-tests PRIVATE src)
+        target_compile_features(aowis-render-native-dem-mosaic-tests PRIVATE cxx_std_20)
+        add_test(NAME aowis-render-native-dem-mosaic COMMAND aowis-render-native-dem-mosaic-tests)
+        set_tests_properties(aowis-render-native-dem-mosaic PROPERTIES LABELS "aowis;integration")
         add_executable(aowis-render-native-dem-grid-tests tests/render_native_dem_grid_test.cpp)
         target_link_libraries(aowis-render-native-dem-grid-tests PRIVATE AOWIS::RenderTerrainData)
         add_test(NAME aowis-render-native-dem-grid COMMAND aowis-render-native-dem-grid-tests)

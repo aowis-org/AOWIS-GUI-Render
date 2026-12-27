@@ -8,6 +8,7 @@
 #include "map/render/map_terrain_mesh_scheduler.h"
 #include "map/render/map_globe_adaptive_policy.h"
 #include "map/render/map_globe_native_dem.h"
+#include "map/data/map_native_dem_mosaic.h"
 
 #include <QDebug>
 #include <QElapsedTimer>
@@ -25,10 +26,9 @@ constexpr int GlobeImageryMaxZoom = MapModel::MaxTileZoom;
 constexpr int GlobeTerrainReliefMinimumZoom =
     MapGlobeSurfaceScene::TerrainReliefMinimumZoom;
 constexpr int GlobePolarCapSegments = 48;
-// At z17 a geometry tile spans at most 0.00275 degrees, smaller than
-// the source window's two-sided halo. Avoid mixed-window stitching until
-// the source is ready; lower zoom levels continue using normal LOD.
-constexpr int GlobeNativeDemMinimumZoom = 17;
+// Native geometry remains an engineering-detail mode. At z14 a GLO30
+// tile spans at most ~80 cells per axis; larger views keep the XYZ LOD.
+constexpr int GlobeNativeDemMinimumZoom = 14;
 // GUI-thread time a window rebuild may spend building new tiles' meshes in
 // place (buildWindowTileVertices()). A camera move needs a few tiles, well
 // below it; entering the globe or a render-origin rebase needs the whole
@@ -1403,37 +1403,75 @@ bool MapGlobeSurfacePreparation::applyNativeTerrainMeshes(bool *more_ready)
                                                 this->map_model->centerLat(),nullptr);
     QSet<QString> requested;
     bool changed=false;
-    int built=0;
-    constexpr int MaximumBuildsPerFrame=8;
+    int work=0;
+    constexpr int MaximumWorkPerFrame=8;
+    QElapsedTimer native_budget;
+    native_budget.start();
     for (auto *tile:candidates)
     {
-        const auto address=mapNativeDemWindowAt(
-            GeoWebMercator::tileXToLon(tile->tile_x+.5,tile->zoom),
-            GeoWebMercator::tileYToLat(tile->tile_y+.5,tile->zoom));
-        if (!address) {tile->native_dem_rejected=true;continue;}
-        const QString key=mapNativeDemWindowKey(dataset->dataset,*address);
-        const auto grid=this->terrain_repository->nativeDemGrid(dataset->dataset,*address);
-        if (!grid)
+        const MapNativeDemBounds bounds{
+            GeoWebMercator::tileXToLon(tile->tile_x,tile->zoom),
+            GeoWebMercator::tileYToLat(tile->tile_y+1.0,tile->zoom),
+            GeoWebMercator::tileXToLon(tile->tile_x+1.0,tile->zoom),
+            GeoWebMercator::tileYToLat(tile->tile_y,tile->zoom)};
+        const auto addresses=mapNativeDemWindowsForBounds(bounds);
+        if (addresses.empty()) {tile->native_dem_rejected=true;continue;}
+        // Hold cache snapshots for the duration of assembly/mesh building,
+        // even if another window arrival evicts a cache entry later.
+        std::vector<std::shared_ptr<const MapNativeDemGrid>> grids;
+        for (const auto &address:addresses)
         {
+            const auto grid=this->terrain_repository->nativeDemGrid(dataset->dataset,address);
+            if (grid)
+            {
+                grids.push_back(grid);
+                continue;
+            }
+            const QString key=mapNativeDemWindowKey(dataset->dataset,address);
             if (!requested.contains(key))
             {
                 requested.insert(key);
-                this->terrain_repository->requestNativeDemGrid(dataset->dataset,*address);
+                this->terrain_repository->requestNativeDemGrid(dataset->dataset,address);
             }
-            continue;
         }
-        if (built>=MaximumBuildsPerFrame)
+        // Keep the normal tile until the complete set of native windows is
+        // available. Each arrival schedules another presentation.
+        if (grids.size()!=addresses.size()) continue;
+        const int cost=tile->zoom>=17?1:tile->zoom==16?4:8;
+        if (work+cost>MaximumWorkPerFrame || (work>0 && native_budget.nsecsElapsed()>GlobeWindowMeshBudgetNs))
         {
             if (more_ready) *more_ready=true;
             continue;
         }
-        ++built;
-        if (!mapGlobeTerrainDatumUsable(grid->vertical_datum))
+        work+=cost;
+        const auto datum=grids.front()->vertical_datum;
+        if (!mapGlobeTerrainDatumUsable(datum))
         {
             tile->native_dem_rejected=true;
             continue;
         }
-        const auto mesh=buildMapGlobeNativeDemTile(*grid,
+        std::vector<MapNativeDemWindowView> views;
+        bool compatible=true;
+        for (const auto &grid:grids)
+        {
+            if (grid->dataset!=dataset->dataset || grid->vertical_datum!=datum)
+            {
+                compatible=false;
+                break;
+            }
+            views.push_back({grid->geometry,grid->elevations_m});
+        }
+        std::optional<MapNativeDemMosaic> mosaic;
+        if (compatible) mosaic=mapNativeDemMosaic(views,bounds);
+        if (!mosaic)
+        {
+            // Different source spacing, conflicting elevations or missing
+            // coverage: retain normalized terrain, no guessed seam.
+            tile->native_dem_rejected=true;
+            continue;
+        }
+        MapNativeDemGrid grid{mosaic->geometry,dataset->dataset,datum,std::move(mosaic->elevations)};
+        const auto mesh=buildMapGlobeNativeDemTile(grid,
             {tile->zoom,quint32(tile->tile_x),quint32(tile->tile_y)},
             this->render_origin_ecef,this->map_model->view3dVerticalExaggeration());
         if (!mesh)
@@ -1450,8 +1488,8 @@ bool MapGlobeSurfacePreparation::applyNativeTerrainMeshes(bool *more_ready)
         tile->native_dem=true;
         tile->native_surface_vertex_count=mesh->surface_vertex_count;
         tile->native_cell_size_m=GeoWgs84Ellipsoid::EquatorialRadiusM
-            * qDegreesToRadians(std::max(grid->geometry.step_lat_deg,
-                grid->geometry.step_lon_deg*std::cos(qDegreesToRadians(grid->geometry.first_latitude_deg))));
+            * qDegreesToRadians(std::max(grid.geometry.step_lat_deg,
+                grid.geometry.step_lon_deg*std::cos(qDegreesToRadians(grid.geometry.first_latitude_deg))));
         tile->terrain_mesh_request_id=0; // discard any in-flight regular mesh
         tile->terrain_mesh_applied=true;
         tile->terrain_mesh_has_relief=true;

@@ -52,9 +52,24 @@ std::optional<MapGlobeNativeDemTileMesh> buildMapGlobeNativeDemTile(
     const int c1=std::min(g.columns-1,int(std::ceil((east-g.first_longitude_deg)/g.step_lon_deg)));
     const int r0=std::max(0,int(std::floor((g.first_latitude_deg-north)/g.step_lat_deg)));
     const int r1=std::min(g.rows-1,int(std::ceil((g.first_latitude_deg-south)/g.step_lat_deg)));
-    const auto source=buildMapGlobeNativeDemMesh(grid,{c0,r0,c1-c0+1,r1-r0+1},tile,origin,vertical_exaggeration);
-    if(!source) return std::nullopt;
-    auto clipped=mapNativeDemClipToTile(*source);
+    // Larger engineering tiles may span more than 65 source samples per
+    // axis. Partition the source quads into the same shared-edge patches
+    // used by the native mesh builder. Concatenate their indices (never
+    // duplicate a quad) and clip once, verifying full tile coverage.
+    MapNativeDemMesh source;
+    constexpr int stride=MapNativeDemPatch::MaximumSamplesPerAxis-1;
+    for(int row=r0;row<r1;row+=stride)
+        for(int col=c0;col<c1;col+=stride)
+        {
+            const auto part=buildMapGlobeNativeDemMesh(grid,
+                {col,row,std::min(stride+1,c1-col+1),std::min(stride+1,r1-row+1)},
+                tile,origin,vertical_exaggeration);
+            if(!part||source.vertices.size()+part->vertices.size()>65536) return std::nullopt;
+            const auto base=source.vertices.size();
+            source.vertices.insert(source.vertices.end(),part->vertices.begin(),part->vertices.end());
+            for(auto index:part->indices) source.indices.push_back(std::uint16_t(base+index));
+        }
+    auto clipped=mapNativeDemClipToTile(source);
     if(!clipped) return std::nullopt;
     MapGlobeNativeDemTileMesh result;
     result.mesh=std::move(*clipped);
