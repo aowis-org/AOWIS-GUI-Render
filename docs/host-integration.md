@@ -157,9 +157,14 @@ temporary mapping avoids the former extreme 10:1 speed split. It has no
 speed-dependent or retained steering state; releasing steering restores
 equal side ratios and the requested straight-line throttle immediately.
 The larger minimum turning circle is a trade-off until dedicated clutch
-and brake steering is modeled. Motor torque, single low-range transmission
-and grip are provisional. Terrain
-changes wake parked vehicles so support is recomputed, and removal
+and brake steering is modeled. The wheels use longitudinal friction 2.0
+and lateral friction 1.8; raising lateral friction from 0.8 increases the
+combined lateral coefficient on the same surface by 50% under Jolt's
+geometric-mean friction rule. Terrain friction, straight drive torque and
+the conservative steering mapping are unchanged. This targets sideways
+slip rather than increasing the longitudinal forces available to drive a
+spin. Motor torque, single low-range transmission and grip are provisional.
+Terrain changes wake parked vehicles so support is recomputed, and removal
 detaches both constraint and step listener.
 Wheel casts handle tire/terrain and tire/body support, but are not solid
 wheel colliders for walking characters or arbitrary side impacts.

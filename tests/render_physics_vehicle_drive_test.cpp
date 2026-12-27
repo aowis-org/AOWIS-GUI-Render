@@ -10,6 +10,17 @@ using namespace aowis::physics;
     return EXIT_FAILURE; \
 } } while (false)
 
+namespace {
+double lateralSpeed(const BodyState &state)
+{
+    // Chassis-local sideways COM speed, not the yaw rate or longitudinal
+    // wheel speed. A vehicle can stop rotating yet still slide sideways.
+    return std::abs(state.linearVelocity.x * state.axisX.x +
+                    state.linearVelocity.y * state.axisX.y +
+                    state.linearVelocity.z * state.axisX.z);
+}
+}
+
 int main()
 {
     World world;
@@ -114,11 +125,13 @@ int main()
     CHECK(world.setVehicleDriveInput(movingVehicle,{1,0}));
     double tapYaw = 0;
     double tapPeak = 0;
+    double peakLateralSpeed = 0;
     for (int i=0; i<24; ++i) {
         CHECK(world.advance(dt));
         CHECK(world.bodyState(movingVehicle,moving));
         tapYaw += moving.angularVelocity.y * dt;
         tapPeak = std::max(tapPeak,std::abs(moving.angularVelocity.y));
+        peakLateralSpeed = std::max(peakLateralSpeed,lateralSpeed(moving));
     }
     CHECK(world.setVehicleDriveInput(movingVehicle,{1,1}));
     double releaseTravel = 0;
@@ -126,14 +139,50 @@ int main()
         CHECK(world.advance(dt));
         CHECK(world.bodyState(movingVehicle,moving));
         releaseTravel += std::abs(moving.angularVelocity.y) * dt;
+        peakLateralSpeed = std::max(peakLateralSpeed,lateralSpeed(moving));
     }
     std::cerr << "Terrain steering tap at " << speedBefore << " m/s; yaw "
               << tapYaw << " peak " << tapPeak << " release travel "
-              << releaseTravel << " final yaw rate " << moving.angularVelocity.y << '\n';
+              << releaseTravel << " final yaw rate " << moving.angularVelocity.y
+              << " peak lateral speed " << peakLateralSpeed
+              << " final lateral speed " << lateralSpeed(moving) << " m/s\n";
     CHECK(tapPeak < 2.5);
     CHECK(std::abs(tapYaw) + releaseTravel < 1.8);
     CHECK(std::abs(moving.angularVelocity.y) < 0.3);
+    CHECK(lateralSpeed(moving) < 0.5);
     CHECK(world.remove(movingVehicle));
+
+    // Isolate lateral tire grip on real terrain from any engine torque and
+    // steering ratio. Recreate a settled, braked vehicle with a known side
+    // velocity; the Jolt contact forces must dissipate this lateral motion.
+    const auto parkedVehicle = world.addDynamicVehicleBody(shape,initial,1500);
+    CHECK(parkedVehicle != 0);
+    for (int i=0; i<180; ++i) CHECK(world.advance(dt));
+    BodyState slideStart;
+    CHECK(world.bodyState(parkedVehicle,slideStart));
+    CHECK(world.remove(parkedVehicle));
+    slideStart.linearVelocity = {3.0 * slideStart.axisX.x,
+                                 3.0 * slideStart.axisX.y,
+                                 3.0 * slideStart.axisX.z};
+    slideStart.angularVelocity = {};
+    const auto slidingVehicle = world.addDynamicVehicleBody(shape,slideStart,1500);
+    CHECK(slidingVehicle != 0);
+    BodyState sliding;
+    for (int i=0; i<24; ++i) CHECK(world.advance(dt));
+    CHECK(world.bodyState(slidingVehicle,sliding));
+    const double remaining = lateralSpeed(sliding);
+    std::cerr << "Sideways skid: 3 m/s initial; after 0.4 s "
+              << remaining << " m/s, displacement "
+              << std::hypot(sliding.center.x-slideStart.center.x,
+                            sliding.center.z-slideStart.center.z) << " m\n";
+    // Broad bound rather than demanding an exact Coulomb deceleration:
+    // contact force varies as the actual suspension is loaded.
+    CHECK(remaining < 1.4);
+    for (int i=0; i<90; ++i) CHECK(world.advance(dt));
+    CHECK(world.bodyState(slidingVehicle,sliding));
+    CHECK(lateralSpeed(sliding) < 0.2);
+    CHECK(std::hypot(sliding.linearVelocity.x,sliding.linearVelocity.z) < 0.25);
+    CHECK(world.remove(slidingVehicle));
 
     // Rebuilding a local physics world preserves the wheel spin phase,
     // but contacts and spring state are recomputed by the new constraint.

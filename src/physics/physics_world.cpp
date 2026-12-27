@@ -302,10 +302,14 @@ World::Body World::addDynamicVehicleBody(const VehicleCollisionShape &shape, con
         wheel->mSuspensionMinLength = static_cast<float>(suspension.minLength);
         wheel->mSuspensionMaxLength = static_cast<float>(suspension.maxLength);
         wheel->mSuspensionSpring = JPH::SpringSettings(JPH::ESpringMode::FrequencyAndDamping, 2.6f, 0.8f);
-        // Longitudinal grip and lower lateral resistance for skid steering.
-        // These are tuning parameters, not measured tire coefficients.
+        // Improve resistance to sideways sliding without increasing the
+        // longitudinal force that can drive a turn into a spin. Jolt uses
+        // the geometric mean of tire and surface friction, so changing only
+        // 0.8 -> 1.8 raises effective lateral grip by 50% on the same surface.
+        // Retain a little lower lateral than longitudinal grip for tire scrub.
+        // These are tuning parameters, not measured SHERP coefficients.
         wheel->mLongitudinalFriction = 2.0f;
-        wheel->mLateralFriction = 0.8f;
+        wheel->mLateralFriction = 1.8f;
         settings.mWheels.push_back(wheel.GetPtr());
     }
 
