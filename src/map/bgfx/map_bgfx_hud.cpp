@@ -1486,6 +1486,9 @@ QString MapBgfxHud::rampTooltip(const LegendRamp &ramp) const
     const QString palette_text = ramp.flipped
         ? tr("%1 · flipped").arg(palette_name)
         : palette_name;
+    if (!rampFinite(ramp))
+        return tr("Colors: %1\nClick to choose colors").arg(palette_text)
+            + (ramp.note.isEmpty() ? QString() : QStringLiteral("\n") + ramp.note);
     return tr("Minimum: %1%3\nMaximum: %2%3\nColors: %4\nClick to choose colors")
         .arg(formatLegendValue(ramp.minimum), formatLegendValue(ramp.maximum), unit_suffix,
              palette_text) + (ramp.note.isEmpty() ? QString() : QStringLiteral("\n") + ramp.note);
@@ -1624,12 +1627,15 @@ void MapBgfxHud::drawRampRow(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cach
 
     if (!finite)
     {
-        canvas->fillRoundedRect(bar, RampRadiusPx, palette.alternate_base);
+        if (ramp.colors.size() >= 2)
+            canvas->fillHorizontalGradient(bar, RampRadiusPx, ramp.colors);
+        else
+            canvas->fillRoundedRect(bar, RampRadiusPx, palette.alternate_base);
         canvas->strokeRoundedRect(bar, RampRadiusPx, 1.0, palette.border);
         const QString text = tr("No finite values");
         const QSizeF size = cache->measure(text, this->font);
         drawText(canvas, cache, row.x + 0.5 * (row.width - size.width()),
-                 row.y + 0.5 * (row.height - size.height()), text, this->font, palette.text);
+                 bar.bottom() + RampTickGapPx + RampTickLengthPx + RampLabelGapPx, text, this->font, palette.text);
         return;
     }
 
