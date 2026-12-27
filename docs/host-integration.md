@@ -149,10 +149,22 @@ front and rear tires on each side, without adding a metal track mesh.
 Forward and reverse share a transmission direction; steering slows the inside
 side. Opposite signed drive demands are rejected. Steering alone does not
 move the vehicle. Demands in [-1, 1] are not target speeds. Zero/zero applies the parking
-brake; a single stationary side is approximated by a 0.1 relative speed
-ratio because Jolt's tracked controller requires nonzero ratios. Motor
-torque, single low-range transmission and grip are provisional. Terrain
-changes wake parked vehicles so support is recomputed, and removal
+brake immediately; at crawling speed a fully disengaged inside side is
+approximated by a 0.1 relative speed ratio because Jolt's tracked
+controller requires nonzero ratios. The fixed 60 Hz simulation implements
+progressive clutch engagement (full split in about 0.26 s) and a faster
+return to straight drive (about 0.12 s). At speed a curvature-based
+steering assist limits the side ratio difference using the actual axle
+width and ground-plane chassis speed, with a provisional 3.2 m/s² lateral
+acceleration target. This modifies driver commands only, not the simulated
+yaw or linear velocity; both sides still share transmission direction.
+The terrain collision mesh uses explicit firm-ground friction (0.60);
+wheel longitudinal and lateral friction are 2.50 and 1.15 respectively.
+These are tuning parameters, not measured SHERP tire/surface coefficients.
+They retain directional grip for skid steering while reducing sideways
+slip. The terrain does not yet distinguish mud, sand, ice or paved roads.
+Motor torque and the single low-range transmission remain provisional.
+Terrain changes wake parked vehicles so support is recomputed, and removal
 detaches both constraint and step listener.
 Wheel casts handle tire/terrain and tire/body support, but are not solid
 wheel colliders for walking characters or arbitrary side impacts.

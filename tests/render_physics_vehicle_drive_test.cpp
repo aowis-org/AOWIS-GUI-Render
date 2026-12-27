@@ -74,6 +74,40 @@ int main()
         CHECK(!world.setVehicleDriveInput(vehicle,input));
         CHECK(world.advance(dt));
     }
+    // Exercise the actual map collision mesh as well as a generic box.
+    // Extra longitudinal and lateral grip must not lock skid steering.
+    CHECK(world.remove(ground));
+    const auto terrain = world.addTerrainMesh({},
+        {{-80,0,-80},{-80,0,80},{80,0,80},{80,0,-80}}, {0,1,2,0,2,3});
+    CHECK(terrain != 0);
+    const auto onTerrain = world.addDynamicVehicleBody(shape,initial,1500);
+    CHECK(onTerrain != 0);
+    for (int i=0; i<180; ++i) CHECK(world.advance(dt));
+    VehicleWheelStates terrainWheels;
+    CHECK(world.vehicleWheelStates(onTerrain,terrainWheels));
+    for (const auto &wheel : terrainWheels) CHECK(wheel.grounded);
+    CHECK(world.setVehicleDriveInput(onTerrain,{1,0}));
+    BodyState terrainState;
+    double terrainYaw = 0;
+    for (int i=0; i<240; ++i) {
+        CHECK(world.advance(dt));
+        CHECK(world.bodyState(onTerrain,terrainState));
+        terrainYaw += terrainState.angularVelocity.y * dt;
+    }
+    std::cerr << "Firm terrain turn yaw " << terrainYaw << '\n';
+    CHECK(terrainYaw < -0.15);
+    CHECK(world.setVehicleDriveInput(onTerrain,{1,1}));
+    for (int i=0; i<120; ++i) CHECK(world.advance(dt));
+    CHECK(world.bodyState(onTerrain,terrainState));
+    // With equal side demands, yaw should settle instead of continuing
+    // the previous steering command.
+    CHECK(std::abs(terrainState.angularVelocity.y) < 0.35);
+    world.parkVehicles();
+    for (int i=0; i<240; ++i) CHECK(world.advance(dt));
+    CHECK(world.bodyState(onTerrain,terrainState));
+    CHECK(std::hypot(terrainState.linearVelocity.x,terrainState.linearVelocity.z) < 0.25);
+    CHECK(world.remove(onTerrain));
+
     // Rebuilding a local physics world preserves the wheel spin phase,
     // but contacts and spring state are recomputed by the new constraint.
     VehicleWheelStates retained{};
