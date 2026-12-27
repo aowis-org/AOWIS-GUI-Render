@@ -4074,9 +4074,9 @@ void MapBgfxMapView::renderMinimap(const QSizeF &logical, const QSize &pixels)
     const double small = std::min({240.0, logical.width() * 0.32, logical.height() * 0.36});
     const double large = std::min(logical.width() * 0.78, logical.height() * 0.78);
     const double side = small + (large - small) * eased;
-    const double x = 16.0 + ((logical.width() - side) * 0.5 - 16.0) * eased;
-    const double y = (logical.height() - side - 16.0) * (1.0 - eased)
-        + (logical.height() - side) * 0.5 * eased;
+    // Keep the bottom-left corner anchored throughout the size animation.
+    const double x = 16.0;
+    const double y = logical.height() - side - 16.0;
     const double sx = pixels.width() / logical.width();
     const double sy = pixels.height() / logical.height();
     const bgfx::ViewId view = this->minimap_view_id;
