@@ -1735,6 +1735,14 @@ void MapBgfxMapView::setGlobeOverlayBuilder(GlobeOverlayBuilder builder)
     this->globe_overlay_builder = std::move(builder);
 }
 
+void MapBgfxMapView::setGlobeRasterOverlay(MapBgfxGlobeSurface::RasterTileProvider provider,
+                                            quint64 revision, double opacity)
+{
+    this->globe_surface->setRasterHeatmapProvider(std::move(provider), revision);
+    this->globe_raster_opacity = std::clamp(opacity, 0.0, 1.0);
+    requestRedraw();
+}
+
 MapBgfxOverlayGlyphs MapBgfxMapView::beginOverlayGlyphs()
 {
     if (!this->overlay_glyph_atlas)
@@ -2130,6 +2138,7 @@ void MapBgfxMapView::renderGlobe(const QSizeF &logical, bool camera_moving)
     inputs.heatmap_opacity = this->distribution_network_visible
         && this->symbology.visual_heatmap != VisualHeatmap::None
         ? double(this->symbology.heatmap_opacity) / 100.0 : 0.0;
+    inputs.raster_heatmap_opacity = this->distribution_network_visible ? 0.0 : this->globe_raster_opacity;
     std::vector<MapBgfxGlobeVehicleDrawPose> vehicle_poses;
     MapBgfxGlobeGpu::Input vehicle_resources;
     if (!this->vehicles.isEmpty() && this->globe_network_ready)

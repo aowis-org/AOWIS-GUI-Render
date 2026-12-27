@@ -152,14 +152,23 @@ bgfx::TextureHandle MapBgfxGlobeHeatmapGpu::pageTexture(int page) const
 MapBgfxGlobeTerrainGpu::Heatmap MapBgfxGlobeHeatmapGpu::composite(
     int page, const float *tile_rect, const float *style) const
 {
+    auto result = compositeRaster(pageTexture(page), tile_rect, style);
+    result.point_sampling = false;
+    return result;
+}
+
+MapBgfxGlobeTerrainGpu::Heatmap MapBgfxGlobeHeatmapGpu::compositeRaster(
+    bgfx::TextureHandle texture, const float *tile_rect, const float *style) const
+{
     MapBgfxGlobeTerrainGpu::Heatmap result;
-    if (!ready() || page < 0 || page >= PageCount || !bgfx::isValid(pageTexture(page)))
+    if (!ready() || !bgfx::isValid(texture))
         return result;
     result.program = this->surface_program;
     result.sampler = this->sampler;
     result.tile_uniform = this->tile_uniform;
     result.style_uniform = this->style_uniform;
-    result.texture = pageTexture(page);
+    result.texture = texture;
+    result.point_sampling = true;
     result.tile_rect = tile_rect;
     result.style = style;
     return result;

@@ -434,6 +434,8 @@ public:
                                                    const QSizeF &viewport,
                                                    const MapBgfxGlobeIconIndex::Frustum &frustum)>;
     void setGlobeOverlayBuilder(GlobeOverlayBuilder builder);
+    void setGlobeRasterOverlay(MapBgfxGlobeSurface::RasterTileProvider provider,
+                               quint64 revision, double opacity);
     // Routes a mouse event (logical px of the map) to the HUD first.
     // consumed: the event belongs to the HUD and must not reach navigation or
     // picking. cursor: the HUD element's pointer shape (Qt::ArrowCursor when
@@ -626,6 +628,7 @@ private:
     // the surface shares imagery_gpu's atlas with the 2D map.
     MapGlobeCamera globe_camera;
     std::unique_ptr<MapBgfxGlobeSurface> globe_surface;
+    double globe_raster_opacity = 0.0;
     // Panorama test mode (setPanorama()).
     MapBgfxPanoramaGpu panorama_gpu;
     QImage panorama_image;

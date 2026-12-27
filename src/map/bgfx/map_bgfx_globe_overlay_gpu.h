@@ -83,6 +83,8 @@ public:
     bgfx::TextureHandle pageTexture(int page) const;
     MapBgfxGlobeTerrainGpu::Heatmap composite(int page, const float *tile_rect,
                                               const float *style) const;
+    MapBgfxGlobeTerrainGpu::Heatmap compositeRaster(bgfx::TextureHandle texture,
+                                                     const float *tile_rect, const float *style) const;
     void orderViews(bgfx::ViewId map_view, bgfx::ViewId first_bake_view) const;
     bool bakePage(bgfx::ViewId bake_view, int page,
                   const BakeVertex *clears, std::uint32_t clear_count,

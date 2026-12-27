@@ -81,6 +81,11 @@ int main()
     CHECK(bgfx::isValid(composite.program));
     CHECK(bgfx::isValid(composite.texture));
     CHECK(composite.style == style && composite.tile_rect == tile);
+    CHECK(!composite.point_sampling);
+    const auto raster = heatmap.compositeRaster({90}, tile, style);
+    CHECK(raster.program.idx == composite.program.idx);
+    CHECK(raster.texture.idx == 90 && raster.point_sampling);
+    CHECK(!bgfx::isValid(heatmap.compositeRaster(BGFX_INVALID_HANDLE, tile, style).program));
     CHECK(!bgfx::isValid(heatmap.composite(0, tile, style).program));
 
     heatmap.orderViews(20, 8);

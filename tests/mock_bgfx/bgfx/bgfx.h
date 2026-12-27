@@ -21,6 +21,8 @@
 #define BGFX_STATE_BLEND_ADD (std::uint64_t(1) << 25)
 #define BGFX_SAMPLER_U_CLAMP (std::uint64_t(1) << 22)
 #define BGFX_SAMPLER_V_CLAMP (std::uint64_t(1) << 23)
+#define BGFX_SAMPLER_MIN_POINT (std::uint64_t(1) << 20)
+#define BGFX_SAMPLER_MAG_POINT (std::uint64_t(1) << 21)
 #define BGFX_STATE_WRITE_RGB (std::uint64_t(1) << 0)
 #define BGFX_STATE_WRITE_A (std::uint64_t(1) << 1)
 #define BGFX_STATE_MSAA (std::uint64_t(1) << 2)
@@ -92,7 +94,7 @@ inline unsigned int uniform_calls = 0;
 // Opt-in only: other tests pass uniforms of different sizes.
 inline std::uint16_t capture_matrix_uniform = 0xffff;
 inline std::vector<std::array<float, 16>> captured_matrices;
-struct TextureBinding { std::uint8_t stage; std::uint16_t texture; };
+struct TextureBinding { std::uint8_t stage; std::uint16_t texture; std::uint32_t flags; };
 inline std::vector<TextureBinding> texture_bindings;
 inline unsigned int texture_calls = 0;
 inline std::uint16_t last_uniform_array_count = 0;
@@ -367,10 +369,10 @@ inline void setUniform(UniformHandle handle, const float (&value)[Count])
     else
         ++mock::uniform_calls;
 }
-inline void setTexture(std::uint8_t stage, UniformHandle, TextureHandle texture, std::uint32_t = 0xffffffffu)
+inline void setTexture(std::uint8_t stage, UniformHandle, TextureHandle texture, std::uint32_t flags = 0xffffffffu)
 {
     ++mock::texture_calls;
-    mock::texture_bindings.push_back({stage, texture.idx});
+    mock::texture_bindings.push_back({stage, texture.idx, flags});
 }
 inline void setState(std::uint64_t state) { mock::current_state = state; }
 inline void submit(ViewId, ProgramHandle program)

@@ -74,6 +74,9 @@ int main()
     CHECK(bgfx::mock::submissions[3].program == heatmap.program.idx);
     CHECK(bgfx::mock::texture_calls == 4);
     CHECK(bgfx::mock::uniform_calls == 21);
+    constexpr auto pointFlags = BGFX_SAMPLER_MIN_POINT | BGFX_SAMPLER_MAG_POINT;
+    CHECK((bgfx::mock::texture_bindings.back().flags & pointFlags) == 0);
+    heatmap.point_sampling = true;
     // A shadowed tile, with or without the engineering heatmap, is
     // submitted once and still writes the same terrain depth.
     MapBgfxGlobeTerrainGpu::Shadow shadow;
@@ -101,11 +104,13 @@ int main()
           bgfx::mock::texture_bindings[8].texture == shadow.atlas.idx);
     CHECK(bgfx::mock::texture_bindings[9].stage == 1 &&
           bgfx::mock::texture_bindings[9].texture == heatmap.texture.idx);
+    CHECK((bgfx::mock::texture_bindings[9].flags & pointFlags) == pointFlags);
     // A frame with no casters returns to the ordinary heatmap variant.
     shadow.sampling.setAnchor({0,0,0});
     CHECK(gpu.drawTile(view, window, 20, 30, tile_indices, tile_texture, uv, frame, &heatmap, &shadow));
     CHECK(bgfx::mock::submissions.size() == 7);
     CHECK(bgfx::mock::submissions.back().program == heatmap.program.idx);
+    CHECK((bgfx::mock::texture_bindings.back().flags & pointFlags) == pointFlags);
     CHECK(!gpu.drawTile(view, window, 0, 0, tile_indices, tile_texture, uv, frame));
     CHECK(!gpu.drawCap(view, caps, cap_indices, 0, 0, frame));
     CHECK(!gpu.drawWireframe(view, wireframe, 0, frame));

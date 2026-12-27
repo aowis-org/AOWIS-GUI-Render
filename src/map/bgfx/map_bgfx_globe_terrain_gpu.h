@@ -35,6 +35,7 @@ public:
         bgfx::TextureHandle texture = BGFX_INVALID_HANDLE;
         const float *tile_rect = nullptr; // vec4
         const float *style = nullptr;     // vec4
+        bool point_sampling = false;
     };
 
     struct Shadow
