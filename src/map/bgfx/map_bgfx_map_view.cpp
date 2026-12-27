@@ -1,4 +1,5 @@
 #include "map/bgfx/map_bgfx_map_view.h"
+#include "map/bgfx/map_bgfx_hillshade_light.h"
 #include <functional>
 #include "map/bgfx/map_bgfx_2d_snapshot_adapter.h"
 #include "map/core/map_input_focus_policy.h"
@@ -2211,6 +2212,13 @@ void MapBgfxMapView::renderGlobe(const QSizeF &logical, bool camera_moving)
                     basis.setColumn(2, QVector4D(frame.up, 0.0f));
                     basis.rotate(-float(vehicle.heading), 0.0f, 0.0f, 1.0f);
                 }
+                double longitude = vehicle.longitude;
+                double latitude = vehicle.latitude;
+                GeoWgs84Ellipsoid::ecefToGeodetic(origin, &longitude, &latitude);
+                const auto frame = GeoWgs84Ellipsoid::localFrameAtGeodetic(longitude, latitude, 0.0);
+                const QVector3D enu = mapBgfxHillshadeLightEnu();
+                const QVector3D lightEcef = frame.east * enu.x() + frame.north * enu.y() + frame.up * enu.z();
+                const QVector3D lightLocal = basis.inverted().mapVector(lightEcef).normalized();
                 QMatrix4x4 clip = this->globe_camera.viewProjectionMatrixForOrigin(origin) * basis;
                 const bgfx::Caps *caps = bgfx::getCaps();
                 if (caps != nullptr && !caps->homogeneousDepth)
@@ -2221,7 +2229,8 @@ void MapBgfxMapView::renderGlobe(const QSizeF &logical, bool camera_moving)
                 this->network_frame_stats.draw_calls += this->vehicle_gpu.draw(this->map_view_id,
                     resources.programs[static_cast<std::size_t>(MapBgfxGlobeProgram::Model)],
                     resources.uniforms.view_projection, resources.albedo_sampler, clip,
-                    vehicle.wheel_states ? &*vehicle.wheel_states : nullptr);
+                    vehicle.wheel_states ? &*vehicle.wheel_states : nullptr,
+                    resources.uniforms.model_light, lightLocal);
             }
         }
     }

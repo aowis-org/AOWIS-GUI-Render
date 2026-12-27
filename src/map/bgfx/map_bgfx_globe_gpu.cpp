@@ -75,6 +75,11 @@ std::uint32_t MapBgfxGlobeGpu::draw(const Input &input, const FrameUniforms &fra
             if (bgfx::isValid(texture) && bgfx::isValid(sampler))
                 bgfx::setTexture(0, sampler, texture);
         }
+        if (pass.program == MapBgfxGlobeProgram::Model)
+        {
+            const float light[4] = {0, 0, 1, 0};
+            bgfx::setUniform(input.uniforms.model_light, light);
+        }
         bgfx::setState(stateFor(pass.state));
         bgfx::submit(input.view, program);
         ++draw_calls;

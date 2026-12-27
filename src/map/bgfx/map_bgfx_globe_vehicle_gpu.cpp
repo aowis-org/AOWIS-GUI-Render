@@ -85,10 +85,12 @@ bool MapBgfxGlobeVehicleGpu::upload(const MapGlobeVehicleAsset &asset)
 }
 unsigned MapBgfxGlobeVehicleGpu::draw(bgfx::ViewId view, bgfx::ProgramHandle program,
     bgfx::UniformHandle viewProjection, bgfx::UniformHandle sampler, const QMatrix4x4 &clipFromVehicle,
-    const aowis::physics::VehicleWheelStates *wheels) const
+    const aowis::physics::VehicleWheelStates *wheels, bgfx::UniformHandle modelLight, const QVector3D &lightLocal) const
 {
     if (!bgfx::isValid(program) || !bgfx::isValid(viewProjection) || !bgfx::isValid(sampler)) return 0;
     std::array<QMatrix4x4, 4> wheelClip;
+    std::array<QVector3D, 4> wheelLight;
+    wheelLight.fill(lightLocal);
     if (wheels && this->wheel_rig)
         for (std::size_t i = 0; i < wheelClip.size(); ++i)
         {
@@ -101,6 +103,7 @@ unsigned MapBgfxGlobeVehicleGpu::draw(bgfx::ViewId view, bgfx::ProgramHandle pro
             local.rotate(float(motion->radians * 180.0 / std::numbers::pi), 1,0,0);
             local.translate(-pivot);
             wheelClip[i] = clipFromVehicle * local;
+            wheelLight[i] = local.inverted().mapVector(lightLocal);
         }
     unsigned count=0;
     for (bool blend : {false,true}) {
@@ -110,6 +113,13 @@ unsigned MapBgfxGlobeVehicleGpu::draw(bgfx::ViewId view, bgfx::ProgramHandle pro
             const QMatrix4x4 &clip = wheels && this->wheel_rig && batch.wheel >= 0
                 ? wheelClip[std::size_t(batch.wheel)] : clipFromVehicle;
             bgfx::setUniform(viewProjection,clip.constData());
+            if (bgfx::isValid(modelLight))
+            {
+                const QVector3D direction = wheels && this->wheel_rig && batch.wheel >= 0
+                    ? wheelLight[std::size_t(batch.wheel)] : lightLocal;
+                const float light[4] = {direction.x(), direction.y(), direction.z(), 1.0f};
+                bgfx::setUniform(modelLight, light);
+            }
             bgfx::setTexture(0,sampler,batch.texture);
             bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_DEPTH_TEST_LEQUAL | BGFX_STATE_MSAA |
                 (blend ? BGFX_STATE_BLEND_ALPHA : BGFX_STATE_WRITE_Z));

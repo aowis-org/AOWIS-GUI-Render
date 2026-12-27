@@ -3,6 +3,7 @@ $input v_normal, v_texcoord0, v_model
 #include <bgfx_shader.sh>
 
 SAMPLER2D(s_net_albedo, 0);
+uniform vec4 u_model_light;
 
 // Lighting of the QRhi tank/reservoir shader: key, fill and sky light with
 // a soft specular; selection tints the model cyan.
@@ -13,6 +14,12 @@ void main()
         discard;
     vec3 normal = normalize(v_normal);
     vec3 key_direction = normalize(vec3(-0.40, -0.32, 0.86));
+    if (u_model_light.w > 0.5)
+    {
+        float diffuse = max(dot(normal, normalize(u_model_light.xyz)), 0.0);
+        gl_FragColor = vec4(clamp(albedo.rgb * (0.72 + 0.65 * diffuse), 0.0, 1.0), albedo.a);
+        return;
+    }
     vec3 fill_direction = normalize(vec3(0.55, 0.42, 0.48));
     float key = max(dot(normal, key_direction), 0.0);
     float fill = max(dot(normal, fill_direction), 0.0);

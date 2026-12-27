@@ -88,6 +88,7 @@ bool MapBgfxGlobeResourcePool::initialize(ProgramLoader load_program,
             return false;
         }
     }
+    this->uniforms.model_light = bgfx::createUniform("u_model_light", bgfx::UniformType::Vec4);
     this->uniforms.view_projection = bgfx::createUniform("u_net_view_proj", bgfx::UniformType::Mat4);
     this->uniforms.viewport = bgfx::createUniform("u_net_viewport", bgfx::UniformType::Vec4);
     this->uniforms.params = bgfx::createUniform("u_net_params", bgfx::UniformType::Vec4);
@@ -96,7 +97,8 @@ bool MapBgfxGlobeResourcePool::initialize(ProgramLoader load_program,
     this->uniforms.camera_eye = bgfx::createUniform("u_net_camera_eye", bgfx::UniformType::Vec4);
     this->icon_sampler = bgfx::createUniform("s_net_icons", bgfx::UniformType::Sampler);
     this->albedo_sampler = bgfx::createUniform("s_net_albedo", bgfx::UniformType::Sampler);
-    if (!bgfx::isValid(this->uniforms.view_projection)
+    if (!bgfx::isValid(this->uniforms.model_light)
+        || !bgfx::isValid(this->uniforms.view_projection)
         || !bgfx::isValid(this->uniforms.viewport)
         || !bgfx::isValid(this->uniforms.params)
         || !bgfx::isValid(this->uniforms.camera_right)
@@ -129,7 +131,8 @@ bool MapBgfxGlobeResourcePool::ready() const
         if (!bgfx::isValid(program))
             return false;
     }
-    return bgfx::isValid(this->uniforms.view_projection)
+    return bgfx::isValid(this->uniforms.model_light)
+        && bgfx::isValid(this->uniforms.view_projection)
         && bgfx::isValid(this->uniforms.viewport)
         && bgfx::isValid(this->uniforms.params)
         && bgfx::isValid(this->uniforms.camera_right)
@@ -162,6 +165,7 @@ void MapBgfxGlobeResourcePool::release()
     destroyHandle(&this->uniforms.camera_right);
     destroyHandle(&this->uniforms.params);
     destroyHandle(&this->uniforms.viewport);
+    destroyHandle(&this->uniforms.model_light);
     destroyHandle(&this->uniforms.view_projection);
     for (bgfx::ProgramHandle &program : this->programs)
         destroyHandle(&program);

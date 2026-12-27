@@ -21,7 +21,9 @@ public:
     unsigned draw(bgfx::ViewId view, bgfx::ProgramHandle program,
                   bgfx::UniformHandle viewProjection, bgfx::UniformHandle sampler,
                   const QMatrix4x4 &clipFromVehicle,
-                  const aowis::physics::VehicleWheelStates *wheels = nullptr) const;
+                  const aowis::physics::VehicleWheelStates *wheels = nullptr,
+                  bgfx::UniformHandle modelLight = BGFX_INVALID_HANDLE,
+                  const QVector3D &lightLocal = QVector3D(0, 0, 1)) const;
 private:
     struct Batch {
         bgfx::VertexBufferHandle vertices = BGFX_INVALID_HANDLE;

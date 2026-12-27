@@ -34,6 +34,7 @@ public:
 
     struct UniformHandles
     {
+        bgfx::UniformHandle model_light = BGFX_INVALID_HANDLE;
         bgfx::UniformHandle view_projection = BGFX_INVALID_HANDLE;
         bgfx::UniformHandle viewport = BGFX_INVALID_HANDLE;
         bgfx::UniformHandle params = BGFX_INVALID_HANDLE;

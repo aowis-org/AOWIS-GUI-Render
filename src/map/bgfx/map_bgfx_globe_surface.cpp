@@ -8,6 +8,7 @@
 #include "map/data/map_terrain_repository.h"
 #include "map/data/map_tile_repository.h"
 
+#include "map/bgfx/map_bgfx_hillshade_light.h"
 #include <QDebug>
 #include <QImage>
 #include <QMatrix4x4>
@@ -25,8 +26,6 @@ const QColor GlobeMissingTileColor(18, 58, 72);
 const QColor GlobePolarCapColor(235, 240, 245);
 // Hillshading light (cartographic convention) and how far it modulates the
 // imagery (0: not at all, 1: full lambert / sin(altitude)).
-constexpr double GlobeHillshadeAzimuthDeg = 315.0;
-constexpr double GlobeHillshadeAltitudeDeg = 45.0;
 constexpr double GlobeHillshadeStrength = 0.8;
 const float kWholeTexture[4] = {0.0f, 0.0f, 1.0f, 1.0f};
 // Heatmap atlas pages: 2048 x 2048, 8 x 8 cells of the scene's 256 px.
@@ -577,13 +576,10 @@ MapBgfxGlobeSurface::FrameResult MapBgfxGlobeSurface::render(
     // build the point's east/north/up frame from its position (relative to
     // the render origin) and scale the imagery by lambert / sin(45 deg), so
     // flat ground keeps its brightness and only slopes lighten or darken.
-    const double light_azimuth_rad = qDegreesToRadians(GlobeHillshadeAzimuthDeg);
-    const double light_altitude_rad = qDegreesToRadians(GlobeHillshadeAltitudeDeg);
-    const float light[4] = {float(std::cos(light_altitude_rad) * std::sin(light_azimuth_rad)),
-                            float(std::cos(light_altitude_rad) * std::cos(light_azimuth_rad)),
-                            float(std::sin(light_altitude_rad)), 0.0f};
+    const QVector3D direction = mapBgfxHillshadeLightEnu();
+    const float light[4] = {direction.x(), direction.y(), direction.z(), 0.0f};
     const float shading[4] = {this->hillshade_visible ? float(GlobeHillshadeStrength) : 0.0f,
-                              float(std::sin(light_altitude_rad)), 0.0f, 0.0f};
+                              direction.z(), 0.0f, 0.0f};
     const GeoWgs84Ellipsoid::EcefPositionD &origin_ecef = camera.renderOriginEcef();
     const float origin[4] = {float(origin_ecef.x), float(origin_ecef.y), float(origin_ecef.z), 0.0f};
     MapBgfxGlobeTerrainGpu::Frame gpu_frame;
