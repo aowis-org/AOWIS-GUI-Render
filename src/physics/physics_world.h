@@ -84,10 +84,8 @@ public:
     // of the last physics step, not a new collision query.
     bool vehicleWheelStates(Body body, VehicleWheelStates &result) const;
     // Signed normalized left/right drive demand, held until replaced.
-    // Zero/zero applies the parking brake immediately. The fixed-step
-    // controller progressively engages the steering clutch and limits
-    // ratio differences at speed. Invalid input or a non-vehicle handle
-    // returns false without changing the existing command.
+    // Zero/zero applies the parking brake. Invalid input or a non-vehicle
+    // handle returns false without changing the existing command.
     bool setVehicleDriveInput(Body body, VehicleDriveInput input);
     // Brake every vehicle (on an input/coverage/session interruption).
     void parkVehicles();

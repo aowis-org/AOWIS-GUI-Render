@@ -39,9 +39,22 @@ int main()
     const auto oppositePivot = vehicleTrackedDrive(*left);
     CHECK(oppositePivot && oppositePivot->brake == 1);
     const auto half = vehicleTrackedDrive({0.5,0.25});
-    CHECK(half && half->throttle == 0.5f && half->leftRatio == 1 && half->rightRatio == 0.5f);
+    CHECK(half && std::abs(half->throttle - 0.4125f) < 1e-6f &&
+        half->leftRatio == 1 && half->rightRatio == 0.8f);
     const auto weakSide = vehicleTrackedDrive({1,0});
-    CHECK(weakSide && weakSide->leftRatio == 1 && weakSide->rightRatio == 0.1f);
+    CHECK(weakSide && weakSide->throttle == 0.65f &&
+        weakSide->leftRatio == 1 && weakSide->rightRatio == 0.6f);
+    const auto reverseTurn = vehicleTrackedDrive({-1,0});
+    CHECK(reverseTurn && reverseTurn->throttle == -0.65f &&
+        reverseTurn->leftRatio == 1 && reverseTurn->rightRatio == 0.6f);
+    const auto mirroredTurn = vehicleTrackedDrive({0,1});
+    CHECK(mirroredTurn && mirroredTurn->throttle == weakSide->throttle &&
+        mirroredTurn->leftRatio == weakSide->rightRatio && mirroredTurn->rightRatio == 1);
+    // Straight input must immediately restore both equal ratios and full
+    // requested throttle, without retained steering state or a speed loop.
+    const auto released = vehicleTrackedDrive({1,1});
+    CHECK(released && released->throttle == 1 &&
+        released->leftRatio == 1 && released->rightRatio == 1);
     CHECK(!vehicleTrackedDrive({1,-0.0001}));
     // Exhaustively check representative command combinations including
     // reverse and turning: the ratios may never be zero or out of bounds.
@@ -51,73 +64,17 @@ int main()
             const auto v = vehicleTrackedDrive({l/20.0,r/20.0});
             if (l*r < 0) { CHECK(!v); continue; }
             CHECK(v);
-            CHECK(std::abs(v->leftRatio) >= 0.1f && std::abs(v->leftRatio) <= 1);
-            CHECK(std::abs(v->rightRatio) >= 0.1f && std::abs(v->rightRatio) <= 1);
-            CHECK(std::abs(v->throttle) <= 1);
+            CHECK(v->leftRatio >= 0.6f && v->leftRatio <= 1);
+            CHECK(v->rightRatio >= 0.6f && v->rightRatio <= 1);
+            CHECK(std::max(v->leftRatio, v->rightRatio) == 1.0f);
+            CHECK(std::abs(v->leftRatio - v->rightRatio) <= 0.4f + 1e-6f);
+            CHECK(std::abs(v->throttle) <= std::max(std::abs(l),std::abs(r))/20.0 + 1e-6);
+            if (l == r)
+                CHECK(v->leftRatio == v->rightRatio);
+            const auto symmetric = vehicleTrackedDrive({r/20.0,l/20.0});
+            CHECK(symmetric && symmetric->leftRatio == v->rightRatio &&
+                symmetric->rightRatio == v->leftRatio && symmetric->throttle == v->throttle);
         }
-    // Ground grip is explicit, anisotropic and stronger than before.
-    CHECK(VehicleGrip::TerrainFriction > 0.2f);
-    CHECK(VehicleGrip::LongitudinalFriction > VehicleGrip::LateralFriction);
-    CHECK(VehicleGrip::LateralFriction > 0.8f);
-
-    constexpr double width = 1.8;
-    constexpr double dt = 1.0/60.0;
-    CHECK(vehicleSteeringSplitLimit(0, width) == 0.9);
-    CHECK(vehicleSteeringSplitLimit(1, width) == 0.9);
-    double previousLimit = 0.9;
-    for (double speed = 0.0; speed <= 15.0; speed += 0.1) {
-        const double limit = vehicleSteeringSplitLimit(speed,width);
-        CHECK(limit > 0.0 && limit <= previousLimit + 1e-12);
-        CHECK(limit == vehicleSteeringSplitLimit(-speed,width));
-        const double lateralAcceleration = 2.0 * speed * speed * limit / (width * (2.0 - limit));
-        CHECK(lateralAcceleration <= 3.2 + 1e-10);
-        previousLimit = limit;
-    }
-    CHECK(vehicleSteeringSplitLimit(5,width) < 0.25);
-    CHECK(vehicleSteeringSplitLimit(nan,width) == 0.0);
-    CHECK(vehicleSteeringSplitLimit(2,0) == 0.0);
-
-    const VehicleTrackedDrive requestedRight = *vehicleTrackedDrive({1,0});
-    const VehicleTrackedDrive requestedLeft = *vehicleTrackedDrive({0,1});
-    VehicleSteeringResponse steering;
-    VehicleSteeringResponse mirror;
-    VehicleTrackedDrive applied = steering.advance(requestedRight,0,width,dt);
-    CHECK(applied.throttle == 1 && applied.brake == 0);
-    CHECK(applied.leftRatio == 1 && applied.rightRatio > 0.90f && applied.rightRatio < 1);
-    const VehicleTrackedDrive firstLeft = mirror.advance(requestedLeft,0,width,dt);
-    CHECK(firstLeft.leftRatio == applied.rightRatio && firstLeft.rightRatio == 1);
-    // Holding the lever at crawl reaches the fully disengaged side.
-    for (int i=0; i<20; ++i) {
-        applied = steering.advance(requestedRight,0,width,dt);
-        const VehicleTrackedDrive opposite = mirror.advance(requestedLeft,0,width,dt);
-        CHECK(opposite.leftRatio == applied.rightRatio);
-    }
-    CHECK(std::abs(applied.rightRatio - 0.1f) < 1e-6f);
-    // Faster motion immediately constrains a previously tight turn.
-    applied = steering.advance(requestedRight,5,width,dt);
-    CHECK(applied.leftRatio == 1 && applied.rightRatio > 0.75f);
-    CHECK(1.0 - applied.rightRatio <= vehicleSteeringSplitLimit(5,width) + 1e-6);
-    // Releasing steering rapidly restores a straight drive.
-    for (int i=0; i<9; ++i)
-        applied = steering.advance(*forwardControl,0,width,dt);
-    CHECK(sameVehicleDrive(applied,*forwardControl));
-    // Full opposite steering passes through straight without counter-drive.
-    for (int i=0; i<20; ++i)
-        applied = steering.advance(requestedRight,0,width,dt);
-    for (int i=0; i<24; ++i) {
-        applied = steering.advance(requestedLeft,0,width,dt);
-        CHECK(applied.leftRatio >= 0.1f && applied.rightRatio >= 0.1f);
-        CHECK(std::max(applied.leftRatio, applied.rightRatio) == 1.0f);
-    }
-    CHECK(applied.leftRatio < 0.5f && applied.rightRatio == 1);
-    // A park request must bypass the ramp and discard the previous split.
-    CHECK(sameVehicleDrive(steering.advance(*parked,5,width,0),*parked));
-    applied = steering.advance(requestedRight,0,width,dt);
-    CHECK(applied.rightRatio > 0.90f);
-    // Changing transmission direction resets an old clutch transition.
-    const VehicleTrackedDrive reverseRight = *vehicleTrackedDrive({-1,0});
-    applied = steering.advance(reverseRight,0,width,dt);
-    CHECK(applied.throttle == -1 && applied.leftRatio == 1 && applied.rightRatio > 0.90f);
-    std::cout << "Skid steer input, grip, speed limits and clutch response passed\n";
+    std::cout << "Conservative skid-steer mapping, symmetry and bounds passed\n";
     return EXIT_SUCCESS;
 }

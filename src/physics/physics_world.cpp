@@ -83,19 +83,13 @@ struct World::Impl {
     std::unordered_map<Body, JPH::BodyID> bodies;
     // Constraints refer to their chassis bodies and are also registered
     // step listeners; detach both before removing/destroying a body.
-    struct VehicleRecord {
-        JPH::Ref<JPH::VehicleConstraint> constraint;
-        VehicleTrackedDrive requested;
-        VehicleSteeringResponse steering;
-        double track_width_m = 1.8;
-    };
-    std::unordered_map<Body, VehicleRecord> vehicles;
+    std::unordered_map<Body, JPH::Ref<JPH::VehicleConstraint>> vehicles;
     bool vehicleContactsDirty = false;
     void detachVehicle(Body handle) {
         const auto it = this->vehicles.find(handle);
         if (it == this->vehicles.end()) return;
-        this->system.RemoveStepListener(it->second.constraint.GetPtr());
-        this->system.RemoveConstraint(it->second.constraint.GetPtr());
+        this->system.RemoveStepListener(it->second.GetPtr());
+        this->system.RemoveConstraint(it->second.GetPtr());
         this->vehicles.erase(it);
     }
     void wakeVehiclesAfterGeometryChange() {
@@ -104,33 +98,6 @@ struct World::Impl {
         for (const auto &entry : this->vehicles)
             interface.ActivateBody(this->bodies.at(entry.first));
         this->vehicleContactsDirty = false;
-    }
-    void updateVehicleDriver(Body handle, VehicleRecord &vehicle, double seconds) {
-        JPH::BodyInterface &interface = this->system.GetBodyInterface();
-        const JPH::BodyID id = this->bodies.at(handle);
-        double speed = 0.0;
-        if (vehicle.requested.brake == 0.0f) {
-            JPH::Vec3 linear, angular;
-            interface.GetLinearAndAngularVelocity(id, linear, angular);
-            // Use ground-plane speed, not wheel spin: steering remains
-            // restrained even if the chassis is already sliding sideways.
-            speed = std::hypot(double(linear.GetX()), double(linear.GetZ()));
-        }
-        const VehicleTrackedDrive command = vehicle.steering.advance(
-            vehicle.requested, speed, vehicle.track_width_m, seconds);
-        JPH::TrackedVehicleController *controller =
-            static_cast<JPH::TrackedVehicleController *>(vehicle.constraint->GetController());
-        if (controller->GetForwardInput() == command.throttle &&
-            controller->GetLeftRatio() == command.leftRatio &&
-            controller->GetRightRatio() == command.rightRatio &&
-            controller->GetBrakeInput() == command.brake) return;
-        controller->SetDriverInput(command.throttle, command.leftRatio,
-            command.rightRatio, command.brake);
-        interface.ActivateBody(id);
-    }
-    void advanceVehicleDrivers(double seconds) {
-        for (auto &entry : this->vehicles)
-            updateVehicleDriver(entry.first, entry.second, seconds);
     }
     JPH::Ref<JPH::CharacterVirtual> character;
     Character characterHandle = 0;
@@ -335,10 +302,10 @@ World::Body World::addDynamicVehicleBody(const VehicleCollisionShape &shape, con
         wheel->mSuspensionMinLength = static_cast<float>(suspension.minLength);
         wheel->mSuspensionMaxLength = static_cast<float>(suspension.maxLength);
         wheel->mSuspensionSpring = JPH::SpringSettings(JPH::ESpringMode::FrequencyAndDamping, 2.6f, 0.8f);
-        // Firmer ground grip with a higher lateral coefficient to resist
-        // excessive sideways drift, while preserving low-speed tire scrub.
-        wheel->mLongitudinalFriction = VehicleGrip::LongitudinalFriction;
-        wheel->mLateralFriction = VehicleGrip::LateralFriction;
+        // Longitudinal grip and lower lateral resistance for skid steering.
+        // These are tuning parameters, not measured tire coefficients.
+        wheel->mLongitudinalFriction = 2.0f;
+        wheel->mLateralFriction = 0.8f;
         settings.mWheels.push_back(wheel.GetPtr());
     }
 
@@ -371,11 +338,7 @@ World::Body World::addDynamicVehicleBody(const VehicleCollisionShape &shape, con
     JPH::TrackedVehicleController *controller =
         static_cast<JPH::TrackedVehicleController *>(constraint->GetController());
     controller->SetDriverInput(0.0f, 1.0f, 1.0f, 1.0f);
-    // Physical axle width from the actual wheel rig (not hull width).
-    const double trackWidth = 0.5 * (std::abs(shape.wheels[1].center.x - shape.wheels[0].center.x) +
-                                    std::abs(shape.wheels[3].center.x - shape.wheels[2].center.x));
-    this->impl->vehicles.emplace(handle, Impl::VehicleRecord{
-        constraint, {}, {}, std::max(0.25, trackWidth)});
+    this->impl->vehicles.emplace(handle, constraint);
     this->impl->system.AddConstraint(constraint.GetPtr());
     this->impl->system.AddStepListener(constraint.GetPtr());
     return handle;
@@ -411,7 +374,7 @@ bool World::vehicleWheelStates(Body body, VehicleWheelStates &result) const {
     if (it == this->impl->vehicles.end()) return false;
     VehicleWheelStates states{};
     for (std::size_t i = 0; i < states.size(); ++i) {
-        const JPH::Wheel *wheel = it->second.constraint->GetWheel(static_cast<JPH::uint>(i));
+        const JPH::Wheel *wheel = it->second->GetWheel(static_cast<JPH::uint>(i));
         VehicleWheelState state;
         state.suspensionLength = wheel->GetSuspensionLength();
         state.rotationAngle = wheel->GetRotationAngle();
@@ -429,12 +392,14 @@ bool World::setVehicleDriveInput(Body body, VehicleDriveInput input) {
     const auto command = vehicleTrackedDrive(input);
     const auto it = this->impl->vehicles.find(body);
     if (!command || it == this->impl->vehicles.end()) return false;
-    Impl::VehicleRecord &vehicle = it->second;
-    if (sameVehicleDrive(vehicle.requested, *command)) return true;
-    vehicle.requested = *command;
-    // Do not wait for a rendered frame or a clutch ramp to park a vehicle.
-    if (command->brake > 0.0f)
-        this->impl->updateVehicleDriver(body, vehicle, 0.0);
+    JPH::TrackedVehicleController *controller =
+        static_cast<JPH::TrackedVehicleController *>(it->second->GetController());
+    if (controller->GetForwardInput() == command->throttle &&
+        controller->GetLeftRatio() == command->leftRatio &&
+        controller->GetRightRatio() == command->rightRatio &&
+        controller->GetBrakeInput() == command->brake) return true;
+    controller->SetDriverInput(command->throttle, command->leftRatio,
+        command->rightRatio, command->brake);
     // A vehicle can be asleep when the driver starts or releases input.
     this->impl->system.GetBodyInterface().ActivateBody(this->impl->bodies.at(body));
     return true;
@@ -470,9 +435,6 @@ World::Body World::addTerrainMesh(Vector origin, const std::vector<Vector> &vert
     if (shape.HasError()) return 0;
     JPH::BodyCreationSettings settings(shape.Get().GetPtr(), JPH::RVec3(origin.x, origin.y, origin.z),
                                        JPH::Quat::sIdentity(), JPH::EMotionType::Static, 0);
-    // Map elevation mesh has no per-surface material classification yet.
-    // Use an explicit firm-ground coefficient instead of Jolt's default.
-    settings.mFriction = VehicleGrip::TerrainFriction;
     JPH::BodyInterface &interface = this->impl->system.GetBodyInterface();
     const JPH::BodyID id = interface.CreateAndAddBody(settings, JPH::EActivation::DontActivate);
     if (id.IsInvalid()) return 0;
@@ -592,7 +554,6 @@ bool World::advance(double seconds) {
     for (int i = 0; i < 8 && this->impl->accumulator + 1e-12 >= step; ++i) {
         this->impl->accumulator = std::max(0.0, this->impl->accumulator - step);
         this->impl->wakeVehiclesAfterGeometryChange();
-        this->impl->advanceVehicleDrivers(step);
         this->impl->advanceCharacter(static_cast<float>(step));
         if (this->impl->system.Update(static_cast<float>(step), 1, &this->impl->allocator, &this->impl->jobs) != JPH::EPhysicsUpdateError::None) return false;
     }

@@ -45,21 +45,42 @@ int main()
         CHECK(world.setVehicleDriveInput(vehicle,input));
         BodyState after;
         double yaw = 0;
+        double peakYaw = 0;
         for (int i=0; i<180; ++i) {
             CHECK(world.advance(dt));
             CHECK(world.bodyState(vehicle,after));
             yaw += after.angularVelocity.y * dt;
+            peakYaw = std::max(peakYaw, std::abs(after.angularVelocity.y));
         }
         CHECK(world.vehicleWheelStates(vehicle,wheels));
         std::cerr << "Drive (" << input.left << "," << input.right
                   << ") position " << after.center.x << "," << after.center.z
-                  << " yaw " << yaw << '\n';
+                  << " yaw " << yaw << " peak yaw rate " << peakYaw << " rad/s\n";
         if (input.left == input.right) {
             CHECK((before.center.z - after.center.z) * input.left > 0.8);
             CHECK(std::abs(after.center.x-before.center.x) < 1.0);
         } else {
             // The slower inside side produces a turn without counter-drive.
-            CHECK(-yaw * (input.left-input.right) > 0.25);
+            CHECK(-yaw * (input.left-input.right) > 0.15);
+            // An unrestricted spin used to pass the turn-direction check.
+            // A gentle keyboard turn on a flat floor should not complete
+            // a pirouette within three seconds or reach extreme yaw rates.
+            CHECK(std::abs(yaw) < 6.28318530718);
+            CHECK(peakYaw < 2.5);
+            // Releasing the steering key while continuing to drive must
+            // remove the differential immediately and settle existing yaw.
+            CHECK(world.setVehicleDriveInput(vehicle,{1,1}));
+            double releaseYaw = 0;
+            for (int i=0; i<120; ++i) {
+                CHECK(world.advance(dt));
+                CHECK(world.bodyState(vehicle,after));
+                releaseYaw += std::abs(after.angularVelocity.y) * dt;
+            }
+            std::cerr << "Steering release yaw travel " << releaseYaw
+                      << " final yaw rate " << after.angularVelocity.y << " rad/s\n";
+            CHECK(releaseYaw < 1.5);
+            CHECK(std::abs(after.angularVelocity.y) < 0.3);
+            CHECK(world.vehicleWheelStates(vehicle,wheels));
         }
         // Both wheels on each side must be coupled and spin together.
         CHECK(std::abs(wheels[0].angularVelocity-wheels[2].angularVelocity) < 0.25);
@@ -74,39 +95,45 @@ int main()
         CHECK(!world.setVehicleDriveInput(vehicle,input));
         CHECK(world.advance(dt));
     }
-    // Exercise the actual map collision mesh as well as a generic box.
-    // Extra longitudinal and lateral grip must not lock skid steering.
+    // Actual terrain rather than a box: accelerate straight, tap a
+    // steering key and release it while still driving forward. This is
+    // the case most likely to reveal runaway yaw after an input change.
     CHECK(world.remove(ground));
     const auto terrain = world.addTerrainMesh({},
         {{-80,0,-80},{-80,0,80},{80,0,80},{80,0,-80}}, {0,1,2,0,2,3});
     CHECK(terrain != 0);
-    const auto onTerrain = world.addDynamicVehicleBody(shape,initial,1500);
-    CHECK(onTerrain != 0);
+    const auto movingVehicle = world.addDynamicVehicleBody(shape,initial,1500);
+    CHECK(movingVehicle != 0);
     for (int i=0; i<180; ++i) CHECK(world.advance(dt));
-    VehicleWheelStates terrainWheels;
-    CHECK(world.vehicleWheelStates(onTerrain,terrainWheels));
-    for (const auto &wheel : terrainWheels) CHECK(wheel.grounded);
-    CHECK(world.setVehicleDriveInput(onTerrain,{1,0}));
-    BodyState terrainState;
-    double terrainYaw = 0;
-    for (int i=0; i<240; ++i) {
-        CHECK(world.advance(dt));
-        CHECK(world.bodyState(onTerrain,terrainState));
-        terrainYaw += terrainState.angularVelocity.y * dt;
-    }
-    std::cerr << "Firm terrain turn yaw " << terrainYaw << '\n';
-    CHECK(terrainYaw < -0.15);
-    CHECK(world.setVehicleDriveInput(onTerrain,{1,1}));
-    for (int i=0; i<120; ++i) CHECK(world.advance(dt));
-    CHECK(world.bodyState(onTerrain,terrainState));
-    // With equal side demands, yaw should settle instead of continuing
-    // the previous steering command.
-    CHECK(std::abs(terrainState.angularVelocity.y) < 0.35);
-    world.parkVehicles();
+    CHECK(world.setVehicleDriveInput(movingVehicle,{1,1}));
     for (int i=0; i<240; ++i) CHECK(world.advance(dt));
-    CHECK(world.bodyState(onTerrain,terrainState));
-    CHECK(std::hypot(terrainState.linearVelocity.x,terrainState.linearVelocity.z) < 0.25);
-    CHECK(world.remove(onTerrain));
+    BodyState moving;
+    CHECK(world.bodyState(movingVehicle,moving));
+    const double speedBefore = std::hypot(moving.linearVelocity.x,moving.linearVelocity.z);
+    CHECK(speedBefore > 0.8);
+    CHECK(world.setVehicleDriveInput(movingVehicle,{1,0}));
+    double tapYaw = 0;
+    double tapPeak = 0;
+    for (int i=0; i<24; ++i) {
+        CHECK(world.advance(dt));
+        CHECK(world.bodyState(movingVehicle,moving));
+        tapYaw += moving.angularVelocity.y * dt;
+        tapPeak = std::max(tapPeak,std::abs(moving.angularVelocity.y));
+    }
+    CHECK(world.setVehicleDriveInput(movingVehicle,{1,1}));
+    double releaseTravel = 0;
+    for (int i=0; i<120; ++i) {
+        CHECK(world.advance(dt));
+        CHECK(world.bodyState(movingVehicle,moving));
+        releaseTravel += std::abs(moving.angularVelocity.y) * dt;
+    }
+    std::cerr << "Terrain steering tap at " << speedBefore << " m/s; yaw "
+              << tapYaw << " peak " << tapPeak << " release travel "
+              << releaseTravel << " final yaw rate " << moving.angularVelocity.y << '\n';
+    CHECK(tapPeak < 2.5);
+    CHECK(std::abs(tapYaw) + releaseTravel < 1.8);
+    CHECK(std::abs(moving.angularVelocity.y) < 0.3);
+    CHECK(world.remove(movingVehicle));
 
     // Rebuilding a local physics world preserves the wheel spin phase,
     // but contacts and spring state are recomputed by the new constraint.
