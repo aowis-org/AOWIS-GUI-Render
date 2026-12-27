@@ -267,6 +267,7 @@ void MapTerrainRepository::nativeDemFailed(const QString &request_id,const QStri
                            TerrainRetryMaximumDelayMs);
     failure.retry_after_msecs=QDateTime::currentMSecsSinceEpoch()+delay;
     this->native_dem_failures.insert(request.key,new TerrainFailure(failure));
+    qWarning() << "Native DEM window request failed:" << request.key << error;
     emit signalNativeDemGridFailed(request.key,error);
     QTimer::singleShot(int(delay),this,[this,request,failure] {
         if (request.generation!=this->native_dem_generation) return;

@@ -92,14 +92,34 @@ have a larger per-frame build cost; an elapsed-time budget bounds further
 work after each build. This is still synchronous per individual tile, not a
 hard frame-time limit.
 
+## Native geometry priority and verification (increment 5)
+
+For Copernicus GLO30 geometry patches at XYZ zoom 14 and finer, original
+source triangles are now preferred regardless of normalized terrain
+detail reduction or maximum XYZ DEM zoom. XYZ controls patch size and
+texture addressing, not the native sample spacing. Overview and
+walking/physics-coverage tiles retain the previous policy.
+
+While the source is being loaded or is unavailable, the normalized terrain
+can still provide imagery and a temporary visual surface, but its wireframe
+is omitted at native detail. It must not be mistaken for the engineering
+grid. The explicit diagnostic switch `AOWIS_GLOBE_NATIVE_DEM=0` restores
+the normalized wireframe. Original DEM mesh preparation, native window
+request errors, unsupported transport and rejected native meshes are logged.
+`AOWIS_MAP_RENDER_DIAGNOSTICS=1` additionally reports cumulative counts of
+actually submitted native terrain tiles and normalized fallback tiles in
+native-detail regions.
+
 ## Remaining integration
 
-1. Stitch native-to-normalized mixed LOD edges (skirts are still the fallback).
-2. Connect native terrain to camera elevation sampling and walking/physics
-   coverage. Implement Standalone native transport.
-3. Verify native terrain and hydrology sample positions against the same
-   server data; check live imagery, seams, picking and performance during
-   pan, zoom and orbit.
+1. Verify native terrain live and bring hydrology cell boundaries onto
+   the same original sample-vertex topology; the current cell-centred
+   hydrology results still have a half-cell offset.
+2. Implement Standalone native transport and connect the native terrain to
+   camera elevation sampling and walking/physics coverage.
+3. Stitch native-to-normalized mixed LOD edges (skirts are still the fallback).
+   Check live imagery, seams, picking and performance during pan, zoom and
+   orbit.
 
 Tests: `aowis-render-native-dem-grid`, `aowis-render-native-dem-mesh`,
 `aowis-render-native-dem-window`, `aowis-render-native-dem-tile-clip`,

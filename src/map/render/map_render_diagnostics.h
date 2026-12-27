@@ -98,6 +98,8 @@ enum class Counter : size_t
     GlobeChaseTransitionAnimated,
     GlobeChaseTransitionCut, // unsafe intermediate; excludes normal arrival
     GlobeChaseUnknownSweep, // sweep rejected by missing retained terrain
+    GlobeSurfaceNativeDemTiles, // actually submitted original DEM geometry
+    GlobeSurfaceNativeFallbackTiles, // submitted XYZ geometry in native-detail regions
     Count
 };
 
@@ -128,7 +130,8 @@ inline constexpr std::array<const char *, static_cast<std::size_t>(Counter::Coun
     "globe_chase_physics_hit", "globe_chase_terrain_sample", "globe_chase_unknown_sample",
     "globe_chase_incomplete_coverage", "globe_chase_waiting", "globe_chase_retracted",
     "globe_chase_raised", "globe_chase_emergency", "globe_chase_seat_fallback",
-    "globe_chase_transition_animated", "globe_chase_transition_cut", "globe_chase_unknown_sweep"
+    "globe_chase_transition_animated", "globe_chase_transition_cut", "globe_chase_unknown_sweep",
+    "globe_surface_native_dem_tiles", "globe_surface_native_fallback_tiles"
 }};
 
 using Clock = std::chrono::steady_clock;

@@ -448,6 +448,8 @@ MapBgfxGlobeSurface::FrameResult MapBgfxGlobeSurface::render(
     quint64 own_dem_tiles = 0;
     quint64 adaptive_tiles = 0;
     quint64 adaptive_triangles_saved = 0;
+    quint64 native_dem_tiles = 0;
+    quint64 native_fallback_tiles = 0;
 
     // --- Preparation (backend-neutral, shared with the QRhi globe) ---------
     // The surface follows the camera's sticky origin; a rebase rebuilds the
@@ -678,6 +680,10 @@ MapBgfxGlobeSurface::FrameResult MapBgfxGlobeSurface::render(
                     if (diagnostics)
                     {
                         submitted_triangles += quint64(tile.index_count / 3);
+                        if (tile.native_dem)
+                            ++native_dem_tiles;
+                        else if (this->surface_preparation.nativeTerrainPreferred(tile))
+                            ++native_fallback_tiles;
                         if (!tile.native_dem && !tile.adaptive_indices.isEmpty())
                         {
                             ++adaptive_tiles;
@@ -713,6 +719,8 @@ MapBgfxGlobeSurface::FrameResult MapBgfxGlobeSurface::render(
         MapRenderDiagnostics::add(Counter::GlobeSurfaceOwnDemTiles, own_dem_tiles);
         MapRenderDiagnostics::add(Counter::GlobeSurfaceAdaptiveTiles, adaptive_tiles);
         MapRenderDiagnostics::add(Counter::GlobeSurfaceAdaptiveTrianglesSaved, adaptive_triangles_saved);
+        MapRenderDiagnostics::add(Counter::GlobeSurfaceNativeDemTiles, native_dem_tiles);
+        MapRenderDiagnostics::add(Counter::GlobeSurfaceNativeFallbackTiles, native_fallback_tiles);
         if (result.pending)
             MapRenderDiagnostics::add(Counter::GlobeSurfacePendingFrames);
     }

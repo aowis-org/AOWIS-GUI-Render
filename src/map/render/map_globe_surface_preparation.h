@@ -172,6 +172,9 @@ public:
     // submitted using the existing retained buffer path.
     bool applyNativeTerrainMeshes(bool *more_ready);
     void invalidateNativeTerrain() { this->window_dirty = true; }
+    // A close-range native tile may still be loading or unavailable. Never
+    // present its temporary XYZ wireframe as the original source grid.
+    bool nativeTerrainPreferred(const MapGlobeSurfaceTile &tile) const;
     // Eye and forward are in the same render-relative ECEF frame as the vertices.
     bool updateAdaptiveTerrainPolicy(const QVector3D &eye, const QVector3D &forward,
                                      double viewport_height_px, double tan_half_fov);
@@ -300,6 +303,8 @@ private:
     quint64 next_collision_revision = 1;
     bool reported_orthometric_datum_warning = false;
     bool reported_unusable_datum_warning = false;
+    bool reported_native_transport_warning = false;
+    bool reported_native_mesh_ready = false;
 };
 
 int mapGlobeSurfaceTileRequestPriority(

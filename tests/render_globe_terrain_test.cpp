@@ -413,7 +413,7 @@ void testPreparationUsesSource()
     expectTrue(true, "navigation accepts the same source and reduction");
 }
 
-void testNativeSurfaceReplacement()
+void testNativeSurfaceReplacement(bool reduced_normalized=false)
 {
     class NativeSource : public FakeTerrainSource
     {
@@ -435,6 +435,9 @@ void testNativeSurfaceReplacement()
             return result;
         }
     } source;
+    // Keep every selected normalized terrain level below its catalog maximum
+    // in the second run, independently of exact quadtree split decisions.
+    if (reduced_normalized) source.dataset.maximum_zoom=MapModel::MaxTileZoom;
     const QSize viewport(800,600);
     MapModel model;
     model.setCenter(18,12);
@@ -443,13 +446,29 @@ void testNativeSurfaceReplacement()
     model.setViewGlobeZoomLevel(19,viewport);
     MapGlobeSurfacePreparation preparation(&model);
     preparation.setTerrainRepository(&source);
+    if (reduced_normalized)
+        preparation.setTerrainDetailReductionSource([] { return 3; });
+    preparation.setWireframeVisible(true);
     preparation.setRenderOriginEcef(GeoWgs84Ellipsoid::geodeticToEcefD(18,12,0));
     expectTrue(preparation.prepareVisibleWindow(viewport),"prepare high detail native test view");
+    const auto verifyWireframe=[&] {
+        qsizetype surface_indices=preparation.capIndices().size();
+        for (const auto &tile:preparation.windowTiles())
+            if (!preparation.nativeTerrainPreferred(tile) || tile.native_dem)
+                surface_indices+=tile.surfaceIndexCount();
+        expectTrue(preparation.wireframeVertices().size()==surface_indices*2,
+                   "wireframe excludes temporary XYZ geometry at native detail");
+    };
+    verifyWireframe();
     bool more=false;
     expectTrue(preparation.applyNativeTerrainMeshes(&more),"native tiles replace normalized mesh");
+    verifyWireframe();
     for (auto &tile:preparation.windowTiles())
     {
         if (!tile.native_dem) continue;
+        if (reduced_normalized)
+            expectTrue(tile.terrain_zoom<preparation.terrainLevels().maximum_zoom,
+                       "native mesh does not depend on maximum normalized terrain LOD");
         expectTrue(tile.vertex_count>tile.native_surface_vertex_count
                    && tile.meshIndices().size()==tile.index_count,
                    "native surface and skirts retained in common window pool");
@@ -713,6 +732,7 @@ int main()
     testPreparationUsesSource();
     qputenv("AOWIS_GLOBE_NATIVE_DEM","1");
     testNativeSurfaceReplacement();
+    testNativeSurfaceReplacement(true);
     testCollisionMeshWindow();
     testOverviewFallbackRequests();
     testNavigationTriangleInterpolation();

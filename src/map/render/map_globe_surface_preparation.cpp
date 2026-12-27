@@ -288,6 +288,8 @@ bool MapGlobeSurfacePreparation::setTerrainRepository(
     this->surface_scene.clearVisibilityHistory();
     this->reported_orthometric_datum_warning = false;
     this->reported_unusable_datum_warning = false;
+    this->reported_native_transport_warning = false;
+    this->reported_native_mesh_ready = false;
     this->window_dirty = true;
     return true;
 }
@@ -1378,27 +1380,39 @@ void MapGlobeSurfacePreparation::scheduleAncestorTerrainStandIns()
     }
 }
 
+bool MapGlobeSurfacePreparation::nativeTerrainPreferred(const MapGlobeSurfaceTile &tile) const
+{
+    // Geometry patch size is a streaming budget only. The actual source
+    // sample density is defined by the native DEM, not by the XYZ pyramid,
+    // imagery provider, or user's normalized terrain detail reduction.
+    static const bool enabled=qgetenv("AOWIS_GLOBE_NATIVE_DEM")!="0";
+    return enabled && this->terrain_levels.dataset==QStringLiteral("copernicus-glo30")
+        && !tile.is_cap && !tile.physics_coverage && tile.zoom>=GlobeNativeDemMinimumZoom;
+}
+
 bool MapGlobeSurfacePreparation::applyNativeTerrainMeshes(bool *more_ready)
 {
     if (more_ready) *more_ready=false;
-    if (!this->terrain_repository || !this->terrain_repository->supportsNativeDemGrid()
-        || !this->map_model || !this->terrain_levels.enabled())
+    if (!this->terrain_repository || !this->map_model)
         return false;
-    // Native engineering terrain is enabled by default; this switch is a
-    // diagnostic fallback while the live pipeline is being verified.
-    static const bool enabled=qgetenv("AOWIS_GLOBE_NATIVE_DEM")!="0";
-    if (!enabled) return false;
-
     const auto *dataset=this->terrain_repository->activeDataset();
-    if (!dataset || dataset->dataset!=QStringLiteral("copernicus-glo30"))
-        return false;
+    if (!dataset) return false;
 
     QVector<MapGlobeSurfaceTile *> candidates;
     for (auto &tile:this->window_tiles)
-        if (!tile.native_dem && !tile.native_dem_rejected && !tile.physics_coverage
-            && tile.zoom>=GlobeNativeDemMinimumZoom
-            && tile.terrain_zoom==this->terrain_levels.maximum_zoom)
+        if (nativeTerrainPreferred(tile) && !tile.native_dem && !tile.native_dem_rejected)
             candidates.append(&tile);
+    if (candidates.isEmpty()) return false;
+    if (!this->terrain_repository->supportsNativeDemGrid())
+    {
+        if (!this->reported_native_transport_warning)
+        {
+            qWarning() << "Globe original DEM unavailable: the active Map transport does not support native DEM windows;"
+                          " normalized terrain is temporary, native wireframe is unavailable.";
+            this->reported_native_transport_warning=true;
+        }
+        return false;
+    }
     sortByRequestPriority<MapGlobeSurfaceTile>(&candidates,this->map_model->centerLon(),
                                                 this->map_model->centerLat(),nullptr);
     QSet<QString> requested;
@@ -1409,13 +1423,18 @@ bool MapGlobeSurfacePreparation::applyNativeTerrainMeshes(bool *more_ready)
     native_budget.start();
     for (auto *tile:candidates)
     {
+        const auto reject=[&](const char *reason) {
+            tile->native_dem_rejected=true;
+            qWarning() << "Globe original DEM tile rejected:" << tile->zoom << tile->tile_x
+                       << tile->tile_y << reason << "(normalized terrain fallback; native wireframe omitted)";
+        };
         const MapNativeDemBounds bounds{
             GeoWebMercator::tileXToLon(tile->tile_x,tile->zoom),
             GeoWebMercator::tileYToLat(tile->tile_y+1.0,tile->zoom),
             GeoWebMercator::tileXToLon(tile->tile_x+1.0,tile->zoom),
             GeoWebMercator::tileYToLat(tile->tile_y,tile->zoom)};
         const auto addresses=mapNativeDemWindowsForBounds(bounds);
-        if (addresses.empty()) {tile->native_dem_rejected=true;continue;}
+        if (addresses.empty()) {reject("native window coverage unavailable");continue;}
         // Hold cache snapshots for the duration of assembly/mesh building,
         // even if another window arrival evicts a cache entry later.
         std::vector<std::shared_ptr<const MapNativeDemGrid>> grids;
@@ -1447,7 +1466,7 @@ bool MapGlobeSurfacePreparation::applyNativeTerrainMeshes(bool *more_ready)
         const auto datum=grids.front()->vertical_datum;
         if (!mapGlobeTerrainDatumUsable(datum))
         {
-            tile->native_dem_rejected=true;
+            reject("unsupported vertical datum");
             continue;
         }
         std::vector<MapNativeDemWindowView> views;
@@ -1467,7 +1486,7 @@ bool MapGlobeSurfacePreparation::applyNativeTerrainMeshes(bool *more_ready)
         {
             // Different source spacing, conflicting elevations or missing
             // coverage: retain normalized terrain, no guessed seam.
-            tile->native_dem_rejected=true;
+            reject("native windows have incompatible sample geometry or incomplete coverage");
             continue;
         }
         MapNativeDemGrid grid{mosaic->geometry,dataset->dataset,datum,std::move(mosaic->elevations)};
@@ -1476,7 +1495,7 @@ bool MapGlobeSurfacePreparation::applyNativeTerrainMeshes(bool *more_ready)
             this->render_origin_ecef,this->map_model->view3dVerticalExaggeration());
         if (!mesh)
         {
-            tile->native_dem_rejected=true;
+            reject("native triangle mesh could not cover the geometry tile");
             continue;
         }
 
@@ -1486,6 +1505,14 @@ bool MapGlobeSurfacePreparation::applyNativeTerrainMeshes(bool *more_ready)
         std::copy(mesh->mesh.vertices.begin(),mesh->mesh.vertices.end(),
                   this->window_vertices.data()+tile->first_vertex);
         tile->native_dem=true;
+        if (!this->reported_native_mesh_ready)
+        {
+            qInfo() << "Globe original DEM active:" << dataset->dataset
+                    << "sample spacing (degrees)" << grid.geometry.step_lon_deg
+                    << grid.geometry.step_lat_deg << "geometry zoom" << tile->zoom
+                    << "normalized fallback zoom" << tile->terrain_zoom;
+            this->reported_native_mesh_ready=true;
+        }
         tile->native_surface_vertex_count=mesh->surface_vertex_count;
         tile->native_cell_size_m=GeoWgs84Ellipsoid::EquatorialRadiusM
             * qDegreesToRadians(std::max(grid.geometry.step_lat_deg,
@@ -1994,6 +2021,9 @@ void MapGlobeSurfacePreparation::rebuildWireframeVertices()
     // structure worth showing.
     for (const MapGlobeSurfaceTile &tile : this->window_tiles)
     {
+        // At engineering detail, a fallback raster is not the native DEM.
+        // Leave the wireframe absent until source triangles are available.
+        if (nativeTerrainPreferred(tile) && !tile.native_dem) continue;
         const QVector<quint16> &tile_indices = tile.meshIndices();
         if (tile.grid_cell_count >= 1 && tile.index_count == tile_indices.size())
         {
