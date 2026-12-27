@@ -456,7 +456,23 @@ bool MapGlobeSurfacePreparation::setWireframeVisible(bool visible)
 
     this->wireframe_visible = visible;
     if (visible)
+    {
         this->rebuildWireframeVertices();
+        int native=0, waiting=0, rejected=0, overview=0;
+        for (const auto &tile:this->window_tiles)
+        {
+            if (tile.native_dem) ++native;
+            else if (!nativeTerrainPreferred(tile)) ++overview;
+            else if (tile.native_dem_rejected) ++rejected;
+            else ++waiting;
+        }
+        qInfo() << "Globe wireframe terrain status:"
+                << "dataset" << this->terrain_levels.dataset
+                << "native transport" << (this->terrain_repository
+                    && this->terrain_repository->supportsNativeDemGrid())
+                << "native tiles" << native << "native waiting" << waiting
+                << "native rejected" << rejected << "other terrain tiles" << overview;
+    }
     return true;
 }
 
@@ -1408,7 +1424,7 @@ bool MapGlobeSurfacePreparation::applyNativeTerrainMeshes(bool *more_ready)
         if (!this->reported_native_transport_warning)
         {
             qWarning() << "Globe original DEM unavailable: the active Map transport does not support native DEM windows;"
-                          " normalized terrain is temporary, native wireframe is unavailable.";
+                          " showing normalized terrain and its wireframe.";
             this->reported_native_transport_warning=true;
         }
         return false;
@@ -1426,7 +1442,7 @@ bool MapGlobeSurfacePreparation::applyNativeTerrainMeshes(bool *more_ready)
         const auto reject=[&](const char *reason) {
             tile->native_dem_rejected=true;
             qWarning() << "Globe original DEM tile rejected:" << tile->zoom << tile->tile_x
-                       << tile->tile_y << reason << "(normalized terrain fallback; native wireframe omitted)";
+                       << tile->tile_y << reason << "(showing normalized terrain fallback)";
         };
         const MapNativeDemBounds bounds{
             GeoWebMercator::tileXToLon(tile->tile_x,tile->zoom),
@@ -2021,9 +2037,9 @@ void MapGlobeSurfacePreparation::rebuildWireframeVertices()
     // structure worth showing.
     for (const MapGlobeSurfaceTile &tile : this->window_tiles)
     {
-        // At engineering detail, a fallback raster is not the native DEM.
-        // Leave the wireframe absent until source triangles are available.
-        if (nativeTerrainPreferred(tile) && !tile.native_dem) continue;
+        // Always show the actual retained triangle mesh when requested,
+        // including a temporary normalized surface. The original source
+        // geometry replaces this topology as soon as its mesh is ready.
         const QVector<quint16> &tile_indices = tile.meshIndices();
         if (tile.grid_cell_count >= 1 && tile.index_count == tile_indices.size())
         {

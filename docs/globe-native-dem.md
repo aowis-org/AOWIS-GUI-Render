@@ -101,11 +101,14 @@ texture addressing, not the native sample spacing. Overview and
 walking/physics-coverage tiles retain the previous policy.
 
 While the source is being loaded or is unavailable, the normalized terrain
-can still provide imagery and a temporary visual surface, but its wireframe
-is omitted at native detail. It must not be mistaken for the engineering
-grid. The explicit diagnostic switch `AOWIS_GLOBE_NATIVE_DEM=0` restores
-the normalized wireframe. Original DEM mesh preparation, native window
-request errors, unsupported transport and rejected native meshes are logged.
+provides a temporary visual surface. The wireframe switch always draws the
+retained surface triangles, including fallback terrain; it must never leave
+terrain undrawn merely because native data is unavailable. Turning the
+wireframe on prints native transport availability and the numbers of native,
+waiting, rejected and other terrain tiles in the retained window. The
+explicit diagnostic switch `AOWIS_GLOBE_NATIVE_DEM=0` restores the normalized
+terrain policy. Original DEM mesh preparation, native window request errors,
+unsupported transport and rejected native meshes are logged.
 `AOWIS_MAP_RENDER_DIAGNOSTICS=1` additionally reports cumulative counts of
 actually submitted native terrain tiles and normalized fallback tiles in
 native-detail regions.

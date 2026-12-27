@@ -172,8 +172,8 @@ public:
     // submitted using the existing retained buffer path.
     bool applyNativeTerrainMeshes(bool *more_ready);
     void invalidateNativeTerrain() { this->window_dirty = true; }
-    // A close-range native tile may still be loading or unavailable. Never
-    // present its temporary XYZ wireframe as the original source grid.
+    // Native source geometry is preferred even while the retained XYZ
+    // surface is temporarily being drawn.
     bool nativeTerrainPreferred(const MapGlobeSurfaceTile &tile) const;
     // Eye and forward are in the same render-relative ECEF frame as the vertices.
     bool updateAdaptiveTerrainPolicy(const QVector3D &eye, const QVector3D &forward,

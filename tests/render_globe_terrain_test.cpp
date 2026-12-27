@@ -454,10 +454,9 @@ void testNativeSurfaceReplacement(bool reduced_normalized=false)
     const auto verifyWireframe=[&] {
         qsizetype surface_indices=preparation.capIndices().size();
         for (const auto &tile:preparation.windowTiles())
-            if (!preparation.nativeTerrainPreferred(tile) || tile.native_dem)
-                surface_indices+=tile.surfaceIndexCount();
+            surface_indices+=tile.surfaceIndexCount();
         expectTrue(preparation.wireframeVertices().size()==surface_indices*2,
-                   "wireframe excludes temporary XYZ geometry at native detail");
+                   "wireframe always includes actual retained surface triangles");
     };
     verifyWireframe();
     bool more=false;
@@ -480,8 +479,10 @@ void testNativeSurfaceReplacement(bool reduced_normalized=false)
                    MapGlobeSurfacePreparation::DrawnSurfaceHeight::Relief && std::abs(h-25)<.2,
                    "native retained triangles used for height queries");
         preparation.restoreRegularTopology(&tile);
+        preparation.refreshWireframeTopology();
         expectTrue(!tile.native_dem && tile.vertex_count==mapGlobeTileVertexCount(tile.grid_cell_count),
                    "native GPU allocation fallback restores regular vertex layout");
+        verifyWireframe();
         return;
     }
     expectTrue(false,"at least one native tile visible");
