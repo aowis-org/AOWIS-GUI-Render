@@ -53,7 +53,17 @@ struct MapGlobeVehicleShadowAtlas
     static constexpr int Columns = 4;
     static constexpr int Rows = 2;
     static constexpr int Slots = Columns*Rows;
-    static constexpr int CellSize = 256;
+    // Desktop: four times the original linear resolution. A mobile or
+    // limited device can use the same normalized atlas layout at lower cost.
+    static constexpr int CellSize = 1024;
+    static constexpr int MinCellSize = 256;
+    static int chooseCellSize(int maxTextureSize, int preferred = CellSize) {
+        for (int size = CellSize; size >= MinCellSize; size /= 2)
+            if (size <= preferred && Columns * size <= maxTextureSize &&
+                Rows * size <= maxTextureSize)
+                return size;
+        return 0;
+    }
     static constexpr int Width = Columns*CellSize;
     static constexpr int Height = Rows*CellSize;
     static std::array<double,2> uv(int slot,double x,double y,double radius) {
@@ -84,16 +94,17 @@ struct MapGlobeVehicleShadowSampling
         this->anchor_count = {float(relative.x),float(relative.y),float(relative.z),0};
     }
     bool append(Vector relative, const MapGlobeVehicleShadowFrame &light,
-                double radius, double nearSun, double farSun) {
+                double radius, double nearSun, double farSun, int cellSize = Atlas::CellSize) {
         const int slot = count();
         if (slot < 0 || slot >= Atlas::Slots || !(radius > 0) || !(nearSun > farSun) ||
-            !std::isfinite(radius) || !std::isfinite(nearSun) || !std::isfinite(farSun))
+            !std::isfinite(radius) || !std::isfinite(nearSun) || !std::isfinite(farSun) ||
+            cellSize < Atlas::MinCellSize || cellSize > Atlas::CellSize)
             return false;
         const int base = slot*VectorsPerCaster;
         this->casters[base] = {float(relative.x),float(relative.y),float(relative.z),float(radius)};
         this->casters[base+1] = {float(light.right.x),float(light.right.y),float(light.right.z),float(nearSun)};
         this->casters[base+2] = {float(light.up.x),float(light.up.y),float(light.up.z),float(farSun)};
-        this->casters[base+3] = {float(light.sun.x),float(light.sun.y),float(light.sun.z),0};
+        this->casters[base+3] = {float(light.sun.x),float(light.sun.y),float(light.sun.z),1.0f/float(cellSize)};
         this->anchor_count[3] = float(slot+1);
         return true;
     }

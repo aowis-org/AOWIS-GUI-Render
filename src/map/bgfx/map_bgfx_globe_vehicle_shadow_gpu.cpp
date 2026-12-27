@@ -18,7 +18,7 @@ using LightFrame = MapGlobeVehicleShadowFrame;
 using Atlas = MapGlobeVehicleShadowAtlas;
 
 // Limit receiver search and cost at engineering/orbit zooms. The eight
-// closest eligible vehicles share a single 1024 x 512 colour target.
+// closest eligible vehicles share a single high-resolution colour atlas.
 constexpr double MaxCameraDistanceM = 250.0;
 constexpr double DownSunReachM = 24.0;
 Vector vectorOf(const QVector3D &v) { return {v.x(),v.y(),v.z()}; }
@@ -94,11 +94,30 @@ bool MapBgfxGlobeVehicleShadowGpu::initialize()
     const std::uint8_t black[4] = {0,0,0,112}; // 44% shadow, retain ambient terrain light.
     this->caster_pixel = bgfx::createTexture2D(1,1,false,1,bgfx::TextureFormat::RGBA8,
         clamp,bgfx::copy(black,sizeof(black)));
-    if (bgfx::isValid(this->caster_pixel))
-        this->atlas = bgfx::createTexture2D(Atlas::Width,Atlas::Height,false,1,bgfx::TextureFormat::RGBA8,
-            BGFX_TEXTURE_RT | clamp);
-    if (bgfx::isValid(this->atlas))
-        this->frame_buffer = bgfx::createFrameBuffer(1,&this->atlas,false);
+    const bgfx::Caps *caps = bgfx::getCaps();
+    const int limit = caps != nullptr ? int(caps->limits.maxTextureSize) : 4096;
+#if defined(Q_OS_ANDROID) || defined(Q_OS_IOS) || defined(__EMSCRIPTEN__)
+    constexpr int preferred = 512;
+#else
+    constexpr int preferred = Atlas::CellSize;
+#endif
+    if (bgfx::isValid(this->caster_pixel)) {
+        // Retry at smaller resolutions if a target cannot be allocated.
+        for (int size = Atlas::chooseCellSize(limit,preferred);
+             size >= Atlas::MinCellSize; size /= 2) {
+            this->atlas = bgfx::createTexture2D(
+                std::uint16_t(Atlas::Columns*size),std::uint16_t(Atlas::Rows*size),
+                false,1,bgfx::TextureFormat::RGBA8,BGFX_TEXTURE_RT | clamp);
+            if (!bgfx::isValid(this->atlas)) continue;
+            this->frame_buffer = bgfx::createFrameBuffer(1,&this->atlas,false);
+            if (bgfx::isValid(this->frame_buffer)) {
+                this->cell_size = size;
+                break;
+            }
+            bgfx::destroy(this->atlas);
+            this->atlas = BGFX_INVALID_HANDLE;
+        }
+    }
     if (!bgfx::isValid(this->frame_buffer)) {
         release();
         this->attempted = true; // Optional resource failure: retry after device recreation.
@@ -115,6 +134,7 @@ void MapBgfxGlobeVehicleShadowGpu::release()
     this->frame_buffer = BGFX_INVALID_HANDLE;
     this->atlas = BGFX_INVALID_HANDLE;
     this->caster_pixel = BGFX_INVALID_HANDLE;
+    this->cell_size = 0;
     this->attempted = false;
 }
 
@@ -166,7 +186,8 @@ MapBgfxGlobeVehicleShadowFrame MapBgfxGlobeVehicleShadowGpu::bake(
     // The atlas is fully cleared every frame it is used. A missing caster
     // can never leave a previous frame's shadow behind.
     bgfx::setViewFrameBuffer(maskView,this->frame_buffer);
-    bgfx::setViewRect(maskView,0,0,Atlas::Width,Atlas::Height);
+    bgfx::setViewRect(maskView,0,0,std::uint16_t(Atlas::Columns*this->cell_size),
+        std::uint16_t(Atlas::Rows*this->cell_size));
     bgfx::setViewClear(maskView,BGFX_CLEAR_COLOR,0x00000000);
     bgfx::setViewMode(maskView,bgfx::ViewMode::Sequential);
     bgfx::setViewTransform(maskView,nullptr,nullptr);
@@ -194,7 +215,7 @@ MapBgfxGlobeVehicleShadowFrame MapBgfxGlobeVehicleShadowGpu::bake(
         // Both subtractions are in double-precision ECEF. The shader works
         // in local metres around the nearest caster, never Earth radii.
         if (!result.shadow.sampling.append({pose.origin.x-anchor.x,pose.origin.y-anchor.y,
-                pose.origin.z-anchor.z},*frame,radius,nearSun,-DownSunReachM))
+                pose.origin.z-anchor.z},*frame,radius,nearSun,-DownSunReachM,this->cell_size))
             continue;
         result.regions[std::size_t(slot)] = {lon,lat,
             std::hypot(radius,radius,std::max(DownSunReachM,std::abs(nearSun)))+2.0};

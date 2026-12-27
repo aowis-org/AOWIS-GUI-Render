@@ -52,6 +52,7 @@ private:
     bgfx::TextureHandle atlas = BGFX_INVALID_HANDLE;
     bgfx::TextureHandle caster_pixel = BGFX_INVALID_HANDLE;
     bgfx::FrameBufferHandle frame_buffer = BGFX_INVALID_HANDLE;
+    int cell_size = 0;
     bool attempted = false;
 };
 

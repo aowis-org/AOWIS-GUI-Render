@@ -27,7 +27,8 @@ target_sources(aowis-render-geometry INTERFACE
     "${CMAKE_CURRENT_SOURCE_DIR}/src/map/render/map_globe_adaptive_mesh.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/map/render/map_globe_adaptive_policy.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/map/render/map_globe_walking_motion.h"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/map/render/map_globe_vehicle_shadow.h")
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/map/render/map_globe_vehicle_shadow.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/map/render/map_globe_vehicle_color.h")
 
 option(AOWIS_RENDER_BUILD_DEVICE "Build the bgfx-dependent renderer device" ON)
 option(AOWIS_RENDER_BUILD_MAP_CORE
@@ -78,6 +79,10 @@ if(AOWIS_RENDER_BUILD_GEOMETRY_TESTS)
     target_link_libraries(aowis-render-globe-vehicle-shadow-tests PRIVATE AOWIS::RenderGeometry)
     add_test(NAME aowis-render-globe-vehicle-shadow COMMAND aowis-render-globe-vehicle-shadow-tests)
     set_tests_properties(aowis-render-globe-vehicle-shadow PROPERTIES LABELS "aowis;geometry")
+    add_executable(aowis-render-globe-vehicle-color-tests tests/render_globe_vehicle_color_test.cpp)
+    target_link_libraries(aowis-render-globe-vehicle-color-tests PRIVATE AOWIS::RenderGeometry)
+    add_test(NAME aowis-render-globe-vehicle-color COMMAND aowis-render-globe-vehicle-color-tests)
+    set_tests_properties(aowis-render-globe-vehicle-color PROPERTIES LABELS "aowis;rendering")
     add_executable(aowis-render-globe-chase-stress-tests tests/render_globe_chase_stress_test.cpp)
     target_link_libraries(aowis-render-globe-chase-stress-tests PRIVATE AOWIS::RenderGeometry)
     add_test(NAME aowis-render-globe-chase-stress COMMAND aowis-render-globe-chase-stress-tests)

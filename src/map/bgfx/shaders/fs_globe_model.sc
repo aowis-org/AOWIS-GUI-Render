@@ -5,6 +5,21 @@ $input v_normal, v_texcoord0, v_model
 SAMPLER2D(s_net_albedo, 0);
 uniform vec4 u_model_light;
 
+// Vehicle albedo is supplied in display-encoded sRGB (RGBA8). Perform
+// illumination in linear light and encode back for the ordinary map target.
+vec3 vehicleSrgbToLinear(vec3 rgb)
+{
+    return mix(rgb / 12.92, pow((rgb + 0.055) / 1.055, vec3_splat(2.4)),
+        step(vec3_splat(0.04045), rgb));
+}
+
+vec3 vehicleLinearToSrgb(vec3 rgb)
+{
+    rgb = clamp(rgb, 0.0, 1.0);
+    return mix(rgb * 12.92, 1.055 * pow(rgb, vec3_splat(1.0 / 2.4)) - 0.055,
+        step(vec3_splat(0.0031308), rgb));
+}
+
 // Lighting of the QRhi tank/reservoir shader: key, fill and sky light with
 // a soft specular; selection tints the model cyan.
 void main()
@@ -12,12 +27,23 @@ void main()
     vec4 albedo = texture2D(s_net_albedo, v_texcoord0);
     if (albedo.a <= 0.01)
         discard;
+    // Shadow-mask bake needs coverage only, not surface lighting.
+    if (u_model_light.w > 1.5)
+    {
+        gl_FragColor = albedo;
+        return;
+    }
     vec3 normal = normalize(v_normal);
     vec3 key_direction = normalize(vec3(-0.40, -0.32, 0.86));
     if (u_model_light.w > 0.5)
     {
         float diffuse = max(dot(normal, normalize(u_model_light.xyz)), 0.0);
-        gl_FragColor = vec4(clamp(albedo.rgb * (0.72 + 0.65 * diffuse), 0.0, 1.0), albedo.a);
+        // Bright diffuse environment even on the side facing away from the
+        // sun. A soft highlight shoulder preserves pale paint and trim.
+        float exposure = 1.45 + 1.50 * diffuse;
+        vec3 linearRgb = vehicleSrgbToLinear(albedo.rgb);
+        vec3 lit = linearRgb * exposure / (vec3_splat(1.0) + linearRgb * (exposure - 1.0));
+        gl_FragColor = vec4(vehicleLinearToSrgb(lit), albedo.a);
         return;
     }
     vec3 fill_direction = normalize(vec3(0.55, 0.42, 0.48));

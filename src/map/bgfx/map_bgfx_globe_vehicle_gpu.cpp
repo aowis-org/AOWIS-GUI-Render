@@ -1,5 +1,7 @@
 #include "map/bgfx/map_bgfx_globe_vehicle_gpu.h"
 #include "map/render/map_globe_vehicle_wheels.h"
+#include "map/render/map_globe_vehicle_color.h"
+#include <array>
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -16,12 +18,20 @@ QImage materialImage(const MapGlobeVehicleAsset &asset, const MapGlobeVehicleMat
         image = QImage(1,1,QImage::Format_RGBA8888);
         image.fill(Qt::white);
     }
+    // Bake the factor once per channel/byte, not a pow() for every pixel.
+    std::array<std::array<std::uint8_t,256>,3> rgb{};
+    for (int c=0; c<3; ++c)
+        for (int value=0; value<256; ++value)
+            rgb[c][value] = MapGlobeVehicleColor::multiplySrgb(
+                static_cast<std::uint8_t>(value),material.baseColor[c]);
     for (int y=0; y<image.height(); ++y) {
         uchar *row = image.scanLine(y);
         for (int x=0; x<image.width(); ++x) {
             uchar *pixel = row + 4*x;
-            for (int c=0; c<4; ++c)
-                pixel[c] = static_cast<uchar>(std::lround(pixel[c] * std::clamp(material.baseColor[c],0.0f,1.0f)));
+            for (int c=0; c<3; ++c)
+                pixel[c] = rgb[c][pixel[c]];
+            pixel[3] = static_cast<uchar>(std::lround(pixel[3] *
+                std::clamp(material.baseColor[3],0.0f,1.0f)));
             if (material.alphaMode == QStringLiteral("OPAQUE")) pixel[3]=255;
             else if (material.alphaMode == QStringLiteral("MASK"))
                 pixel[3] = pixel[3]/255.0f >= material.alphaCutoff ? 255 : 0;
@@ -121,7 +131,7 @@ unsigned MapBgfxGlobeVehicleGpu::draw(bgfx::ViewId view, bgfx::ProgramHandle pro
             {
                 const QVector3D direction = wheels && this->wheel_rig && batch.wheel >= 0
                     ? wheelLight[std::size_t(batch.wheel)] : lightLocal;
-                const float light[4] = {direction.x(), direction.y(), direction.z(), 1.0f};
+                const float light[4] = {direction.x(), direction.y(), direction.z(), mask ? 2.0f : 1.0f};
                 bgfx::setUniform(modelLight, light);
             }
             bgfx::setTexture(0,sampler,mask ? shadowMask : batch.texture);

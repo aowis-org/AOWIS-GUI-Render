@@ -196,7 +196,13 @@ rejected input is not queued for a later body.
 In globe mode, nearby SHERP vehicles cast a translucent silhouette onto the
 rendered terrain using the same northwest, 45-degree light direction as
 hillshade and vehicle lighting. The opaque chassis and articulated wheel
-meshes are rasterized into an optional 1024 × 512 silhouette atlas. The
+meshes are rasterized into an optional 4096 × 2048 silhouette atlas
+(1024 × 1024 per vehicle, 32 MiB RGBA8). Mobile and WebAssembly prefer
+512 × 512 per vehicle; lower texture limits or resource allocation failures
+can fall back to smaller cells. A weighted 25-tap filter samples the
+silhouette in light space, widening with approximate down-light separation
+and receiver pixel footprint. The filter stays within each atlas cell,
+with no frame-varying dithering. The
 terrain material samples that atlas in light space in its normal indexed
 draw, like heatmap compositing. There is no separate terrain receiver mesh,
 depth bias or coplanar depth test. The atlas and heatmap bakes execute before
@@ -211,12 +217,16 @@ silhouette, not a fully depth-compared shadow map: it does not calculate
 vehicle self-shadowing or shadows on other objects, and steep terrain
 intersecting the caster may produce an approximation. The base terrain
 remains available if the optional shadow material cannot initialize.
-The 2D minimap, collision geometry and vehicle physics are unchanged.
+The vehicle renderer also applies linear glTF material factors correctly to
+sRGB albedo, illuminates the result in linear light with a bright ambient
+environment plus the hillshade-aligned sun, and compresses highlights
+before sRGB encoding. The hydraulic model lighting, 2D minimap, collision
+geometry and vehicle physics are unchanged.
 
 The shadow material is an additional shader pair. Regenerate and commit
 the embedded shader binaries using the standard native shader-tools build
 (`-DAOWIS_BGFX_SHADER_TOOLS=ON`, target `aowis-bgfx-shaders`) when changing
-its source, as for the other globe shader families.
+its source or the vehicle model shader, as for the other globe shader families.
 
 ### SHERP chase-camera diagnostics
 

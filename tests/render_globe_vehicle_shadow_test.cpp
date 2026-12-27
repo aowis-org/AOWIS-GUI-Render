@@ -34,8 +34,18 @@ int main()
     CHECK(!Frame::make({0,0,-1},{0,0,1}));
     CHECK(!Frame::make({1,0,0},{0,0,1}));
 
+    CHECK(Atlas::chooseCellSize(8192)==1024);
+    CHECK(Atlas::chooseCellSize(2048)==512);
+    CHECK(Atlas::chooseCellSize(4096,512)==512);
+    CHECK(Atlas::chooseCellSize(1024)==256);
+    CHECK(Atlas::chooseCellSize(512)==0);
     using Sampling = MapGlobeVehicleShadowSampling;
     Sampling sampling;
+    CHECK(!sampling.append({0,0,0},*light,3,7,-24,0));
+    CHECK(sampling.append({0,0,0},*light,3,7,-24,512));
+    CHECK(near(sampling.casters[3][3],1.0/512));
+    CHECK(sampling.append({0,0,0},*light,3,7,-24,1024));
+    CHECK(near(sampling.casters[7][3],1.0/1024));
     // The Earth radius never enters the GPU. Origin rebases alter only
     // the local anchor, not the sampled shadow position.
     const Vector earth{6378137.0,1000000.0,1000000.0};
@@ -92,9 +102,11 @@ int main()
     // origins. Camera/view matrices are not part of this mapping.
     std::mt19937 rng(12345);
     std::uniform_real_distribution<double> drift(-50000,50000);
+    std::uniform_real_distribution<double> nearDrift(-1000,1000);
     std::uniform_real_distribution<double> inside(-2.8,2.8);
     for (int i=0;i<20000;++i) {
-        const Vector anchor{drift(rng),drift(rng),drift(rng)};
+        auto &distribution = i < 10000 ? drift : nearDrift;
+        const Vector anchor{distribution(rng),distribution(rng),distribution(rng)};
         const Vector p{inside(rng),inside(rng),inside(rng)-5};
         const Vector world = light->unproject(p);
         Sampling instance;
@@ -105,8 +117,13 @@ int main()
         const auto actual = instance.sampleUv(0,position);
         const auto expected = Atlas::uv(0,p.x,p.y,3);
         CHECK(actual);
-        CHECK(std::abs((*actual)[0]-expected[0])*Atlas::Width < 0.5);
-        CHECK(std::abs((*actual)[1]-expected[1])*Atlas::Height < 0.5);
+        const double errorX = std::abs((*actual)[0]-expected[0])*Atlas::Columns*6.0;
+        const double errorY = std::abs((*actual)[1]-expected[1])*Atlas::Rows*6.0;
+        // At long sticky-origin distances the float spacing itself can be
+        // close to a texel of the new finer atlas. Bound the real metric
+        // error independently, and check sub-texel precision near the eye.
+        const double limit = i < 10000 ? 0.008 : 0.5*6.0/Atlas::CellSize;
+        CHECK(errorX < limit && errorY < limit);
     }
     std::cout << "20,000 local shadow samples; origin rebases, atlas and view order passed\n";
     return EXIT_SUCCESS;
