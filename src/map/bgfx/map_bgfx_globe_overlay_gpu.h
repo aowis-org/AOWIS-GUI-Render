@@ -22,6 +22,7 @@ public:
         std::array<float, 4> up = {};
         std::array<float, 4> vertical = {};
         std::array<float, 4> params = {};
+        std::array<float, 4> sun = {};
     };
 
     MapBgfxGlobeSkyGpu() = default;
@@ -41,6 +42,7 @@ private:
     bgfx::UniformHandle up_uniform = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle vertical_uniform = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle params_uniform = BGFX_INVALID_HANDLE;
+    bgfx::UniformHandle sun_uniform = BGFX_INVALID_HANDLE;
 };
 
 // Owns the optional heatmap shader resources and four lazily allocated render

@@ -19,6 +19,8 @@ $input v_ray
 uniform vec4 u_sky_vertical;  // xyz: geocentric up at the eye (unit)
 uniform vec4 u_sky_params;    // x: eye height above the sphere [km], y: sphere radius [km]
 
+uniform vec4 u_sky_sun; // xyz: ECEF direction, w: enabled
+
 #define SKY_TOP_KM 100.0
 #define SKY_RAYLEIGH_SCALE_KM 8.0
 #define SKY_MIE_SCALE_KM 1.2
@@ -27,6 +29,13 @@ uniform vec4 u_sky_params;    // x: eye height above the sphere [km], y: sphere 
 void main()
 {
     vec3 direction = normalize(v_ray);
+    // Chord distance avoids loss of precision in acos(dot()) near the disc.
+    // Solar angular diameter is approximately 0.53 degrees.
+    float sun_distance = length(direction - u_sky_sun.xyz);
+    float edge = max(0.5 * fwidth(sun_distance), 0.00005);
+    float disc = 1.0 - smoothstep(0.00465 - edge, 0.00465 + edge, sun_distance);
+    float core = 1.0 - smoothstep(0.0, 0.00465, sun_distance);
+    vec3 solar_disc = mix(vec3(1.0, 0.89, 0.68), vec3(1.0, 1.0, 0.98), core) * disc * u_sky_sun.w;
     float height = max(u_sky_params.x, 0.001);
     float radius = u_sky_params.y;
     float eye_radius = radius + height;
@@ -37,7 +46,7 @@ void main()
     float top_discriminant = b * b - (height - SKY_TOP_KM) * (2.0 * radius + height + SKY_TOP_KM);
     if (top_discriminant <= 0.0)
     {
-        gl_FragColor = vec4(0.0, 0.0, 0.0, 0.0);
+        gl_FragColor = vec4(solar_disc, 0.0);
         return;
     }
     float top_root = sqrt(top_discriminant);
@@ -49,7 +58,7 @@ void main()
         t_end = min(t_end, -b - sqrt(ground_discriminant));
     if (t_end <= t_begin)
     {
-        gl_FragColor = vec4(0.0, 0.0, 0.0, 0.0);
+        gl_FragColor = vec4(solar_disc, 0.0);
         return;
     }
 
@@ -75,5 +84,14 @@ void main()
     // Pale horizon colour where the path saturates; 7.5: the zenith's blue.
     vec3 horizon = vec3(0.80, 0.88, 0.97);
     vec3 sky = horizon * (vec3(1.0, 1.0, 1.0) - exp(-7.5 * (rayleigh + vec3(0.6, 0.6, 0.6) * haze)));
+    // A compact aureole and a wider, subtle atmospheric scattering halo.
+    // Fade the halo with atmospheric optical depth, leaving the disc in space.
+    float atmosphere = 1.0 - exp(-0.15 * rayleigh_depth - 0.4 * mie_depth);
+    float inner = exp(-sun_distance * sun_distance / 0.00032);
+    float outer = exp(-sun_distance * sun_distance / 0.008);
+    float glow = (0.32 * inner + 0.065 * outer) * atmosphere * u_sky_sun.w;
+    sky = mix(sky, vec3(1.0, 0.91, 0.73), glow);
+    sky = mix(sky, vec3(1.0, 0.89, 0.68), disc * u_sky_sun.w);
+    sky = mix(sky, vec3(1.0, 1.0, 0.98), core * disc * u_sky_sun.w);
     gl_FragColor = vec4(sky, 0.0);
 }

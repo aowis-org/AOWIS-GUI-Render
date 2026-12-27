@@ -153,6 +153,12 @@ void MapBgfxGlobeSurface::drawSky(bgfx::ViewId view, const MapGlobeCameraBasis &
     std::copy_n(up_uniform, 4, frame.up.begin());
     std::copy_n(vertical_uniform, 4, frame.vertical.begin());
     std::copy_n(params_uniform, 4, frame.params.begin());
+    // Use the same local cartographic light as terrain and vehicle shading.
+    const GeoWgs84Ellipsoid::LocalFrame local = GeoWgs84Ellipsoid::localFrameAtGeodetic(
+        longitude_deg, latitude_deg, 0.0);
+    const QVector3D enu = mapBgfxHillshadeLightEnu();
+    const QVector3D sun = (local.east * enu.x() + local.north * enu.y() + local.up * enu.z()).normalized();
+    frame.sun = {sun.x(), sun.y(), sun.z(), 1.0f};
     this->sky_gpu.draw(view, frame);
 }
 

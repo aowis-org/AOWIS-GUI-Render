@@ -43,6 +43,7 @@ bool MapBgfxGlobeSkyGpu::initialize(ProgramLoader load_program)
     this->up_uniform = bgfx::createUniform("u_sky_up", bgfx::UniformType::Vec4);
     this->vertical_uniform = bgfx::createUniform("u_sky_vertical", bgfx::UniformType::Vec4);
     this->params_uniform = bgfx::createUniform("u_sky_params", bgfx::UniformType::Vec4);
+    this->sun_uniform = bgfx::createUniform("u_sky_sun", bgfx::UniformType::Vec4);
     if (!ready())
     {
         release();
@@ -56,7 +57,7 @@ bool MapBgfxGlobeSkyGpu::ready() const
     return bgfx::isValid(this->program) && bgfx::isValid(this->triangle)
         && bgfx::isValid(this->forward_uniform) && bgfx::isValid(this->right_uniform)
         && bgfx::isValid(this->up_uniform) && bgfx::isValid(this->vertical_uniform)
-        && bgfx::isValid(this->params_uniform);
+        && bgfx::isValid(this->params_uniform) && bgfx::isValid(this->sun_uniform);
 }
 
 bool MapBgfxGlobeSkyGpu::draw(bgfx::ViewId view, const Frame &frame) const
@@ -69,6 +70,7 @@ bool MapBgfxGlobeSkyGpu::draw(bgfx::ViewId view, const Frame &frame) const
     bgfx::setUniform(this->up_uniform, frame.up.data());
     bgfx::setUniform(this->vertical_uniform, frame.vertical.data());
     bgfx::setUniform(this->params_uniform, frame.params.data());
+    bgfx::setUniform(this->sun_uniform, frame.sun.data());
     bgfx::setState(kSkyState);
     bgfx::submit(view, this->program);
     return true;
@@ -76,6 +78,7 @@ bool MapBgfxGlobeSkyGpu::draw(bgfx::ViewId view, const Frame &frame) const
 
 void MapBgfxGlobeSkyGpu::release()
 {
+    releaseHandle(&this->sun_uniform);
     releaseHandle(&this->params_uniform);
     releaseHandle(&this->vertical_uniform);
     releaseHandle(&this->up_uniform);

@@ -31,16 +31,16 @@ int main()
     CHECK(sky.initialize(&loadProgram));
     CHECK(sky.ready());
     CHECK(bgfx::mock::created_static_vertex_buffers == 1);
-    CHECK(bgfx::mock::created_uniforms == 5);
+    CHECK(bgfx::mock::created_uniforms == 6);
     CHECK(sky.draw(12, frame));
     CHECK(bgfx::mock::submissions.size() == 1);
     CHECK((bgfx::mock::submissions[0].state & BGFX_STATE_BLEND_ADD) != 0);
     CHECK((bgfx::mock::submissions[0].state & BGFX_STATE_WRITE_Z) == 0);
-    CHECK(bgfx::mock::uniform_calls == 5);
+    CHECK(bgfx::mock::uniform_calls == 6);
     sky.release();
     sky.release();
     CHECK(bgfx::mock::destroyed_static_vertex_buffers == 1);
-    CHECK(bgfx::mock::destroyed_uniforms == 5);
+    CHECK(bgfx::mock::destroyed_uniforms == 6);
     CHECK(bgfx::mock::destroyed_programs == 1);
 
     bgfx::mock::reset();
