@@ -1,6 +1,7 @@
 #ifndef MAP_NETWORK_RENDER_SYMBOLOGY_H
 #define MAP_NETWORK_RENDER_SYMBOLOGY_H
 
+#include "map/render/map_flow_chevron.h"
 #include "network/network_symbology.h"
 
 #include <QColor>
@@ -42,7 +43,7 @@ struct MapNetworkRenderSymbology
     int link_thickness_px = NetworkSymbologyDefaultLinkThicknessPx;
     double link_thickness_m = NetworkSymbologyDefaultLinkThicknessM;
     bool show_flow_direction = true;
-    int flow_direction_size_px = 10;
+    int flow_direction_size_px = MapFlowChevron::DefaultLengthPixels;
     VisualHeatmap visual_heatmap = VisualHeatmap::None;
     int heatmap_opacity = 75;
     HeatmapRadiusUnit heatmap_radius_unit = HeatmapRadiusUnit::Meters;

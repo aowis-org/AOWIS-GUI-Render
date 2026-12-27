@@ -1,4 +1,5 @@
 #include "map/render/map_globe_flow_geometry.h"
+#include "map/render/map_flow_chevron.h"
 
 #include <cmath>
 
@@ -6,8 +7,6 @@ namespace
 {
 constexpr double MinimumLinkPixels = 18.0;
 constexpr double SpacingPixels = 100.0;
-constexpr double ChevronHalfWidthRatio = 0.4;
-constexpr double StrokeWidthRatio = 0.2;
 constexpr double MinimumElevationPixels = 4.0;
 constexpr int MaximumMarkersPerLink = 32;
 }
@@ -102,12 +101,10 @@ void MapGlobeFlowGeometry::emitStrokes(
 
     const double chevron_length_m = double(settings.flow_direction_size_px)
         / settings.pixels_per_meter;
-    const double chevron_half_width_m = chevron_length_m * ChevronHalfWidthRatio;
     const double elevation_pixels = qMax(
         MinimumElevationPixels, double(settings.link_thickness_px) / 2.0 + 2.0);
     const float elevation_m = float(elevation_pixels / settings.pixels_per_meter);
-    const double stroke_width_px = qMax(
-        1.0, double(settings.flow_direction_size_px) * StrokeWidthRatio);
+    const double stroke_width_px = MapFlowChevron::strokeWidthPixels(settings.flow_direction_size_px);
     const float half_stroke_px = float(stroke_width_px / 2.0);
 
     for (int marker_index = 0; marker_index < marker_count; ++marker_index)
@@ -155,17 +152,10 @@ void MapGlobeFlowGeometry::emitStrokes(
             center += surface_normal * elevation_m;
             for (const float orientation : {1.0f, -1.0f})
             {
-                const QVector3D tip = center
-                    + direction * float(orientation * chevron_length_m / 2.0);
-                const QVector3D base = center
-                    - direction * float(orientation * chevron_length_m / 2.0);
-                const QVector3D tail_first = base
-                    + normal * float(chevron_half_width_m);
-                const QVector3D tail_second = base
-                    - normal * float(chevron_half_width_m);
-
-                emit_stroke({tail_first, tip, path.render_id, orientation, half_stroke_px});
-                emit_stroke({tail_second, tip, path.render_id, orientation, half_stroke_px});
+                const auto chevron = MapFlowChevron::shape(center, direction, normal,
+                    float(chevron_length_m), orientation);
+                emit_stroke({chevron.tail_first, chevron.tip, path.render_id, orientation, half_stroke_px});
+                emit_stroke({chevron.tail_second, chevron.tip, path.render_id, orientation, half_stroke_px});
             }
             break;
         }

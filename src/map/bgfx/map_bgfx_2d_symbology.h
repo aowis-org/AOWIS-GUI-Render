@@ -3,6 +3,7 @@
 
 #include "map/bgfx/map_bgfx_2d_mesh.h"
 #include "map/render/map_network_render_symbology.h"
+#include "map/render/map_flow_chevron.h"
 
 #include <algorithm>
 #include <cmath>
@@ -16,7 +17,7 @@ namespace MapBgfx2dSymbology
 // half width).
 constexpr double AttachmentWidthPixels = 1.5;
 // Flow chevron stroke width relative to its length (QRhi ratio).
-constexpr double FlowStrokeWidthRatio = 0.2;
+constexpr double FlowStrokeWidthRatio = MapFlowChevron::StrokeWidthRatio;
 
 struct Sizes
 {
@@ -24,7 +25,7 @@ struct Sizes
     double attachment_width_px = AttachmentWidthPixels;
     double node_half_px = 6.0;
     double icon_size_px = 24.0;
-    double flow_length_px = 10.0;
+    double flow_length_px = MapFlowChevron::DefaultLengthPixels;
     double flow_half_stroke_px = 1.0;
     // 0 disables the heatmap pass (no heatmap selected).
     double heatmap_radius_px = 0.0;
@@ -55,7 +56,7 @@ inline Sizes sizes(const MapNetworkRenderSymbology &symbology,
         double(symbology.icon_size_px), symbology.icon_size_m));
     result.flow_length_px = std::max(0.0, double(symbology.flow_direction_size_px));
     result.flow_half_stroke_px =
-        0.5 * std::max(1.0, result.flow_length_px * FlowStrokeWidthRatio);
+        0.5 * MapFlowChevron::strokeWidthPixels(result.flow_length_px);
     // Heatmap radius (QRhi heatmapRadiusPixels(), but from the continuous
     // zoom, so a metre radius grows smoothly instead of per imagery level).
     if (symbology.heatmapActive())

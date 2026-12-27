@@ -323,6 +323,7 @@ if(AOWIS_RENDER_BUILD_GLOBE_MODELS)
         src/map/render/map_globe_render_instances.h
         src/map/render/map_globe_vertical_transform.h
         src/map/render/map_globe_surface_vertex.h
+        src/map/render/map_flow_chevron.h
         src/map/render/map_globe_flow_geometry.h
         src/map/render/map_globe_flow_geometry.cpp
         src/map/render/map_globe_link_geometry.h

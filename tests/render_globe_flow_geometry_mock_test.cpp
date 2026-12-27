@@ -1,4 +1,5 @@
 #include "map/render/map_globe_flow_geometry.h"
+#include "map/render/map_flow_chevron.h"
 
 #include <cmath>
 #include <cstdlib>
@@ -35,6 +36,12 @@ MapGlobeFlowPath pathForLength(float length_m)
 
 int main()
 {
+    const auto chevron = MapFlowChevron::shape(QVector3D(0,0,0), QVector3D(1,0,0),
+        QVector3D(0,1,0), float(MapFlowChevron::DefaultLengthPixels));
+    require(near(chevron.tip.x(),5) && near(chevron.tail_first.x(),-5) &&
+            near(chevron.tail_first.y(),4) && near(chevron.tail_second.y(),-4) &&
+            near(float(MapFlowChevron::strokeWidthPixels(10)),2),
+            "shared pipe chevron matches 2D shader endpoints and thickness");
     const MapGlobeFlowFrame frame{
         6378137.0, 0.0, 0.0, 6378137.0, 6356752.314245179};
     const MapGlobeFlowSettings settings{3.0, 12, 4};
