@@ -190,6 +190,9 @@ public:
         bool flipped = false;
         int default_palette = 0;
         bool default_flipped = false;
+        bool logarithmic = false; // log(1 + value), for nonnegative ranges
+        QString note;
+        double valueAt(double fraction) const;
     };
     struct LegendGroup
     {

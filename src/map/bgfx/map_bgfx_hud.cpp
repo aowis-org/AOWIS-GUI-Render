@@ -319,6 +319,13 @@ void MapBgfxHud::languageChanged()
     this->tooltip_waiting = false;
 }
 
+double MapBgfxHud::LegendRamp::valueAt(double fraction) const
+{
+    if (logarithmic && minimum >= 0 && maximum >= minimum)
+        return std::expm1(std::log1p(minimum) + (std::log1p(maximum)-std::log1p(minimum))*fraction);
+    return minimum + (maximum-minimum)*fraction;
+}
+
 void MapBgfxHud::setLegend(const Legend &legend)
 {
     this->legend_content = legend;
@@ -335,6 +342,8 @@ void MapBgfxHud::setLegend(const Legend &legend)
         closePopup();
         return;
     }
+    if (this->open_combo >= 0 && this->legend_content.groups[std::size_t(this->open_combo)].items.size() < 2)
+        this->open_combo = -1;
     // The palette menu belongs to a ramp: it closes when the ramp goes.
     if (this->open_palette_menu >= 0
         && !this->legend_content.groups[std::size_t(this->open_palette_menu)].ramp.visible)
@@ -1479,7 +1488,7 @@ QString MapBgfxHud::rampTooltip(const LegendRamp &ramp) const
         : palette_name;
     return tr("Minimum: %1%3\nMaximum: %2%3\nColors: %4\nClick to choose colors")
         .arg(formatLegendValue(ramp.minimum), formatLegendValue(ramp.maximum), unit_suffix,
-             palette_text);
+             palette_text) + (ramp.note.isEmpty() ? QString() : QStringLiteral("\n") + ramp.note);
 }
 
 double MapBgfxHud::comboHeight(MapBgfxHudTextCache *cache) const
@@ -1514,6 +1523,7 @@ void MapBgfxHud::legendPanel(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cach
     int rows = 0;
     for (const LegendGroup &group : this->legend_content.groups)
     {
+        if (group.items.isEmpty()) continue;
         content_height += combo_height;
         ++rows;
         if (group.ramp.visible)
@@ -1522,6 +1532,7 @@ void MapBgfxHud::legendPanel(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cach
             ++rows;
         }
     }
+    if (rows == 0) return;
     const double height = 2.0 * LegendPaddingPx + content_height
         + LegendSpacingPx * double(std::max(0, rows - 1));
     // Bottom right (positionDesktopHudWidgets()).
@@ -1535,10 +1546,13 @@ void MapBgfxHud::legendPanel(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cach
     const double inner_x = panel.x + LegendPaddingPx;
     const double inner_width = width - 2.0 * LegendPaddingPx;
     double y = panel.y + LegendPaddingPx;
+    bool first = true;
     for (int group = 0; group < LegendGroupCount; ++group)
     {
-        if (group > 0)
+        if (this->legend_content.groups[std::size_t(group)].items.isEmpty()) continue;
+        if (!first)
             y += LegendSpacingPx;
+        first = false;
         const MapBgfxHudRect combo{inner_x, y, inner_width, combo_height};
         this->legend_combo_rects[std::size_t(group)] = combo;
         drawCombo(canvas, cache, combo, group, palette);
@@ -1580,6 +1594,7 @@ void MapBgfxHud::drawCombo(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
     drawText(canvas, cache, text_x, rect.y + 0.5 * (rect.height - size.height()),
              shown, this->font, palette.button_text);
 
+    if (content.items.size() == 1) return;
     // Drop-down arrow.
     const double center_x = this->right_to_left
         ? rect.x + 0.5 * ComboArrowAreaPx : rect.right() - 0.5 * ComboArrowAreaPx;
@@ -1644,7 +1659,7 @@ int MapBgfxHud::rampLabelCount(MapBgfxHudTextCache *cache, const LegendRamp &ram
         for (int index = 0; index < label_count; ++index)
         {
             const double fraction = double(index) / double(label_count - 1);
-            const double value = ramp.minimum + (ramp.maximum - ramp.minimum) * fraction;
+            const double value = ramp.valueAt(fraction);
             const double text_width =
                 cache->measure(formatLegendValue(value), this->legend_label_font).width() + 2.0;
             const double label_center_x = ramp_width * fraction;
@@ -1705,7 +1720,7 @@ void MapBgfxHud::drawRampLabels(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *c
     for (int index = 0; index < label_count; ++index)
     {
         const double fraction = double(index) / double(label_count - 1);
-        const double value = content.minimum + (content.maximum - content.minimum) * fraction;
+        const double value = content.valueAt(fraction);
         const QString text = formatLegendValue(value);
         const double advance = cache->measure(text, this->legend_label_font).width();
         double x = ramp.x + ramp.width * fraction - 0.5 * advance;
@@ -1753,7 +1768,7 @@ void MapBgfxHud::drawHoverSwatch(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *
 
     const double value = uniform
         ? ramp.minimum
-        : ramp.minimum + (ramp.maximum - ramp.minimum) * fraction;
+        : ramp.valueAt(fraction);
     canvas->fillRoundedRect(swatch, SwatchRadiusPx, rampColor(ramp, uniform ? 0.5 : fraction));
     canvas->strokeRoundedRect(swatch, SwatchRadiusPx, 1.0, palette.border);
     const QString text = formatLegendValue(value);
