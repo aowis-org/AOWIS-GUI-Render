@@ -23,7 +23,7 @@ int main()
         input.setStream(static_cast<MapBgfxGlobeStream>(index), bgfx::DynamicVertexBufferHandle{static_cast<std::uint16_t>(index + 1)}, 6);
     for (std::uint16_t index = 0; index < static_cast<std::uint16_t>(MapBgfxGlobeProgram::Count); ++index)
         input.setProgram(static_cast<MapBgfxGlobeProgram>(index), bgfx::ProgramHandle{static_cast<std::uint16_t>(index + 1)});
-    input.uniforms = {{1}, {2}, {3}, {4}, {5}, {6}};
+    input.uniforms = {{13}, {1}, {2}, {3}, {4}, {5}, {6}};
     input.icon_sampler = {7};
     input.albedo_sampler = {8};
     input.icon_atlas = {9};
@@ -47,7 +47,7 @@ int main()
         CHECK(count == expected);
         CHECK(bgfx::mock::submissions.size() == expected);
         CHECK(style.bind_calls == expected);
-        CHECK(bgfx::mock::uniform_calls == expected * 6);
+        CHECK(bgfx::mock::uniform_calls == expected * 6 + 2);
         CHECK(bgfx::mock::texture_calls == 3);
         CHECK(bgfx::mock::index_calls == 1);
         CHECK(bgfx::mock::submissions.back().indexed);
@@ -59,6 +59,13 @@ int main()
     style.bind_calls = 0;
     CHECK(MapBgfxGlobeGpu::draw(input, frame, style) == 15);
     CHECK(style.bind_calls == 15);
+    CHECK(bgfx::mock::uniform_calls == 15 * 6 + 2);
+    // Removing both model streams also removes both lighting uniform writes.
+    input.setStream(MapBgfxGlobeStream::Tank, bgfx::DynamicVertexBufferHandle{1}, 0);
+    input.setStream(MapBgfxGlobeStream::Reservoir, bgfx::DynamicVertexBufferHandle{1}, 0);
+    bgfx::mock::reset();
+    CHECK(MapBgfxGlobeGpu::draw(input, frame, style) == 13);
+    CHECK(bgfx::mock::uniform_calls == 13 * 6);
     // A missing GPU style table prevents all submissions, even when streams
     // and programs are available.
     style.available = false;

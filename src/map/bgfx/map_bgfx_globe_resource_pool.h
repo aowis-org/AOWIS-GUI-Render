@@ -26,7 +26,7 @@ struct MapBgfxGlobeMipTexture
 // independent of Qt, and can be verified against mock bgfx.
 MapBgfxGlobeMipTexture mapBgfxGlobeMipTexture(const QImage &image);
 
-// Owns the eight globe-network programs, six frame uniforms, two samplers,
+// Owns the eight globe-network programs, six frame uniforms, one model-light uniform, two samplers,
 // and two GPU model textures. Programs are loaded from Render's embedded
 // shader families by a host-selected loader (normally MapBgfxBackend).
 // Must be used on the owning bgfx submission thread, and released BEFORE

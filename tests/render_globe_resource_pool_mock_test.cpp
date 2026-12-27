@@ -65,7 +65,7 @@ int main()
         {"vs_globe_model", "fs_globe_model"},
     }};
     CHECK(std::equal(shader_pairs.begin(), shader_pairs.end(), expected.begin()));
-    CHECK(bgfx::mock::created_uniforms == 8);
+    CHECK(bgfx::mock::created_uniforms == 9);
     CHECK(bgfx::mock::created_textures == 2);
     CHECK(bgfx::mock::texture_mips == 2);
     CHECK(bgfx::mock::created_texture_bytes == 40);
@@ -74,6 +74,7 @@ int main()
     for (const bgfx::ProgramHandle program : input.programs)
         CHECK(bgfx::isValid(program));
     CHECK(input.programs[static_cast<std::size_t>(MapBgfxGlobeProgram::Flow)].idx == input.programs[0].idx + 2);
+    CHECK(bgfx::isValid(input.uniforms.model_light));
     CHECK(bgfx::isValid(input.uniforms.view_projection));
     CHECK(bgfx::isValid(input.uniforms.camera_eye));
     CHECK(bgfx::isValid(input.icon_sampler) && bgfx::isValid(input.albedo_sampler));
@@ -82,8 +83,9 @@ int main()
     pool.release();
     pool.populateInput(&input);
     CHECK(!pool.ready() && !bgfx::isValid(input.tank_texture));
+    CHECK(!bgfx::isValid(input.uniforms.model_light));
     CHECK(bgfx::mock::destroyed_programs == 8);
-    CHECK(bgfx::mock::destroyed_uniforms == 8);
+    CHECK(bgfx::mock::destroyed_uniforms == 9);
     CHECK(bgfx::mock::destroyed_textures == 2);
     pool.release();
     CHECK(bgfx::mock::destroyed_programs == 8);
@@ -100,7 +102,7 @@ int main()
     bgfx::mock::fail_uniform_after = static_cast<int>(bgfx::mock::created_uniforms) + 2;
     CHECK(!pool.initialize(loadProgram, image, image));
     CHECK(!pool.ready());
-    CHECK(bgfx::mock::destroyed_uniforms == 10);
+    CHECK(bgfx::mock::destroyed_uniforms == 11);
     bgfx::mock::fail_uniform_after = -1;
 
     // A rejected second texture must destroy the first one as well.
@@ -114,6 +116,7 @@ int main()
     CHECK(pool.ready());
     pool.release();
     CHECK(!pool.ready());
+    CHECK(bgfx::mock::created_uniforms == bgfx::mock::destroyed_uniforms);
     return 0;
 }
 #undef CHECK
