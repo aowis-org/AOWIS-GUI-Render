@@ -144,9 +144,35 @@ bool updateDrivingCamera(const MapGlobeSurfacePreparation &surface,
                 angle = std::min(89.0, angle + 5.0);
             }
         }
-        // No valid exterior position: retain the last published camera pose.
+        // Try other azimuths near overhead before abandoning the exterior view.
+        // Keep the requested orbit untouched so normal recovery can resume.
         if (permitted < minimum)
-            return false;
+        {
+            for (double offset : {45.0, -45.0, 90.0, -90.0, 135.0, -135.0, 180.0})
+            {
+                const auto candidate = mapGlobeVehicleChaseCamera(body, *extent,
+                    walking.drivingYaw() + offset, neutral - 75.0, walking.chaseDistanceScale());
+                const double available = permittedDistance(candidate);
+                if (available < minimum)
+                    continue;
+                const double distance = std::hypot(candidate.eye.x-body.center.x,
+                    candidate.eye.y-body.center.y, candidate.eye.z-body.center.z);
+                const double scale = available / distance;
+                const auto eye = tangent->toEcef({body.center.x + (candidate.eye.x-body.center.x)*scale,
+                    body.center.y + (candidate.eye.y-body.center.y)*scale,
+                    body.center.z + (candidate.eye.z-body.center.z)*scale});
+                walking.setChaseCorrection(0.0);
+                walking.resolveChaseDistance(0.0, seconds);
+                return walking.setDrivingCamera({eye.x,eye.y,eye.z},candidate.heading_deg,candidate.elevation_deg);
+            }
+            // No safe exterior orbit: follow the driver seat temporarily.
+            // Do not toggle the user's selected camera mode.
+            const auto fallback = mapGlobeVehicleCockpitCamera(body,bounds,0.0,0.0);
+            const auto eye = tangent->toEcef(fallback.eye);
+            walking.setChaseCorrection(0.0);
+            walking.resolveChaseDistance(0.0, seconds);
+            return walking.setDrivingCamera({eye.x,eye.y,eye.z},fallback.heading_deg,fallback.elevation_deg);
+        }
         // Recover only the automatic correction, not the user's mouse input.
         // Every interpolated angle must independently pass the collision query.
         const double required = std::max(0.0, -chase.elevation_deg - requested);
