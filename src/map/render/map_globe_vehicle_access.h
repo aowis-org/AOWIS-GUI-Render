@@ -20,6 +20,12 @@ inline double mapGlobeVehicleHeading(const aowis::physics::BodyState &state)
     return std::atan2(state.axisX.z, state.axisX.x) * 180.0 / pi;
 }
 
+inline double mapGlobeVehicleChaseDefaultAngle(aowis::physics::Vector half_extent)
+{
+    return std::atan2(std::max(2.5, 2.0 * half_extent.y + 1.0),
+                      std::max(5.0, 2.0 * half_extent.z + 2.0)) * 180.0 / std::numbers::pi;
+}
+
 inline MapGlobeVehicleChase mapGlobeVehicleChaseCamera(
     const aowis::physics::BodyState &state, aowis::physics::Vector half_extent,
     double yaw = 0.0, double pitch = 0.0, double distance_scale = 1.0)
@@ -30,7 +36,7 @@ inline MapGlobeVehicleChase mapGlobeVehicleChaseCamera(
     const double defaultAbove = std::max(2.5, 2.0 * half_extent.y + 1.0);
     const double distance = std::hypot(defaultBack, defaultAbove) * distance_scale;
     const double angle = std::clamp(std::atan2(defaultAbove, defaultBack) - pitch * std::numbers::pi / 180.0,
-                                    0.05, 1.45);
+                                    -89.0 * std::numbers::pi / 180.0, 89.0 * std::numbers::pi / 180.0);
     const double back = distance * std::cos(angle);
     const double above = distance * std::sin(angle);
     return {{state.center.x - std::sin(radians) * back, state.center.y + above,

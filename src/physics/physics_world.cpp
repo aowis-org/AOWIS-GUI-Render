@@ -8,6 +8,12 @@
 #include <Jolt/Math/Mat44.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/Collision/Shape/SphereShape.h>
+#include <Jolt/Physics/Collision/ShapeCast.h>
+#include <Jolt/Physics/Collision/CastResult.h>
+#include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
+#include <Jolt/Physics/Collision/NarrowPhaseQuery.h>
+#include <Jolt/Physics/Body/BodyFilter.h>
 #include <Jolt/Physics/Collision/Shape/OffsetCenterOfMassShape.h>
 #include <Jolt/Physics/Body/BodyLock.h>
 #include <Jolt/Physics/Vehicle/VehicleConstraint.h>
@@ -450,6 +456,26 @@ bool World::remove(Body body) {
     this->impl->vehicleContactsDirty = true;
     return true;
 }
+double World::cameraCastFraction(Vector start, Vector end, double radius, Body ignored) const {
+    if (!valid(start) || !valid(end) || !std::isfinite(radius) || radius <= 0.0 || radius > 2.0)
+        return 0.0;
+    const JPH::Vec3 direction(static_cast<float>(end.x-start.x), static_cast<float>(end.y-start.y),
+                              static_cast<float>(end.z-start.z));
+    if (direction.LengthSq() < 1e-10f) return 1.0;
+    JPH::SphereShape sphere(static_cast<float>(radius));
+    sphere.SetEmbedded();
+    const JPH::RVec3 origin(start.x,start.y,start.z);
+    const JPH::RShapeCast cast = JPH::RShapeCast::sFromWorldTransform(
+        &sphere, JPH::Vec3::sReplicate(1.0f), JPH::RMat44::sTranslation(origin), direction);
+    JPH::ShapeCastSettings settings;
+    settings.mBackFaceModeTriangles = JPH::EBackFaceMode::CollideWithBackFaces;
+    JPH::ClosestHitCollisionCollector<JPH::CastShapeCollector> collector;
+    const auto it = this->impl->bodies.find(ignored);
+    const JPH::IgnoreSingleBodyFilter filter(it == this->impl->bodies.end() ? JPH::BodyID() : it->second);
+    this->impl->system.GetNarrowPhaseQuery().CastShape(cast, settings, origin, collector, {}, {}, filter);
+    return collector.HadHit() ? std::clamp(static_cast<double>(collector.mHit.mFraction), 0.0, 1.0) : 1.0;
+}
+
 bool World::position(Body body, Vector &result) const {
     const auto it = this->impl->bodies.find(body);
     if (it == this->impl->bodies.end()) return false;

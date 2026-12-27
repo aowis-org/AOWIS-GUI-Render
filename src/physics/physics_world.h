@@ -94,6 +94,9 @@ public:
                         const std::vector<std::uint32_t> &indices);
     bool remove(Body body);
     bool position(Body body, Vector &result) const;
+    // Fraction of a swept sphere's path before the first solid obstacle.
+    // One means clear; zero means blocked or invalid input.
+    double cameraCastFraction(Vector start, Vector end, double radius, Body ignored = 0) const;
     // One virtual walking character per world. Feet are the bottom of the
     // upright capsule (not its center or the camera); height is total height.
     // Returns 0 on invalid dimensions, position or an already active character.

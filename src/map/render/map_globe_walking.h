@@ -48,6 +48,8 @@ public:
     double drivingYaw() const { return this->driving_yaw; }
     double drivingPitch() const { return this->driving_pitch; }
     double chaseDistanceScale() const { return this->chase_distance_scale; }
+    void setChaseDefaultAngle(double degrees) { this->chase_default_angle = degrees; }
+    double resolveChaseDistance(double permitted, double seconds);
     void zoomChaseCamera(double steps);
     void resetChaseCamera();
     bool advanceChaseCamera(double seconds);
@@ -56,6 +58,7 @@ public:
         this->cockpit_camera = !this->cockpit_camera;
         this->driving_yaw = this->driving_pitch = 0.0;
         this->chase_reset_active = false;
+        this->chase_actual_distance = -1.0;
     }
     void requestJump() { if (!this->driving_vehicle) this->jump_requested = true; }
     bool takeJumpRequest() { const bool requested = this->jump_requested; this->jump_requested = false; return requested; }
@@ -75,6 +78,8 @@ private:
     double driving_yaw = 0.0;
     double driving_pitch = 0.0;
     double chase_distance_scale = 1.0;
+    double chase_default_angle = 0.0;
+    double chase_actual_distance = -1.0;
     bool chase_reset_active = false;
 };
 
