@@ -7,6 +7,7 @@
 #include "map/render/map_globe_picking.h"
 #include "map/render/map_terrain_mesh_scheduler.h"
 #include "map/render/map_globe_adaptive_policy.h"
+#include "map/render/map_globe_native_dem.h"
 
 #include <QDebug>
 #include <QElapsedTimer>
@@ -24,6 +25,10 @@ constexpr int GlobeImageryMaxZoom = MapModel::MaxTileZoom;
 constexpr int GlobeTerrainReliefMinimumZoom =
     MapGlobeSurfaceScene::TerrainReliefMinimumZoom;
 constexpr int GlobePolarCapSegments = 48;
+// At z17 a geometry tile spans at most 0.00275 degrees, smaller than
+// the source window's two-sided halo. Avoid mixed-window stitching until
+// the source is ready; lower zoom levels continue using normal LOD.
+constexpr int GlobeNativeDemMinimumZoom = 17;
 // GUI-thread time a window rebuild may spend building new tiles' meshes in
 // place (buildWindowTileVertices()). A camera move needs a few tiles, well
 // below it; entering the globe or a render-origin rebase needs the whole
@@ -231,12 +236,32 @@ const QVector<quint16> &MapGlobeSurfaceTile::meshIndices() const
 
 void MapGlobeSurfacePreparation::restoreRegularTopology(MapGlobeSurfaceTile *tile)
 {
+    const bool was_native=tile->native_dem;
+    if (was_native)
+    {
+        releaseWindowSlot(tile->first_vertex,tile->vertex_count);
+        tile->native_dem=false;
+        tile->native_dem_rejected=true; // avoid retrying a GPU allocation failure each frame
+        tile->native_surface_vertex_count=0;
+        tile->native_cell_size_m=0;
+        tile->grid_cell_count=tile->terrain_cell_count;
+        tile->vertex_count=mapGlobeTileVertexCount(tile->grid_cell_count);
+        tile->first_vertex=allocateWindowSlot(tile->vertex_count);
+        tile->terrain_mesh_request_id=0;
+        tile->terrain_mesh_applied=false;
+        tile->terrain_mesh_has_relief=false;
+        tile->terrain_stand_in_zoom=-1;
+        tile->terrain_missing_neighbor_mask=0;
+        buildWindowTileVertices(tile,tile->grid_cell_count,true);
+        this->window_full_upload=true;
+    }
     if (!tile->adaptive_indices.isEmpty())
         tile->collision_revision = this->next_collision_revision++;
     tile->adaptive_indices.clear();
     tile->adaptive_index_revision = 0;
     tile->adaptive_surface_index_count = 0;
     tile->index_count = mapGlobeTileIndexCount(tile->grid_cell_count);
+    if (was_native) updateTerrainRayBounds(tile);
 }
 
 void MapGlobeSurfacePreparation::refreshWireframeTopology()
@@ -372,6 +397,7 @@ void MapGlobeSurfacePreparation::notifyTerrainTileAvailable(const QString &key)
         this->terrain_repository != nullptr ? this->terrain_repository->tile(key) : nullptr;
     for (MapGlobeSurfaceTile &tile : this->window_tiles)
     {
+        if (tile.native_dem) continue;
         if (tile.terrain_key == key)
         {
             tile.terrain_mesh_request_id = 0;
@@ -410,6 +436,7 @@ void MapGlobeSurfacePreparation::invalidateTerrain()
 {
     for (MapGlobeSurfaceTile &tile : this->window_tiles)
     {
+        if (tile.native_dem) {this->window_dirty=true; continue;}
         if (tile.terrain_key.isEmpty())
             continue;
         tile.terrain_mesh_request_id = 0;
@@ -536,10 +563,12 @@ void MapGlobeSurfacePreparation::updateTerrainRayBounds(
     // a ray may hit (mapGlobeAppendTileSkirt()).
     const int cell_count = tile->grid_cell_count;
     const qsizetype grid_width = qsizetype(cell_count) + 1;
-    if (cell_count < 1 || tile->vertex_count != mapGlobeTileVertexCount(cell_count))
+    if (cell_count < 1 || (!tile->native_dem && tile->vertex_count != mapGlobeTileVertexCount(cell_count)))
         return;
     const qsizetype vertex_begin = qsizetype(tile->first_vertex);
-    const qsizetype vertex_end = vertex_begin + mapGlobeTileGridVertexCount(cell_count);
+    const qsizetype vertex_end = vertex_begin + (tile->native_dem
+        ? tile->native_surface_vertex_count : mapGlobeTileGridVertexCount(cell_count));
+    if (vertex_end<=vertex_begin) return;
     if (vertex_begin < 0 || vertex_end > this->window_vertices.size())
         return;
 
@@ -563,6 +592,7 @@ void MapGlobeSurfacePreparation::updateTerrainRayBounds(
     tile->terrain_ray_bounds_max = bounds_max;
     tile->terrain_ray_bounds_valid = true;
 
+    if (tile->native_dem) return; // custom topology uses whole-patch bounds
     tile->terrain_ray_row_bounds.reserve(cell_count);
     for (int row = 0; row < cell_count; ++row)
     {
@@ -821,10 +851,13 @@ void MapGlobeSurfacePreparation::rebuildWindow(
             && previous_tile.terrain_key == tile.terrain_key
             && previous_tile.terrain_cell_count == tile.terrain_cell_count
             && previous_tile.grid_cell_count == tile.grid_cell_count
-            && previous_tile.vertex_count == tile.vertex_count
+            && (previous_tile.vertex_count == tile.vertex_count
+                || (previous_tile.native_dem && !tile.physics_coverage))
+            && (!previous_tile.native_dem || !tile.physics_coverage)
             && previous_tile.first_vertex >= 0
             && previous_tile.first_vertex + previous_tile.vertex_count <= this->window_vertices.size())
         {
+            total_vertex_count += previous_tile.vertex_count-tile.vertex_count;
             kept_from[index] = previous_iterator.value();
             previous_kept[previous_iterator.value()] = true;
         }
@@ -1000,7 +1033,7 @@ void MapGlobeSurfacePreparation::requestMissingTerrainTiles()
     candidates.reserve(this->window_tiles.size());
     for (const MapGlobeSurfaceTile &tile : this->window_tiles)
     {
-        if (tile.terrain_zoom < 0 || tile.terrain_key.isEmpty())
+        if (tile.native_dem || tile.terrain_zoom < 0 || tile.terrain_key.isEmpty())
             continue;
         candidates.append(&tile);
     }
@@ -1087,6 +1120,7 @@ bool MapGlobeSurfacePreparation::updateAdaptiveTerrainPolicy(
     bool topology_changed = false;
     for (MapGlobeSurfaceTile &tile : this->window_tiles)
     {
+        if (tile.native_dem) continue;
         double desired_m = 0.0;
         if (!tile.physics_coverage && tile.terrain_ray_bounds_valid && tile.terrain_stand_in_zoom < 0
             && tile.grid_cell_count >= 4)
@@ -1129,7 +1163,7 @@ void MapGlobeSurfacePreparation::scheduleReadyTerrainMeshes()
     candidates.reserve(this->window_tiles.size());
     for (MapGlobeSurfaceTile &tile : this->window_tiles)
     {
-        if (tile.terrain_key.isEmpty()
+        if (tile.native_dem || tile.terrain_key.isEmpty()
             || tile.terrain_mesh_request_id != 0
             || (tile.terrain_mesh_applied && !MapGlobeAdaptivePolicy::needsBuild(
                 tile.adaptive_evaluated_m, tile.adaptive_desired_m)))
@@ -1284,7 +1318,7 @@ void MapGlobeSurfacePreparation::scheduleAncestorTerrainStandIns()
     QVector<MapGlobeSurfaceTile *> candidates;
     for (MapGlobeSurfaceTile &tile : this->window_tiles)
     {
-        if (!tile.terrain_key.isEmpty() && !tile.terrain_mesh_applied
+        if (!tile.native_dem && !tile.terrain_key.isEmpty() && !tile.terrain_mesh_applied
             && tile.terrain_mesh_request_id == 0 && tile.vertex_count > 0
             && tile.terrain_zoom - 1 > tile.terrain_stand_in_zoom
             && this->terrain_repository->tile(tile.terrain_key) == nullptr)
@@ -1342,6 +1376,100 @@ void MapGlobeSurfacePreparation::scheduleAncestorTerrainStandIns()
         tile->terrain_mesh_request_id = request.request_id;
         this->terrain_mesh_scheduler->submit(request);
     }
+}
+
+bool MapGlobeSurfacePreparation::applyNativeTerrainMeshes(bool *more_ready)
+{
+    if (more_ready) *more_ready=false;
+    if (!this->terrain_repository || !this->terrain_repository->supportsNativeDemGrid()
+        || !this->map_model || !this->terrain_levels.enabled())
+        return false;
+    // Native engineering terrain is enabled by default; this switch is a
+    // diagnostic fallback while the live pipeline is being verified.
+    static const bool enabled=qgetenv("AOWIS_GLOBE_NATIVE_DEM")!="0";
+    if (!enabled) return false;
+
+    const auto *dataset=this->terrain_repository->activeDataset();
+    if (!dataset || dataset->dataset!=QStringLiteral("copernicus-glo30"))
+        return false;
+
+    QVector<MapGlobeSurfaceTile *> candidates;
+    for (auto &tile:this->window_tiles)
+        if (!tile.native_dem && !tile.native_dem_rejected && !tile.physics_coverage
+            && tile.zoom>=GlobeNativeDemMinimumZoom
+            && tile.terrain_zoom==this->terrain_levels.maximum_zoom)
+            candidates.append(&tile);
+    sortByRequestPriority<MapGlobeSurfaceTile>(&candidates,this->map_model->centerLon(),
+                                                this->map_model->centerLat(),nullptr);
+    QSet<QString> requested;
+    bool changed=false;
+    int built=0;
+    constexpr int MaximumBuildsPerFrame=8;
+    for (auto *tile:candidates)
+    {
+        const auto address=mapNativeDemWindowAt(
+            GeoWebMercator::tileXToLon(tile->tile_x+.5,tile->zoom),
+            GeoWebMercator::tileYToLat(tile->tile_y+.5,tile->zoom));
+        if (!address) {tile->native_dem_rejected=true;continue;}
+        const QString key=mapNativeDemWindowKey(dataset->dataset,*address);
+        const auto grid=this->terrain_repository->nativeDemGrid(dataset->dataset,*address);
+        if (!grid)
+        {
+            if (!requested.contains(key))
+            {
+                requested.insert(key);
+                this->terrain_repository->requestNativeDemGrid(dataset->dataset,*address);
+            }
+            continue;
+        }
+        if (built>=MaximumBuildsPerFrame)
+        {
+            if (more_ready) *more_ready=true;
+            continue;
+        }
+        ++built;
+        if (!mapGlobeTerrainDatumUsable(grid->vertical_datum))
+        {
+            tile->native_dem_rejected=true;
+            continue;
+        }
+        const auto mesh=buildMapGlobeNativeDemTile(*grid,
+            {tile->zoom,quint32(tile->tile_x),quint32(tile->tile_y)},
+            this->render_origin_ecef,this->map_model->view3dVerticalExaggeration());
+        if (!mesh)
+        {
+            tile->native_dem_rejected=true;
+            continue;
+        }
+
+        releaseWindowSlot(tile->first_vertex,tile->vertex_count);
+        tile->vertex_count=int(mesh->mesh.vertices.size());
+        tile->first_vertex=allocateWindowSlot(tile->vertex_count);
+        std::copy(mesh->mesh.vertices.begin(),mesh->mesh.vertices.end(),
+                  this->window_vertices.data()+tile->first_vertex);
+        tile->native_dem=true;
+        tile->native_surface_vertex_count=mesh->surface_vertex_count;
+        tile->native_cell_size_m=GeoWgs84Ellipsoid::EquatorialRadiusM
+            * qDegreesToRadians(std::max(grid->geometry.step_lat_deg,
+                grid->geometry.step_lon_deg*std::cos(qDegreesToRadians(grid->geometry.first_latitude_deg))));
+        tile->terrain_mesh_request_id=0; // discard any in-flight regular mesh
+        tile->terrain_mesh_applied=true;
+        tile->terrain_mesh_has_relief=true;
+        tile->terrain_stand_in_zoom=-1;
+        tile->terrain_missing_neighbor_mask=0;
+        tile->adaptive_desired_m=tile->adaptive_evaluated_m=0.0;
+        tile->adaptive_indices=QVector<quint16>(mesh->mesh.indices.begin(),mesh->mesh.indices.end());
+        tile->adaptive_surface_index_count=mesh->surface_index_count;
+        tile->adaptive_index_revision=this->next_terrain_mesh_request_id++;
+        tile->index_count=int(tile->adaptive_indices.size());
+        tile->collision_revision=this->next_collision_revision++;
+        updateTerrainRayBounds(tile);
+        if (!this->window_full_upload)
+            this->window_vertex_patches.append({tile->first_vertex,tile->vertex_count});
+        changed=true;
+    }
+    if (changed && this->wireframe_visible) rebuildWireframeVertices();
+    return changed;
 }
 
 bool MapGlobeSurfacePreparation::applyReadyTerrainMeshes(
@@ -1649,8 +1777,8 @@ MapGlobeSurfacePreparation::DrawnSurfaceHeight MapGlobeSurfacePreparation::drawn
         // Mercator coordinates, followed by its skirt (mapGlobeTileIndices()).
         const int cell_count = tile.grid_cell_count;
         const int grid_width = cell_count + 1;
-        if (cell_count < 1 || tile.vertex_count != mapGlobeTileVertexCount(cell_count)
-            || tile.first_vertex + tile.vertex_count > this->window_vertices.size())
+        if (cell_count < 1 || (!tile.native_dem && tile.vertex_count != mapGlobeTileVertexCount(cell_count))
+            || tile.first_vertex < 0 || tile.first_vertex + tile.vertex_count > this->window_vertices.size())
         {
             return DrawnSurfaceHeight::Unknown;
         }
@@ -1684,10 +1812,12 @@ MapGlobeSurfacePreparation::DrawnSurfaceHeight MapGlobeSurfacePreparation::drawn
                 const int b = tile.adaptive_indices.at(i + 1);
                 const int c = tile.adaptive_indices.at(i + 2);
                 double hit = 0.0;
+                const auto indexed_vertex=[this,&tile](int index) {
+                    const auto &v=this->window_vertices.at(tile.first_vertex+index);
+                    return QVector3D(v.x,v.y,v.z);
+                };
                 if (mapGlobeRayTriangleIntersectionDistance(origin, down,
-                        vertex(a / grid_width, a % grid_width),
-                        vertex(b / grid_width, b % grid_width),
-                        vertex(c / grid_width, c % grid_width), &hit) && hit > 0.0)
+                        indexed_vertex(a),indexed_vertex(b),indexed_vertex(c), &hit) && hit > 0.0)
                     nearest = std::min(nearest, hit);
             }
             if (!std::isfinite(nearest))
@@ -1786,6 +1916,12 @@ bool MapGlobeSurfacePreparation::visibleTerrainSamplingAtCoordinate(
         return false;
     }
 
+    if (resolved_tile->native_dem)
+    {
+        *terrain_zoom = resolved_tile->terrain_zoom;
+        *cell_size_m = resolved_tile->native_cell_size_m;
+        return *cell_size_m > 0;
+    }
     const int tile_count = 1 << resolved_tile->zoom;
     const double latitude_top_deg = GeoWebMercator::tileYToLat(
         double(resolved_tile->tile_y), resolved_tile->zoom);
@@ -1854,8 +1990,10 @@ std::optional<MapGlobeCollisionMesh> MapGlobeSurfacePreparation::collisionMeshFo
         tile.grid_cell_count > MapGlobeTileMaximumCellCount || tile.first_vertex < 0)
         return std::nullopt;
 
-    const int grid_count = mapGlobeTileGridVertexCount(tile.grid_cell_count);
-    if (tile.vertex_count != mapGlobeTileVertexCount(tile.grid_cell_count) ||
+    const int grid_count = tile.native_dem ? tile.native_surface_vertex_count
+        : mapGlobeTileGridVertexCount(tile.grid_cell_count);
+    if ((!tile.native_dem && tile.vertex_count != mapGlobeTileVertexCount(tile.grid_cell_count)) ||
+        grid_count<3 || grid_count>tile.vertex_count ||
         tile.first_vertex > this->window_vertices.size() ||
         tile.vertex_count > this->window_vertices.size() - tile.first_vertex)
         return std::nullopt;

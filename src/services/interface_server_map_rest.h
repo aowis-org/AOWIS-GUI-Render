@@ -20,6 +20,7 @@ public:
 
     void requestTile(const QString &endpoint, const QString &key, int x, int y) override;
     void requestTerrainTile(const QString &endpoint, const QString &key) override;
+    bool supportsNativeDemGrid() const override { return true; }
     void requestNativeDemGrid(const QString &endpoint, const QString &request_id) override;
     void requestTerrainDatasets() override;
     void requestTerrainElevation(const QString &endpoint) override;

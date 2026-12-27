@@ -804,6 +804,15 @@ void MapBgfxMapView::setTerrainRepository(MapTerrainRepository *terrain_reposito
         if (this->globe_ready && this->map_model->viewMode() == MapViewMode::Globe)
             requestRedraw();
     });
+    const auto redrawNative=[this](const QString &) {
+        if (this->globe_ready && this->map_model->viewMode()==MapViewMode::Globe) requestRedraw();
+    };
+    connect(this->terrain_repository,&MapTerrainRepository::signalNativeDemGridAvailable,this,redrawNative);
+    connect(this->terrain_repository,&MapTerrainRepository::signalNativeDemGridRetryReady,this,redrawNative);
+    connect(this->terrain_repository,&MapTerrainRepository::signalNativeDemGridsInvalidated,this,[this] {
+        this->globe_surface->invalidateTerrainView();
+        requestRedraw();
+    });
     // A terrain cache deletion dropped tiles (Map Editor). Nothing is torn
     // down: the drawn meshes stay until their tiles arrive again - the next
     // frame's requestMissingTerrainTiles() asks for them (the terrain

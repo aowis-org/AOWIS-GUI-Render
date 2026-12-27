@@ -28,6 +28,7 @@ public:
     virtual void requestTile(const QString &dataset, int zoom, quint32 x, quint32 y) = 0;
     // Optional source-grade windows. Shared ownership keeps a window alive
     // while a worker builds a mesh, even if the repository evicts its entry.
+    virtual bool supportsNativeDemGrid() const { return false; }
     virtual std::shared_ptr<const MapNativeDemGrid> nativeDemGrid(
         const QString &, MapNativeDemWindowAddress) const { return {}; }
     virtual void requestNativeDemGrid(const QString &, MapNativeDemWindowAddress) {}

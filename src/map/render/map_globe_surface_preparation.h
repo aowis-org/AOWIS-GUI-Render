@@ -69,6 +69,12 @@ struct MapGlobeSurfaceTile
     // no simplification was possible or GPU allocation fell back).
     double adaptive_desired_m = 0.0;
     double adaptive_evaluated_m = 0.0;
+    // Native source triangles share the custom index-buffer path but are not
+    // an adaptive reduction of the regular Mercator grid.
+    bool native_dem = false;
+    bool native_dem_rejected = false;
+    int native_surface_vertex_count = 0;
+    double native_cell_size_m = 0.0;
     int surfaceIndexCount() const;
     const QVector<quint16> &meshIndices() const;
     // Target imagery can cover several geometry patches. Address it at the
@@ -161,6 +167,11 @@ public:
         QVector<MapGlobeSurfaceVertexPatch> *patches, bool *full_upload);
     void requestMissingTerrainTiles();
     void scheduleReadyTerrainMeshes();
+    // Close-range source geometry; normal XYZ meshes remain the fallback.
+    // Called before collecting vertex uploads, so variable-sized ranges are
+    // submitted using the existing retained buffer path.
+    bool applyNativeTerrainMeshes(bool *more_ready);
+    void invalidateNativeTerrain() { this->window_dirty = true; }
     // Eye and forward are in the same render-relative ECEF frame as the vertices.
     bool updateAdaptiveTerrainPolicy(const QVector3D &eye, const QVector3D &forward,
                                      double viewport_height_px, double tan_half_fov);

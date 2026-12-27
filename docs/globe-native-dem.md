@@ -45,24 +45,44 @@ native data and older attempts cannot repopulate the cache.
 
 This is the REST acquisition path. Standalone's in-process transport still
 reports native windows unavailable and retains the normalized fallback;
-it will need an adapter to the MAP library native-grid API. No native
-requests are automatically scheduled by the globe yet.
+it will need an adapter to the MAP library native-grid API.
+
+## Close-range live rendering (increment 3)
+
+The bgfx globe uses native Copernicus GLO30 geometry tiles at XYZ zoom 17
+and finer when the terrain is at the dataset's maximum detail. Requests use
+the existing visible terrain priority. Replacement meshes are bounded to
+eight builds per frame. Native triangles are clipped in the existing tile's
+UV space, preserving source vertices inside the tile and interpolating only
+where a triangle crosses an imagery boundary. The original XYZ leaf address
+and local UV convention therefore continue to drive imagery and heatmaps.
+The retained vertex pool and custom index-buffer path are reused.
+
+The tile is replaced only if its full surface is covered by one native
+window. No-data, unsupported coverage and mixed grid boundaries use the
+normalized fallback. Skirts mask edges, including native-to-normalized
+transitions; this is not yet a continuous mixed-LOD stitching algorithm.
+Picking, draping and the terrain wireframe use the retained source
+triangles, excluding skirts. The collision export can consume the same
+surface prefix, but walking/physics-coverage tiles deliberately stay
+normalized for this increment, pending the navigation consistency work.
+
+To compare with the existing renderer, launch the GUI with
+`AOWIS_GLOBE_NATIVE_DEM=0`. Native close-range mode is otherwise enabled.
+Standalone (in-process MAP) remains on normalized terrain until its transport
+adapter is implemented.
 
 ## Remaining integration
 
-1. Schedule native windows at native detail from the globe camera and connect
-   the in-process Standalone adapter. Retain the current coarse global overview tiles.
-2. Connect native patches to surface preparation and bgfx buffer submission.
-   Separate imagery addresses from geometry addresses and handle texture
-   boundaries and mixed native/overview edges without moving source vertices.
-3. Switch terrain ray tests, draping, wireframe and Jolt collision consumers
-   to the same retained topology. Keep existing fallback for unsupported
-   datasets or missing native windows.
-4. Verify native terrain and hydrology sample positions against the same
-   server data; check seams during pan, zoom and orbit.
+1. Extend native coverage to coarser engineering zooms and multiple adjacent
+   windows where one window cannot cover an imagery tile. Stitch mixed LODs.
+2. Connect native terrain to camera elevation sampling and walking/physics
+   coverage. Implement Standalone native transport.
+3. Verify native terrain and hydrology sample positions against the same
+   server data; check live imagery, seams, picking and performance during
+   pan, zoom and orbit.
 
 Tests: `aowis-render-native-dem-grid`, `aowis-render-native-dem-mesh`,
-`aowis-render-globe-native-dem`.
-
-Acquisition tests: `aowis-render-native-dem-window` and native cases in
-`aowis-render-map-data`.
+`aowis-render-native-dem-window`, `aowis-render-native-dem-tile-clip`,
+`aowis-render-globe-native-dem`, plus native cases in
+`aowis-render-map-data` and `aowis-render-globe-terrain`.

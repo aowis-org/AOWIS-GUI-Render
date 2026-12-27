@@ -413,6 +413,61 @@ void testPreparationUsesSource()
     expectTrue(true, "navigation accepts the same source and reduction");
 }
 
+void testNativeSurfaceReplacement()
+{
+    class NativeSource : public FakeTerrainSource
+    {
+    public:
+        bool supportsNativeDemGrid() const override { return true; }
+        std::shared_ptr<const MapNativeDemGrid> nativeDemGrid(
+            const QString &id,MapNativeDemWindowAddress address) const override
+        {
+            if (!address.valid()) return {};
+            const auto b=mapNativeDemWindowBounds(address);
+            constexpr double step=1.0/3600;
+            const double x=std::floor(b.west/step),y=std::floor(-b.north/step);
+            auto result=std::make_shared<MapNativeDemGrid>();
+            result->dataset=id;
+            result->vertical_datum=MapTerrainVerticalDatum::Egm2008;
+            result->geometry={x*step,-y*step,step,step,
+                int(std::ceil(b.east/step)-x)+1,int(std::ceil(-b.south/step)-y)+1};
+            result->elevations_m.assign(result->geometry.sampleCount(),25.f);
+            return result;
+        }
+    } source;
+    const QSize viewport(800,600);
+    MapModel model;
+    model.setCenter(18,12);
+    model.setViewMode(MapViewMode::Globe,viewport);
+    model.setViewGlobePitchDeg(80);
+    model.setViewGlobeZoomLevel(19,viewport);
+    MapGlobeSurfacePreparation preparation(&model);
+    preparation.setTerrainRepository(&source);
+    preparation.setRenderOriginEcef(GeoWgs84Ellipsoid::geodeticToEcefD(18,12,0));
+    expectTrue(preparation.prepareVisibleWindow(viewport),"prepare high detail native test view");
+    bool more=false;
+    expectTrue(preparation.applyNativeTerrainMeshes(&more),"native tiles replace normalized mesh");
+    for (auto &tile:preparation.windowTiles())
+    {
+        if (!tile.native_dem) continue;
+        expectTrue(tile.vertex_count>tile.native_surface_vertex_count
+                   && tile.meshIndices().size()==tile.index_count,
+                   "native surface and skirts retained in common window pool");
+        CoordinateWGS84 point;
+        point.longitude_deg=GeoWebMercator::tileXToLon(tile.tile_x+.5,tile.zoom);
+        point.latitude_deg=GeoWebMercator::tileYToLat(tile.tile_y+.5,tile.zoom);
+        double h=0;
+        expectTrue(preparation.drawnSurfaceHeightAt(point,500,&h)==
+                   MapGlobeSurfacePreparation::DrawnSurfaceHeight::Relief && std::abs(h-25)<.2,
+                   "native retained triangles used for height queries");
+        preparation.restoreRegularTopology(&tile);
+        expectTrue(!tile.native_dem && tile.vertex_count==mapGlobeTileVertexCount(tile.grid_cell_count),
+                   "native GPU allocation fallback restores regular vertex layout");
+        return;
+    }
+    expectTrue(false,"at least one native tile visible");
+}
+
 void testOverviewFallbackRequests()
 {
     FakeTerrainSource source;
@@ -656,6 +711,8 @@ int main()
     testForeshorteningFloor();
     testTerrainErrorRefinesVisibleLeaf();
     testPreparationUsesSource();
+    qputenv("AOWIS_GLOBE_NATIVE_DEM","1");
+    testNativeSurfaceReplacement();
     testCollisionMeshWindow();
     testOverviewFallbackRequests();
     testNavigationTriangleInterpolation();

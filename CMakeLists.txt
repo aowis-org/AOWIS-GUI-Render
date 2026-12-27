@@ -665,6 +665,7 @@ if(AOWIS_RENDER_BUILD_GLOBE_TERRAIN)
         src/map/render/map_globe_surface_preparation.cpp
         src/map/render/map_terrain_mesh_scheduler.h
         src/map/render/map_native_dem_mesh.h
+        src/map/render/map_native_dem_tile_clip.h
         src/map/render/map_globe_native_dem.h
         src/map/render/map_globe_native_dem.cpp
         src/map/render/map_terrain_mesh_scheduler.cpp
@@ -687,6 +688,11 @@ if(AOWIS_RENDER_BUILD_GLOBE_TERRAIN)
             AOWIS::RenderGlobeTerrain AOWIS::RenderGeometry)
     endif()
     if(AOWIS_RENDER_BUILD_GEOMETRY_TESTS)
+        add_executable(aowis-render-native-dem-tile-clip-tests tests/render_native_dem_tile_clip_test.cpp)
+        target_include_directories(aowis-render-native-dem-tile-clip-tests PRIVATE src)
+        target_compile_features(aowis-render-native-dem-tile-clip-tests PRIVATE cxx_std_20)
+        add_test(NAME aowis-render-native-dem-tile-clip COMMAND aowis-render-native-dem-tile-clip-tests)
+        set_tests_properties(aowis-render-native-dem-tile-clip PROPERTIES LABELS "aowis;integration")
         add_executable(aowis-render-native-dem-mesh-tests tests/render_native_dem_mesh_test.cpp)
         target_include_directories(aowis-render-native-dem-mesh-tests PRIVATE src)
         target_compile_features(aowis-render-native-dem-mesh-tests PRIVATE cxx_std_20)

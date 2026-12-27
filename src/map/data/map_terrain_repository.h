@@ -47,6 +47,8 @@ public:
     const MapTerrainTile *tile(const QString &key) const override;
     const MapTerrainTile *tile(const QString &dataset, int zoom, quint32 x, quint32 y) const override;
     void requestTile(const QString &dataset, int zoom, quint32 x, quint32 y) override;
+    bool supportsNativeDemGrid() const override
+    { return this->interface_map && this->interface_map->supportsNativeDemGrid(); }
     std::shared_ptr<const MapNativeDemGrid> nativeDemGrid(
         const QString &dataset, MapNativeDemWindowAddress address) const override;
     void requestNativeDemGrid(const QString &dataset, MapNativeDemWindowAddress address) override;

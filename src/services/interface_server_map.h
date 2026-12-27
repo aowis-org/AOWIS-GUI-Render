@@ -39,6 +39,7 @@ public:
         emit signalTerrainTileFailed(
             key, QStringLiteral("Terrain transport is not available in this map-server mode"));
     }
+    virtual bool supportsNativeDemGrid() const { return false; }
     // Native DEM request IDs are unique per attempt, not cache keys.
     virtual void requestNativeDemGrid(const QString &endpoint, const QString &request_id)
     {

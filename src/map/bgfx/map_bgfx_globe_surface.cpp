@@ -469,6 +469,13 @@ MapBgfxGlobeSurface::FrameResult MapBgfxGlobeSurface::render(
         this->window_tiles_requested = false;
         ++this->surface_revision;
     }
+    bool native_more_ready=false;
+    if (this->surface_preparation.applyNativeTerrainMeshes(&native_more_ready))
+    {
+        this->wireframe_upload_pending=true;
+        ++this->surface_revision;
+    }
+    result.pending=result.pending||native_more_ready;
     // Window rebuilds write only their new tiles' ranges of the persistent
     // vertex pool; the whole pool goes up only when it was rebuilt or grew.
     QVector<MapGlobeSurfaceVertexPatch> patches;
@@ -532,6 +539,7 @@ MapBgfxGlobeSurface::FrameResult MapBgfxGlobeSurface::render(
     // so picking and draping never refer to a different triangle list.
     this->tile_index_pool.beginAdaptiveFrame();
     bool topology_fallback = false;
+    bool native_fallback = false;
     for (MapGlobeSurfaceTile &tile : this->surface_preparation.windowTiles())
     {
         if (tile.adaptive_indices.isEmpty())
@@ -539,11 +547,22 @@ MapBgfxGlobeSurface::FrameResult MapBgfxGlobeSurface::render(
         if (!bgfx::isValid(this->tile_index_pool.getAdaptive(tile.adaptive_index_revision,
                 {tile.adaptive_indices.constData(), std::size_t(tile.adaptive_indices.size())})))
         {
+            native_fallback = native_fallback || tile.native_dem;
             this->surface_preparation.restoreRegularTopology(&tile);
             topology_fallback = true;
         }
     }
     this->tile_index_pool.endAdaptiveFrame();
+    if (native_fallback)
+    {
+        // Restoring a native tile also restores its original vertex layout,
+        // unlike adaptive index fallback. Publish the new pool before drawing.
+        QVector<MapGlobeSurfaceVertexPatch> fallback_patches;
+        bool fallback_full=false;
+        this->surface_preparation.takeWindowVertexUploads(&fallback_patches,&fallback_full);
+        this->window_upload_pending=true;
+        uploadWindowGeometry();
+    }
     if (topology_fallback)
     {
         qWarning() << "Globe adaptive index allocation failed; using regular terrain topology";
@@ -617,7 +636,7 @@ MapBgfxGlobeSurface::FrameResult MapBgfxGlobeSurface::render(
                                       std::uint32_t(tile.index_count), gpu_frame);
         }
         const QVector<MapGlobeSurfaceTile> &tiles = this->surface_preparation.windowTiles();
-        if (bgfx::isValid(this->terrain_buffers.window()))
+        if (!this->window_upload_pending && bgfx::isValid(this->terrain_buffers.window()))
         {
             for (qsizetype index = 0; index < tiles.size(); ++index)
             {
@@ -659,7 +678,7 @@ MapBgfxGlobeSurface::FrameResult MapBgfxGlobeSurface::render(
                     if (diagnostics)
                     {
                         submitted_triangles += quint64(tile.index_count / 3);
-                        if (!tile.adaptive_indices.isEmpty())
+                        if (!tile.native_dem && !tile.adaptive_indices.isEmpty())
                         {
                             ++adaptive_tiles;
                             const int regular_count = mapGlobeTileIndexCount(tile.grid_cell_count);
@@ -683,7 +702,8 @@ MapBgfxGlobeSurface::FrameResult MapBgfxGlobeSurface::render(
         this->terrain_gpu.drawWireframe(view, this->terrain_buffers.wireframe(),
                                         std::uint32_t(wireframe.size()), gpu_frame);
 
-    result.pending = result.pending || this->surface_preparation.hasPendingTerrainMeshes();
+    result.pending = result.pending || this->window_upload_pending
+        || this->surface_preparation.hasPendingTerrainMeshes();
     if (diagnostics)
     {
         using Counter = MapRenderDiagnostics::Counter;

@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 
 namespace {
 void require(bool condition,const char *description)
@@ -40,5 +41,27 @@ int main()
                  && std::abs(v.v-(GeoWebMercator::latToTileY(g.latitude(row),zoom)-imagery.y))<1e-6,
                     "imagery UV is independent of native grid spacing");
         }
+    // A real z17 imagery tile, inside the native DEM grid rather than
+    // aligned at the sample boundaries. The replacement includes skirts,
+    // but picking and physics must use only the clipped surface prefix.
+    MapNativeDemGrid close_grid;
+    close_grid.dataset=grid.dataset;
+    close_grid.vertical_datum=grid.vertical_datum;
+    close_grid.geometry={17.995,12.005,1.0/3600,1.0/3600,41,41};
+    close_grid.elevations_m.assign(close_grid.geometry.sampleCount(),25.f);
+    constexpr int close_zoom=17;
+    const MapTerrainTileAddress close_tile{close_zoom,
+        quint32(std::floor(GeoWebMercator::lonToTileX(18,close_zoom))),
+        quint32(std::floor(GeoWebMercator::latToTileY(12,close_zoom)))};
+    const auto close=buildMapGlobeNativeDemTile(close_grid,close_tile,origin,1.0);
+    require(close && close->surface_index_count>0
+        && close->mesh.indices.size()>std::size_t(close->surface_index_count)
+        && close->mesh.vertices.size()>std::size_t(close->surface_vertex_count),
+        "native imagery tile and skirts");
+    for(int i=0;i<close->surface_index_count;++i)
+        require(close->mesh.indices[i]<close->surface_vertex_count,"surface indices exclude skirts");
+    // All source samples absent: preserve the old complete normalized tile.
+    close_grid.elevations_m.assign(close_grid.geometry.sampleCount(),std::numeric_limits<float>::quiet_NaN());
+    require(!buildMapGlobeNativeDemTile(close_grid,close_tile,origin,1.0),"no-data fallback");
     std::puts("Native DEM globe projection passed.");
 }
