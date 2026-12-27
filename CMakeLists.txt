@@ -73,6 +73,10 @@ if(AOWIS_RENDER_BUILD_GEOMETRY_TESTS)
     target_link_libraries(aowis-render-globe-vehicle-collision-tests PRIVATE AOWIS::RenderGeometry)
     add_test(NAME aowis-render-globe-vehicle-collision COMMAND aowis-render-globe-vehicle-collision-tests)
     set_tests_properties(aowis-render-globe-vehicle-collision PROPERTIES LABELS "aowis;geometry")
+    add_executable(aowis-render-globe-chase-stress-tests tests/render_globe_chase_stress_test.cpp)
+    target_link_libraries(aowis-render-globe-chase-stress-tests PRIVATE AOWIS::RenderGeometry)
+    add_test(NAME aowis-render-globe-chase-stress COMMAND aowis-render-globe-chase-stress-tests)
+    set_tests_properties(aowis-render-globe-chase-stress PROPERTIES LABELS "aowis;geometry")
     add_executable(aowis-render-globe-walking-motion-tests tests/render_globe_walking_motion_test.cpp)
     target_link_libraries(aowis-render-globe-walking-motion-tests PRIVATE AOWIS::RenderGeometry)
     add_test(NAME aowis-render-globe-walking-motion COMMAND aowis-render-globe-walking-motion-tests)
@@ -630,6 +634,7 @@ if(AOWIS_RENDER_BUILD_GLOBE_TERRAIN)
         src/map/render/map_globe_collision_mesh.h
         src/map/render/map_globe_terrain_body_cache.h
         src/map/render/map_globe_walk_coverage.h
+        src/map/render/map_globe_chase_diagnostics.h
         src/map/render/map_globe_terrain_physics.h
         src/map/render/map_globe_terrain_physics.cpp
         src/map/render/map_globe_surface_preparation.h

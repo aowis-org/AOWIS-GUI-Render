@@ -174,15 +174,60 @@ boards the nearest stopped upright vehicle within 2 m of its approximate
 bounds. During driving the character capsule is removed and the ordinary
 walking navigation tick instead mixes the same configurable movement
 actions into skid-steer drive commands. The eye follows an elevated
-chase camera with mouse-controlled orbit and a level horizon. C toggles
-between chase and an approximate first-person driver eye; the occupied
-exterior mesh is hidden in first person. Terrain-camera avoidance and a
-modeled interior are not implemented. Enter dismounts only once stopped and a
+chase camera with mouse-controlled orbit and a level horizon. The mouse wheel
+changes distance and right-click animates the requested orbit back to default.
+C toggles between chase and the approximate first-person driver eye inside
+the SHERP. The chase solver retracts or raises the orbit against collision
+geometry, searches alternate azimuths when needed, and temporarily uses the
+driver seat if no exterior orbit is viable. During incomplete collision
+coverage the solver supplements its casts with retained surface-height
+samples; unknown height does not imply flat terrain. Automatic emergency
+transitions interpolate only when the intermediate pose and movement path
+pass clearance checks; otherwise they cut to the accepted destination.
+Enter dismounts only once stopped and a
 sampled ground point beside the vehicle is available; approximate
 clearance checks avoid nearby vehicles and large ground-height changes.
 Escape still returns directly to orbit. No driver state is persisted. Coverage interruption, focus loss and opening the
 spawn HUD park all vehicles; recreated bodies also start parked. A
 rejected input is not queued for a later body.
+
+### SHERP chase-camera diagnostics
+
+Start the desktop application with `AOWIS_BGFX_DEBUG=1` for the live bgfx text
+overlay. While driving it shows the latest solver mode, collision coverage,
+requested distance, target radial limit (requested sightline in seat fallback),
+published eye distance and minimum
+exterior clearance. Orbit angles are degrees above the horizontal; the
+emergency yaw is the automatic offset, not the driver's input. In the
+temporary seat fallback, the published distance intentionally lies inside the
+exterior clearance envelope. Cockpit and waiting states have no radial solve.
+
+The transition line identifies interpolation, arrival or the reason for a
+direct cut (invalid exterior, vehicle clearance, occluded previous/intermediate
+eye or blocked sweep). Unknown streamed terrain during the sweep is shown
+separately. Radial and sweep casts, physics hits and retained height samples
+(including unknown samples) refer to the latest solve, not the whole session.
+
+For cumulative counts and solver CPU duration, set
+`AOWIS_MAP_RENDER_DIAGNOSTICS=1`. The existing periodic JSON report includes
+`globe_chase_*` keys: solve attempts, radial/sweep casts, hits, samples,
+unknown samples, incomplete-coverage solves and waits, retracted/raised/
+emergency/seat-fallback ticks, animated transitions, rejected-transition cuts
+and sweeps rejected by unknown terrain. These are tick
+counts, not distinct incidents. The debug overlay forces continuous redraws;
+disable `AOWIS_BGFX_DEBUG` for performance measurements. No debug data changes
+camera selection or persists with a project.
+
+Regression checks for the geometry helpers and simulated surfaces run in
+`aowis-render-globe-chase-stress`; the Jolt terrain and Qt terrain-physics tests
+exercise cliff/ramp casts and live vehicle-camera diagnostic state. For manual
+qualification, orbit and zoom beside a steep bank, drive across a slope,
+reverse near an abrupt ridge, roll the vehicle, and interrupt terrain loading
+while driving. Verify that exterior eye distance stays above its minimum,
+the chase recovers when the obstruction clears, and C still selects cockpit.
+An unsafe interpolation should report a cut, not movement through the terrain.
+Missing collision/height data is not proof of a clear path; verify the
+streaming cases again after native terrain arrives.
 
 ### Native window (`RenderTarget::NativeWindow`)
 

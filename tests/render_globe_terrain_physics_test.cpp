@@ -268,6 +268,38 @@ int main()
     MapGlobeWalking driver(board_lon,board_lat,0,90);
     CHECK(physics.toggleDriving(surface,driver,bounds));
     CHECK(driver.drivingVehicle() && physics.drivingVehicle());
+    const MapGlobeChaseDiagnostics initial_camera = physics.chaseDiagnostics();
+    CHECK(initial_camera.coverage_ready && initial_camera.radial_casts > 0);
+    CHECK(initial_camera.mode == MapGlobeChaseMode::Chase ||
+          initial_camera.mode == MapGlobeChaseMode::Retracted ||
+          initial_camera.mode == MapGlobeChaseMode::Raised);
+    CHECK(initial_camera.requested_distance_m >= initial_camera.minimum_distance_m);
+    CHECK(initial_camera.published_distance_m >= initial_camera.minimum_distance_m-1e-6);
+    CHECK(initial_camera.terrain_samples == 0 && initial_camera.unknown_samples == 0);
+    driver.toggleDrivingCamera();
+    CHECK(physics.advanceWalking(surface,driver,0,0,1.0/60.0,false) != Step::Waiting);
+    CHECK(physics.chaseDiagnostics().mode == MapGlobeChaseMode::Cockpit);
+    CHECK(physics.chaseDiagnostics().radial_casts == 0 && physics.chaseDiagnostics().sweep_casts == 0);
+    driver.toggleDrivingCamera();
+    CHECK(physics.advanceWalking(surface,driver,0,0,1.0/60.0,false) != Step::Waiting);
+    CHECK(physics.chaseDiagnostics().mode == MapGlobeChaseMode::Chase ||
+          physics.chaseDiagnostics().mode == MapGlobeChaseMode::Retracted ||
+          physics.chaseDiagnostics().mode == MapGlobeChaseMode::Raised);
+    // Interrupt retained terrain while seated. The latest status must
+    // become waiting, not report the preceding collision solve as fresh.
+    eye = driver.eyePose();
+    model.setGlobeEyePose(eye);
+    CHECK(surface.setRenderOriginEcef({eye.eye.x+12,eye.eye.y,eye.eye.z}));
+    CHECK(physics.advanceWalking(surface,driver,0,0,1.0/60.0,false) == Step::Waiting);
+    CHECK(physics.chaseDiagnostics().mode == MapGlobeChaseMode::Waiting);
+    CHECK(!physics.chaseDiagnostics().coverage_ready && physics.chaseDiagnostics().radial_casts == 0);
+    CHECK(!physics.sync(surface,eye) && !physics.coverageReady());
+    CHECK(surface.prepareVisibleWindow(viewport));
+    CHECK(settle() && physics.coverageReady());
+    physics.syncVehicleColliders(surface,vehicles,bounds,eye);
+    CHECK(physics.advanceWalking(surface,driver,0,0,1.0/60.0,false) != Step::Waiting);
+    CHECK(physics.chaseDiagnostics().coverage_ready && physics.chaseDiagnostics().radial_casts > 0);
+    physics.captureVehicleStates(vehicles);
     const auto boarded = *vehicles[0].physical_state;
     bool spun = false;
     for (int i=0; i<120; ++i)
@@ -287,6 +319,7 @@ int main()
     }
     CHECK(physics.toggleDriving(surface,driver,bounds));
     CHECK(!driver.drivingVehicle() && !physics.drivingVehicle());
+    CHECK(physics.chaseDiagnostics().mode == MapGlobeChaseMode::Inactive);
     CHECK(std::abs(driver.groundHeightM()) < 0.2);
     CHECK(physics.advanceWalking(surface,driver,0,0,1.0/60.0,false) != Step::Waiting);
 

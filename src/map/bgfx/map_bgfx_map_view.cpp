@@ -3960,6 +3960,28 @@ void MapBgfxMapView::renderDebugOverlay()
                         this->imagery_zoom, this->imagery_quad_count,
                         this->imagery_gpu.drawCallCount(), this->imagery_gpu.textureCount(),
                         static_cast<unsigned long long>(this->imagery_gpu.uploadCount()));
+    const MapGlobeChaseDiagnostics &chase = this->terrain_physics.chaseDiagnostics();
+    if (chase.mode != MapGlobeChaseMode::Inactive)
+    {
+        bgfx::dbgTextPrintf(2, 16, 0x0e, "SHERP camera: %s | physics coverage %s",
+            mapGlobeChaseModeName(chase.mode), chase.coverage_ready ? "ready" : "incomplete");
+        if (chase.minimum_distance_m > 0.0)
+        {
+            bgfx::dbgTextPrintf(2, 17, 0x0f, "Distance m: requested %.2f limit %.2f actual %.2f min %.2f",
+                chase.requested_distance_m,chase.radial_limit_m,chase.published_distance_m,chase.minimum_distance_m);
+            if (chase.mode == MapGlobeChaseMode::SeatFallback)
+                bgfx::dbgTextPrintf(2, 18, 0x0f, "Orbit deg: requested %.1f, no exterior orbit",
+                    chase.requested_orbit_deg);
+            else
+                bgfx::dbgTextPrintf(2, 18, 0x0f, "Orbit deg: requested %.1f actual %.1f emergency yaw %.1f",
+                    chase.requested_orbit_deg,chase.published_orbit_deg,chase.emergency_yaw_deg);
+            bgfx::dbgTextPrintf(2, 19, 0x0f, "Transition: %s%s",
+                mapGlobeChaseTransitionName(chase.transition),
+                chase.sweep_unknown_terrain ? " (unknown terrain)" : "");
+            bgfx::dbgTextPrintf(2, 20, 0x0f, "Casts: radial %u sweep %u hits %u | samples %u unknown %u",
+                chase.radial_casts,chase.sweep_casts,chase.physics_hits,chase.terrain_samples,chase.unknown_samples);
+        }
+    }
 }
 
 QString MapBgfxMapView::startupDiagnostics() const

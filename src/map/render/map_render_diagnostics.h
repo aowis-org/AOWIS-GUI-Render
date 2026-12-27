@@ -83,6 +83,21 @@ enum class Counter : size_t
     GlobeSurfaceAdaptiveTrianglesSaved, // compared with same regular topology, skirts included
     GlobeTerrainMeshWorker, // elapsed build time, including discarded results
     GlobeAdaptiveMeshBuild, // elapsed adaptive generation time (including unsuccessful simplifications)
+    GlobeChaseCameraUpdate, // CPU time of one vehicle-camera solve (includes cockpit)
+    GlobeChaseRadialCast, // orbit/sightline sphere casts
+    GlobeChaseSweepCast, // previous eye to proposed intermediate
+    GlobeChasePhysicsHit, // obstructed casts (both kinds)
+    GlobeChaseTerrainSample, // retained surface samples, including unknown
+    GlobeChaseUnknownSample,
+    GlobeChaseIncompleteCoverage, // published camera with partial physics coverage
+    GlobeChaseWaiting, // driving steps without a camera solve
+    GlobeChaseRetracted, // normal orbit limited in distance or still recovering
+    GlobeChaseRaised, // published ticks with automatic elevation correction
+    GlobeChaseEmergency, // published ticks targeting an alternate azimuth
+    GlobeChaseSeatFallback, // published ticks with no accepted exterior orbit
+    GlobeChaseTransitionAnimated,
+    GlobeChaseTransitionCut, // unsafe intermediate; excludes normal arrival
+    GlobeChaseUnknownSweep, // sweep rejected by missing retained terrain
     Count
 };
 
@@ -108,7 +123,12 @@ inline constexpr std::array<const char *, static_cast<std::size_t>(Counter::Coun
     "globe_terrain_error_deferred", "globe_terrain_error_budget_fallback",
     "globe_imagery_targets", "globe_terrain_only_leaves",
     "globe_surface_adaptive_tiles", "globe_surface_adaptive_triangles_saved",
-    "globe_terrain_mesh_worker", "globe_adaptive_mesh_build"
+    "globe_terrain_mesh_worker", "globe_adaptive_mesh_build",
+    "globe_chase_camera_update", "globe_chase_radial_cast", "globe_chase_sweep_cast",
+    "globe_chase_physics_hit", "globe_chase_terrain_sample", "globe_chase_unknown_sample",
+    "globe_chase_incomplete_coverage", "globe_chase_waiting", "globe_chase_retracted",
+    "globe_chase_raised", "globe_chase_emergency", "globe_chase_seat_fallback",
+    "globe_chase_transition_animated", "globe_chase_transition_cut", "globe_chase_unknown_sweep"
 }};
 
 using Clock = std::chrono::steady_clock;

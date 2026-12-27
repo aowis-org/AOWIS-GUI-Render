@@ -2,6 +2,7 @@
 #define MAP_GLOBE_TERRAIN_PHYSICS_H
 
 #include "map/render/map_globe_walking.h"
+#include "map/render/map_globe_chase_diagnostics.h"
 #include "map/render/map_globe_vehicle_collision.h"
 
 #include <cstddef>
@@ -59,6 +60,7 @@ public:
     // True only when the complete reserved footprint has colliders and
     // any expected native DEM has replaced temporary stand-ins.
     bool coverageReady() const { return this->coverage_ready; }
+    const MapGlobeChaseDiagnostics &chaseDiagnostics() const { return this->chase_diagnostics; }
 
 private:
     struct Impl;
@@ -71,6 +73,7 @@ private:
     // a walk-mode reset. IDs refer to the stable Render placements.
     std::uint64_t occupied_vehicle_id = 0;
     MapGlobeVehicleBounds occupied_bounds{};
+    MapGlobeChaseDiagnostics chase_diagnostics;
 };
 
 #endif // MAP_GLOBE_TERRAIN_PHYSICS_H

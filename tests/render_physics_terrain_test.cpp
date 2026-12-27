@@ -26,5 +26,28 @@ int main() {
         std::cerr << "Unexpected settled height: " << position.y << '\n'; return 4;
     }
     if (!world.remove(ground) || world.remove(ground)) return 5;
+
+    // Real mesh casts across a cliff, in either direction. Endpoints
+    // are clear individually, but the swept camera must hit the wall.
+    const World::Body cliff = world.addTerrainMesh({100,0,0},
+        {{0,0,-5},{0,10,-5},{0,10,5},{0,0,5}},indices);
+    if (!cliff) return 9;
+    const double forward = world.cameraCastFraction({96,4,1},{104,4,1},0.3);
+    const double reverse = world.cameraCastFraction({104,4,1},{96,4,1},0.3);
+    if (std::abs(forward-0.4625)>0.03 || std::abs(reverse-0.4625)>0.03) {
+        std::cerr << "Cliff sweep fractions: " << forward << ", " << reverse << '\n'; return 10;
+    }
+    if (world.cameraCastFraction({96,11,1},{104,11,1},0.3) != 1.0) return 11;
+    if (!world.remove(cliff)) return 12;
+    // 45-degree bank: the sphere touches before its centre reaches
+    // the surface. The actual Jolt normal, not a flat plane, matters.
+    const World::Body ramp = world.addTerrainMesh({100,0,0},
+        {{-5,0,-5},{-5,0,5},{5,10,5},{5,10,-5}},indices);
+    if (!ramp) return 13;
+    const double slope = world.cameraCastFraction({100,10,1},{100,0,1},0.25);
+    if (std::abs(slope-(5.0-0.25*std::sqrt(2.0))/10.0)>0.03) {
+        std::cerr << "Ramp sweep fraction: " << slope << '\n'; return 14;
+    }
+    if (!world.remove(ramp)) return 15;
     return 0;
 }

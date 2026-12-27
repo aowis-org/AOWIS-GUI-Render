@@ -2,6 +2,7 @@
 #define MAP_GLOBE_VEHICLE_ACCESS_H
 
 #include "map/render/map_globe_vehicle_collision.h"
+#include "map/render/map_globe_chase_diagnostics.h"
 
 // Coordinates are in the local tangent/physics frame with X east, Y up,
 // Z south. These helpers need neither Jolt nor Qt.
@@ -72,8 +73,15 @@ template<class Visible, class SweepClear>
 inline std::optional<MapGlobeVehicleChase> mapGlobeChaseTransition(
     aowis::physics::Vector center, aowis::physics::Vector previous,
     const MapGlobeVehicleChase &target, double minimum, double seconds,
-    Visible visible, SweepClear sweepClear)
+    Visible visible, SweepClear sweepClear,
+    MapGlobeChaseTransitionResult *outcome = nullptr)
 {
+    using Result = MapGlobeChaseTransitionResult;
+    const auto reject = [outcome](Result reason) -> std::optional<MapGlobeVehicleChase> {
+        if (outcome != nullptr)
+            *outcome = reason;
+        return std::nullopt;
+    };
     using Vector = aowis::physics::Vector;
     constexpr double rad = std::numbers::pi / 180.0;
     const Vector a{previous.x-center.x, previous.y-center.y, previous.z-center.z};
@@ -81,9 +89,10 @@ inline std::optional<MapGlobeVehicleChase> mapGlobeChaseTransition(
     const double r0 = std::hypot(a.x,a.y,a.z);
     const double r1 = std::hypot(b.x,b.y,b.z);
     if (!std::isfinite(r0) || !std::isfinite(r1) || r0 + 1e-6 < minimum ||
-        r1 + 1e-6 < minimum || r0 <= 0.0 || r1 <= 0.0 ||
-        std::hypot(a.x-b.x,a.y-b.y,a.z-b.z) < 0.01)
-        return std::nullopt;
+        r1 + 1e-6 < minimum || r0 <= 0.0 || r1 <= 0.0)
+        return reject(Result::InvalidExterior);
+    if (std::hypot(a.x-b.x,a.y-b.y,a.z-b.z) < 0.01)
+        return reject(Result::Arrived);
     const double h0 = std::atan2(-a.x,a.z) / rad;
     const double e0 = -std::atan2(a.y,std::hypot(a.x,a.z)) / rad;
     const double dt = std::isfinite(seconds) ? std::clamp(seconds,0.0,0.1) : 0.0;
@@ -95,10 +104,16 @@ inline std::optional<MapGlobeVehicleChase> mapGlobeChaseTransition(
     const MapGlobeVehicleChase intermediate{
         {center.x-std::sin(heading*rad)*back,center.y-radius*std::sin(elevation*rad),
          center.z+std::cos(heading*rad)*back},heading,elevation};
-    if (!mapGlobeChaseSegmentOutside(center,previous,intermediate.eye,minimum) ||
-        !visible(previous) || !visible(intermediate.eye) ||
-        !sweepClear(previous,intermediate.eye))
-        return std::nullopt;
+    if (!mapGlobeChaseSegmentOutside(center,previous,intermediate.eye,minimum))
+        return reject(Result::VehicleClearance);
+    if (!visible(previous))
+        return reject(Result::PreviousOccluded);
+    if (!visible(intermediate.eye))
+        return reject(Result::IntermediateOccluded);
+    if (!sweepClear(previous,intermediate.eye))
+        return reject(Result::SweepBlocked);
+    if (outcome != nullptr)
+        *outcome = Result::Animated;
     return intermediate;
 }
 
