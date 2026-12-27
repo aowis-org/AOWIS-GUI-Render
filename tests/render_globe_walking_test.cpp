@@ -124,7 +124,16 @@ int main()
     check(near(driving.chaseRecoveryAngle(40.0, 0.1),40.0), "urgent correction is immediate");
     check(near(driving.chaseRecoveryAngle(0.0, 0.0),30.0), "zero time preserves correction");
     check(near(driving.drivingPitch(),0), "automatic correction preserves requested pitch");
+    driving.holdChaseEmergency(45.0);
+    check(!driving.releaseChaseEmergency(0.1), "emergency orbit retained during brief clearance");
+    driving.holdChaseEmergency(45.0);
+    check(!driving.releaseChaseEmergency(0.1) && !driving.releaseChaseEmergency(0.1),
+          "obstruction restarts clearance timer");
+    check(driving.releaseChaseEmergency(0.1) && near(driving.chaseEmergencyYaw(),0),
+          "sustained clearance releases emergency orbit");
+    driving.holdChaseEmergency(-45.0);
     driving.toggleDrivingCamera();
+    check(near(driving.chaseEmergencyYaw(),0), "camera toggle clears emergency orbit");
     check(near(driving.chaseRecoveryAngle(0.0,0.0),0), "camera toggle clears correction");
     driving.zoomChaseCamera(2);
     check(near(driving.chaseDistanceScale(),1), "cockpit ignores chase zoom");

@@ -76,6 +76,19 @@ double MapGlobeWalking::resolveChaseDistance(double permitted, double seconds)
     return this->chase_actual_distance;
 }
 
+bool MapGlobeWalking::releaseChaseEmergency(double seconds)
+{
+    if (this->chase_emergency_yaw == 0.0)
+        return true;
+    if (std::isfinite(seconds) && seconds > 0.0)
+        this->chase_clear_seconds += std::min(seconds, 0.1);
+    if (this->chase_clear_seconds < 0.25)
+        return false;
+    this->chase_emergency_yaw = 0.0;
+    this->chase_clear_seconds = 0.0;
+    return true;
+}
+
 void MapGlobeWalking::zoomChaseCamera(double steps)
 {
     if (!this->driving_vehicle || this->cockpit_camera || !std::isfinite(steps) || steps == 0.0)

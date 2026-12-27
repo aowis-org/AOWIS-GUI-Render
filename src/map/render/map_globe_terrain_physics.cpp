@@ -146,10 +146,15 @@ bool updateDrivingCamera(const MapGlobeSurfacePreparation &surface,
         }
         // Try other azimuths near overhead before abandoning the exterior view.
         // Keep the requested orbit untouched so normal recovery can resume.
-        if (permitted < minimum)
+        const double previous_offset = walking.chaseEmergencyYaw();
+        const bool normal_clear = permitted >= minimum;
+        const bool retain_emergency = normal_clear && !walking.releaseChaseEmergency(seconds);
+        if (!normal_clear || retain_emergency)
         {
-            for (double offset : {45.0, -45.0, 90.0, -90.0, 135.0, -135.0, 180.0})
+            for (double offset : {previous_offset, 45.0, -45.0, 90.0, -90.0, 135.0, -135.0, 180.0})
             {
+                if (offset == 0.0 || (retain_emergency && offset != previous_offset))
+                    continue;
                 const auto candidate = mapGlobeVehicleChaseCamera(body, *extent,
                     walking.drivingYaw() + offset, neutral - 75.0, walking.chaseDistanceScale());
                 const double available = permittedDistance(candidate);
@@ -161,17 +166,29 @@ bool updateDrivingCamera(const MapGlobeSurfacePreparation &surface,
                 const auto eye = tangent->toEcef({body.center.x + (candidate.eye.x-body.center.x)*scale,
                     body.center.y + (candidate.eye.y-body.center.y)*scale,
                     body.center.z + (candidate.eye.z-body.center.z)*scale});
+                if (!normal_clear || offset != previous_offset)
+                    walking.holdChaseEmergency(offset);
                 walking.setChaseCorrection(0.0);
                 walking.resolveChaseDistance(0.0, seconds);
                 return walking.setDrivingCamera({eye.x,eye.y,eye.z},candidate.heading_deg,candidate.elevation_deg);
             }
-            // No safe exterior orbit: follow the driver seat temporarily.
-            // Do not toggle the user's selected camera mode.
-            const auto fallback = mapGlobeVehicleCockpitCamera(body,bounds,0.0,0.0);
-            const auto eye = tangent->toEcef(fallback.eye);
-            walking.setChaseCorrection(0.0);
-            walking.resolveChaseDistance(0.0, seconds);
-            return walking.setDrivingCamera({eye.x,eye.y,eye.z},fallback.heading_deg,fallback.elevation_deg);
+            if (normal_clear)
+            {
+                // The retained emergency orbit became obstructed. Return to
+                // the already validated normal orbit immediately.
+                walking.holdChaseEmergency(0.0);
+            }
+            else
+            {
+                walking.holdChaseEmergency(0.0);
+                // No safe exterior orbit: follow the driver seat temporarily.
+                // Do not toggle the user's selected camera mode.
+                const auto fallback = mapGlobeVehicleCockpitCamera(body,bounds,0.0,0.0);
+                const auto eye = tangent->toEcef(fallback.eye);
+                walking.setChaseCorrection(0.0);
+                walking.resolveChaseDistance(0.0, seconds);
+                return walking.setDrivingCamera({eye.x,eye.y,eye.z},fallback.heading_deg,fallback.elevation_deg);
+            }
         }
         // Recover only the automatic correction, not the user's mouse input.
         // Every interpolated angle must independently pass the collision query.
