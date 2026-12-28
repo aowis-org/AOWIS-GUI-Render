@@ -796,7 +796,13 @@ void MapBgfxGlobeSurface::releaseRasterHeatmap()
 void MapBgfxGlobeSurface::resolveRasterHeatmap(double opacity, FrameResult *result)
 {
     if (this->raster_dirty)
-        releaseRasterHeatmap();
+    {
+        if (!this->raster_provider)
+            releaseRasterHeatmap();
+        for (RasterCell &cell : this->raster_cells)
+            cell.stale = true;
+        this->raster_dirty = false;
+    }
     for (TileImagery &state : this->window_imagery)
         state.raster_heatmap = BGFX_INVALID_HANDLE;
     if (!this->raster_provider || opacity <= 0.0 || !this->heatmap_gpu.ready())
@@ -805,8 +811,11 @@ void MapBgfxGlobeSurface::resolveRasterHeatmap(double opacity, FrameResult *resu
     ++this->raster_frame;
     constexpr int tile_size = 256;
     constexpr int bakes_per_frame = 16;
+    // Replacing a tile can wait: its former image is still there.
+    constexpr int replacements_per_frame = 4;
     constexpr int retained_tiles = 256;
     int bakes = 0;
+    int replacements = 0;
     const auto &tiles = this->surface_preparation.windowTiles();
     // Protect all currently visible cached tiles before any eviction.
     for (const auto &tile : tiles) {
@@ -820,12 +829,15 @@ void MapBgfxGlobeSurface::resolveRasterHeatmap(double opacity, FrameResult *resu
         if (tile.is_cap) continue;
         const auto key = heatmapTileKey(tile.zoom, tile.tile_x, tile.tile_y);
         auto it = this->raster_cells.find(key);
-        if (it == this->raster_cells.end()) {
-            if (bakes >= bakes_per_frame) {
+        const bool known = it != this->raster_cells.end();
+        if (known && it->stale && replacements >= replacements_per_frame)
+            result->pending = true;
+        else if (!known || it->stale) {
+            if (!known && bakes >= bakes_per_frame) {
                 result->pending = true;
                 continue;
             }
-            ++bakes;
+            ++(known ? replacements : bakes);
             RasterCell cell;
             cell.last_used = this->raster_frame;
             const QImage image = this->raster_provider(tile.zoom, tile.tile_x, tile.tile_y)
@@ -838,6 +850,8 @@ void MapBgfxGlobeSurface::resolveRasterHeatmap(double opacity, FrameResult *resu
                     qWarning() << "Globe raster heatmap texture allocation failed";
             }
             // Cache dry/empty tiles as well, so they do not consume later budgets.
+            if (known && bgfx::isValid(it->texture))
+                bgfx::destroy(it->texture);
             it = this->raster_cells.insert(key, cell);
         }
         it->last_used = this->raster_frame;

@@ -229,6 +229,9 @@ private:
     struct RasterCell {
         bgfx::TextureHandle texture = BGFX_INVALID_HANDLE;
         quint64 last_used = 0;
+        // Of an earlier revision: shown until its replacement is baked, so
+        // that updated content does not make the heatmap blink.
+        bool stale = false;
     };
     RasterTileProvider raster_provider;
     quint64 raster_revision = 0;
