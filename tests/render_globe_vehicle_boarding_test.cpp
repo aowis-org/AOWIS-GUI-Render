@@ -144,7 +144,7 @@ int main()
     const Camera seated{DriverEye.eye,65,-20};
     // Non-nominal landing orientation/height also ends exactly at the
     // real ground camera; the authored corridor itself is shared.
-    const Camera landing{{.08,1.76,2.88},-3,4};
+    const Camera landing{{.08,1.76,2.88},ExitLookBackDegrees-3,4};
     for (double initialDoor : {0.0,1.0,MapGlobeEntranceTimes.back()})
     {
         ExitPath path(seated,landing,initialDoor);
@@ -155,20 +155,39 @@ int main()
         CHECK(near(start.camera.pitch,seated.pitch));
         CHECK(near(start.door_seconds,initialDoor));
         if (initialDoor == 0.0)
-            CHECK(near(path.duration(),5.025));
+            CHECK(near(path.duration(),3.5));
         const auto departure = path.sample(path.descentStart()+.01);
         CHECK(departure.stage == Stage::LeaveSeat);
         CHECK(near(departure.door_seconds,MapGlobeEntranceTimes.back()));
         const auto descent = path.sample(path.descentStart()+1.0);
         CHECK(descent.stage == Stage::Descend);
         CHECK(descent.camera.eye.z > DriverEye.eye.z && descent.camera.pitch < 0);
-        CHECK(near(path.sample(path.closingStart()-.01).door_seconds,MapGlobeEntranceTimes.back()));
-        const auto closing = path.sample(path.closingStart()+.01);
-        CHECK(closing.stage == Stage::ExitClose);
-        CHECK(near(closing.camera.eye,landing.eye));
-        CHECK(closing.door_seconds < MapGlobeEntranceTimes.back());
+        CHECK(near(path.sample(path.duration()-.01).door_seconds,MapGlobeEntranceTimes.back()));
         const auto end = path.sample(path.duration());
-        CHECK(end.stage == Stage::Complete && end.door_seconds == 0.0);
+        CHECK(end.stage == Stage::Complete && !isExitStage(end.stage));
+        CHECK(near(end.door_seconds,MapGlobeEntranceTimes.back()));
+        CHECK(direction(end.camera).z < -.6);
+        CHECK(direction(end.camera).z > -.85);
+
+        // Grounded walking is enabled at this sample. The independent
+        // door motion starts fully open, closes at the scripted rate,
+        // and can still be reversed using the original preview rate.
+        MapGlobeEntranceMotion closure;
+        closure.synchronizeBoarding(end.door_seconds,10.0);
+        closure.setOpen(false,10.0,PlaybackRate);
+        CHECK(closure.moving() && !closure.targetOpen());
+        CHECK(near(closure.positionSeconds(),end.door_seconds));
+        closure.advanceTo(10.0+end.door_seconds/PlaybackRate*.5);
+        CHECK(near(closure.positionSeconds(),end.door_seconds*.5));
+        closure.advanceTo(10.0+end.door_seconds/PlaybackRate+.01);
+        CHECK(!closure.moving() && closure.pose().closed());
+        closure.synchronizeBoarding(end.door_seconds,20.0);
+        closure.setOpen(false,20.0,PlaybackRate);
+        closure.advanceTo(20.5);
+        CHECK(near(closure.positionSeconds(),end.door_seconds-0.5*PlaybackRate));
+        closure.setOpen(true,20.5);
+        closure.advanceTo(20.75);
+        CHECK(near(closure.positionSeconds(),end.door_seconds-0.5*PlaybackRate+.25));
         CHECK(near(end.camera.eye,landing.eye) && near(end.camera.yaw,landing.yaw) &&
             near(end.camera.pitch,landing.pitch));
 
@@ -197,7 +216,7 @@ int main()
 
         // Real reserved ground may settle during the opening. The final
         // sample is then the updated horizontal walking eye, not a cut.
-        const Camera settled{{.075,1.71,2.88},-3.1,3.8};
+        const Camera settled{{.075,1.71,2.88},ExitLookBackDegrees-3.1,3.8};
         path.setLanding(settled);
         CHECK(near(path.sample(path.duration()).camera.eye,settled.eye));
         CHECK(near(direction(path.sample(path.duration()).camera),direction(settled)));

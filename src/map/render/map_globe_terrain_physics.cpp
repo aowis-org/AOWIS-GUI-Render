@@ -143,7 +143,7 @@ std::optional<MapGlobeWalking> exitWalking(const MapGlobePhysicsFrame &frame,
     const auto outward = boardingEye(frame,body,bounds,{MapGlobeBoarding::toModel(body,bounds,feet),0,0});
     if (!outward)
         return std::nullopt;
-    return MapGlobeWalking(lon,lat,height,outward->heading);
+    return MapGlobeWalking(lon,lat,height,outward->heading+MapGlobeBoarding::ExitLookBackDegrees);
 }
 
 // Reserve only a standing capsule with clear space above the terrain.
@@ -1032,7 +1032,7 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advanceBoarding(MapGlobeWalking &wal
         {
             // The final sample already equals the grounded character's
             // eye and heading. Retain the reserved capsule and release
-            // occupancy only after the entrance has finished closing.
+            // occupancy now; Render closes the entrance independently.
             this->impl->check_spawn_height = false;
             this->walking_started = true;
             this->occupied_vehicle_id = 0;

@@ -69,6 +69,7 @@ public:
         this->elapsed = std::clamp(elapsedSeconds,0.0,MapGlobeEntranceTimes.back());
         this->last_time = clockSeconds;
         this->target_open = false;
+        this->playback_rate = 1.0;
     }
     void advanceTo(double seconds)
     {
@@ -76,27 +77,33 @@ public:
         if (this->last_time >= 0.0 && seconds < this->last_time) return;
         if (this->last_time >= 0.0)
         {
-            const double dt = seconds-this->last_time;
+            const double dt = (seconds-this->last_time)*this->playback_rate;
             this->elapsed = std::clamp(this->elapsed + (this->target_open ? dt : -dt),
                 0.0, MapGlobeEntranceTimes.back());
         }
         this->last_time = seconds;
     }
-    void setOpen(bool open, double seconds)
+    // Manual preview and reversals default to their original rate.
+    // The automatic exit close can retain the faster scripted rate.
+    void setOpen(bool open, double seconds, double playbackRate = 1.0)
     {
+        if (!std::isfinite(playbackRate) || playbackRate <= 0.0) return;
         advanceTo(seconds);
         this->target_open = open;
+        this->playback_rate = playbackRate;
     }
     void reset()
     {
         this->elapsed = 0.0;
         this->last_time = -1.0;
         this->target_open = false;
+        this->playback_rate = 1.0;
     }
 private:
     double elapsed = 0.0;
     double last_time = -1.0;
     bool target_open = false;
+    double playback_rate = 1.0;
 };
 
 // Geometry is baked into ENU coordinates (right, forward, up) during

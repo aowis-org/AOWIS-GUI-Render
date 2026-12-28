@@ -295,11 +295,14 @@ and the entire walking capsule clear. Physics reserves a real
 character at that position, keeps the selected vehicle occupied
 and parked, and opens the entrance fully before leaving the seat.
 The eye travels down the same C2-continuous corridor in reverse,
-looking toward the doorway and down the treads. The closing phase
-holds the actual reserved character's eye and outward horizontal
-heading. When closure is complete, occupancy is released and normal
-walking resumes with no capsule teleport or camera cut. The nominal
-closed-door exit takes 5.025 seconds. From the exterior chase view
+looking toward the doorway and down the treads, then turning smoothly
+to a horizontal heading diagonally toward the SHERP (135 degrees from
+its forward direction). As soon as the eye reaches the reserved
+grounded character, occupancy is released and walking resumes with no
+capsule teleport or camera cut. The nominal closed-door exit takes
+3.5 seconds until control returns. The fully open entrance then closes
+independently over another 1.525 seconds at the scripted 2x rate,
+without blocking walking or looking. From the exterior chase view
 there is an explicit cut into the cockpit before the sequence starts.
 
 Enter cancels while exiting, removing the reserved capsule and
@@ -316,9 +319,10 @@ have articulated collision shapes. The standalone
 `aowis-render-globe-vehicle-boarding` test covers the front-sector
 classification, body-space transforms, camera continuity, door timing,
 preview handoff and endpoint, and the reversible exit corridor,
-opening/closing order and exact landing handoff. The terrain physics
-integration regression exercises exit cancellation, retry and release
-of the grounded character.
+opening/departure order, exact landing handoff and independent closure.
+The terrain physics integration regression exercises exit cancellation,
+retry, final heading and immediate walking after release of the grounded
+character.
 
 ### SHERP terrain shadows
 

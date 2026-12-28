@@ -629,7 +629,6 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
             case Stage::Climb: detail = tr("Climbing into cabin"); break;
             case Stage::Seat: detail = tr("Taking the driver's seat"); break;
             case Stage::Close:
-            case Stage::ExitClose:
             case Stage::Complete: detail = tr("Closing entrance"); break;
             }
         }

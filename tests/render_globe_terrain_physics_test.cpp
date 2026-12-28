@@ -329,21 +329,23 @@ int main()
     CHECK(physics.drivingVehicle() && driver.drivingVehicle() && !driver.boardingVehicle());
     CHECK(!physics.boardingSample());
     CHECK(physics.toggleDriving(surface,driver,bounds,true,vehicles));
-    bool descending = false, closing = false;
-    for (int i=0;i<360 && driver.boardingVehicle();++i)
+    bool descending = false;
+    int exit_ticks = 0;
+    for (;exit_ticks<240 && driver.boardingVehicle();++exit_ticks)
     {
         const auto current = physics.boardingSample();
         CHECK(current && physics.drivingVehicle());
         descending = descending || current->stage == MapGlobeBoarding::Stage::Descend;
-        closing = closing || current->stage == MapGlobeBoarding::Stage::ExitClose;
+        if (current->stage == MapGlobeBoarding::Stage::Descend)
+            CHECK(current->door_seconds == MapGlobeEntranceTimes.back());
         const auto previous_eye = driver.eyePose().eye;
         CHECK(physics.advanceWalking(surface,driver,0,0,1.0/60.0,false) == Step::Moved);
         if (!driver.boardingVehicle())
             CHECK(distance(previous_eye,driver.eyePose().eye) < .02);
         physics.captureVehicleStates(vehicles);
     }
-    CHECK(descending && closing && !driver.boardingVehicle() && !physics.drivingVehicle());
-    CHECK(!physics.takeBoardingInterrupted() && !driver.drivingVehicle());
+    CHECK(descending && exit_ticks <= 211 && !driver.boardingVehicle() && !physics.drivingVehicle());
+    CHECK(!physics.takeBoardingInterrupted() && !driver.drivingVehicle() && !physics.boardingSample());
     const auto exited = driver.feetPosition();
     CHECK(vehicles[0].physical_state);
     const auto exit_local = MapGlobeBoarding::toModel(*vehicles[0].physical_state,bounds,
@@ -351,6 +353,14 @@ int main()
     CHECK(std::abs(exit_local.x-MapGlobeBoarding::EntranceX)<.5
           && std::abs(exit_local.z-MapGlobeBoarding::StagingForward)<.5);
     CHECK(std::abs(driver.groundHeightM()) < .2);
+    const QVector3D look = driver.eyePose().orientation.rotatedVector(QVector3D(0,0,-1));
+    const double facing = MapGlobeBoarding::dot({look.x(),look.y(),look.z()},vehicles[0].physical_state->axisZ);
+    CHECK(facing > .55 && facing < .86);
+    // Immediately after the landing, walk away from the partly faced
+    // vehicle without waiting for the independent entrance closure.
+    for (int i=0;i<6;++i)
+        CHECK(physics.advanceWalking(surface,driver,0,-1,1.0/60.0,false) != Step::Waiting);
+    CHECK(distance(exited,driver.feetPosition()) > .05);
     // Compatibility for non-articulated assets still provides the
     // existing instant entry and safe side dismount.
     CHECK(physics.toggleDriving(surface,driver,bounds));

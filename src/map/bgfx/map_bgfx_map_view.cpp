@@ -937,10 +937,18 @@ MapGlobeWalkingStep MapBgfxMapView::advanceWalkingPhysics(
             vehicle.entrance.synchronizeBoarding(boarding->door_seconds,now);
         else if (boardingBefore != 0 && vehicle.id == boardingBefore)
         {
-            // Successful entry OR exit changes occupancy; cancellation
-            // keeps it and closes smoothly from the interrupted pose.
-            if (walking.drivingVehicle() != drivingBefore) vehicle.entrance.reset();
-            else vehicle.entrance.setOpen(false,now);
+            // An exit hands control back while the fully open entrance
+            // closes independently on its own clock. Successful entry
+            // is already closed; cancellation retains the last pose.
+            if (drivingBefore && !walking.drivingVehicle())
+            {
+                vehicle.entrance.synchronizeBoarding(MapGlobeEntranceTimes.back(),now);
+                vehicle.entrance.setOpen(false,now,MapGlobeBoarding::PlaybackRate);
+            }
+            else if (!drivingBefore && walking.drivingVehicle())
+                vehicle.entrance.reset();
+            else
+                vehicle.entrance.setOpen(false,now);
         }
     }
     if (this->terrain_physics.takeBoardingInterrupted())
