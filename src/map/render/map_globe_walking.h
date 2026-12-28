@@ -39,6 +39,14 @@ public:
     bool setFeetPosition(const GeoWgs84Ellipsoid::EcefPositionD &feet);
     GeoWgs84Ellipsoid::EcefPositionD feetPosition() const;
 
+    // During front boarding the visual head is independent of the still
+    // grounded character. The physics session owns this transient override.
+    bool boardingVehicle() const { return this->boarding_pose.has_value(); }
+    void beginBoardingCamera() { if (!this->driving_vehicle && !this->boarding_pose) this->boarding_pose = eyePose(); }
+    bool setBoardingCamera(const GeoWgs84Ellipsoid::EcefPositionD &eye,
+        double heading_deg, double elevation_deg);
+    void clearBoardingCamera() { this->boarding_pose.reset(); }
+
     // During driving the state describes the vehicle camera, not a physical
     // character capsule. The renderer is authoritative for camera heading
     // and position; exiting installs a fresh ordinary walking state.
@@ -84,7 +92,7 @@ public:
         this->chase_clear_seconds = 0.0;
         clearChaseTransition();
     }
-    void requestJump() { if (!this->driving_vehicle) this->jump_requested = true; }
+    void requestJump() { if (!this->driving_vehicle && !this->boarding_pose) this->jump_requested = true; }
     bool takeJumpRequest() { const bool requested = this->jump_requested; this->jump_requested = false; return requested; }
     bool drivingVehicle() const { return this->driving_vehicle; }
 
@@ -97,6 +105,7 @@ private:
     double heading_deg;
     double elevation_deg = 0.0;
     bool jump_requested = false;
+    std::optional<MapGlobeEyePose> boarding_pose;
     bool driving_vehicle = false;
     bool cockpit_camera = false;
     double driving_yaw = 0.0;

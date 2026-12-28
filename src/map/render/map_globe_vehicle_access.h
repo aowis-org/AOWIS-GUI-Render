@@ -1,7 +1,7 @@
 #ifndef MAP_GLOBE_VEHICLE_ACCESS_H
 #define MAP_GLOBE_VEHICLE_ACCESS_H
 
-#include "map/render/map_globe_vehicle_collision.h"
+#include "map/render/map_globe_vehicle_boarding.h"
 #include "map/render/map_globe_chase_diagnostics.h"
 
 // Coordinates are in the local tangent/physics frame with X east, Y up,
@@ -144,7 +144,8 @@ inline MapGlobeVehicleChase mapGlobeVehicleCockpitCamera(
     double yaw, double pitch)
 {
     const auto origin = mapGlobeVehicleModelOrigin(state, bounds);
-    constexpr double right = -0.36, up = 2.03, front = 0.71;
+    constexpr auto eye = MapGlobeBoarding::DriverEye.eye;
+    constexpr double right = eye.x, up = eye.y, front = eye.z;
     const double y = yaw * std::numbers::pi / 180.0;
     const double p = pitch * std::numbers::pi / 180.0;
     const double x = std::sin(y) * std::cos(p);

@@ -3,7 +3,7 @@
 
 #include "map/render/map_globe_walking.h"
 #include "map/render/map_globe_chase_diagnostics.h"
-#include "map/render/map_globe_vehicle_collision.h"
+#include "map/render/map_globe_vehicle_boarding.h"
 
 #include <cstddef>
 #include <memory>
@@ -50,7 +50,21 @@ public:
     // Toggle the driver's seat at the closest stopped vehicle within reach.
     // On exit select a clear ground point beside the stopped chassis.
     bool toggleDriving(const MapGlobeSurfacePreparation &surface, MapGlobeWalking &walking,
-                       const MapGlobeVehicleBounds &bounds);
+                       const MapGlobeVehicleBounds &bounds,
+                       bool entranceAvailable = false,
+                       std::span<const MapGlobeVehiclePlacement> placements = {});
+    std::uint64_t boardingVehicleId() const { return this->boarding ? this->boarding->id : 0; }
+    std::optional<MapGlobeBoarding::Sample> boardingSample() const
+    {
+        if (!this->boarding) return std::nullopt;
+        return this->boarding->path.sample(this->boarding->elapsed);
+    }
+    bool takeBoardingInterrupted()
+    {
+        const bool interrupted = this->boarding_interrupted;
+        this->boarding_interrupted = false;
+        return interrupted;
+    }
     std::uint64_t occupiedVehicleId() const { return this->occupied_vehicle_id; }
     bool drivingVehicle() const { return this->occupied_vehicle_id != 0; }
     void clearVehicleColliders();
@@ -63,6 +77,18 @@ public:
     const MapGlobeChaseDiagnostics &chaseDiagnostics() const { return this->chase_diagnostics; }
 
 private:
+    struct BoardingSession
+    {
+        std::uint64_t id;
+        MapGlobeVehicleBounds bounds;
+        MapGlobeBoarding::Path path;
+        aowis::physics::BodyState initial_ecef;
+        double elapsed = 0.0;
+    };
+    void cancelBoarding(MapGlobeWalking &walking, bool interrupted);
+    MapGlobeWalkingStep advanceBoarding(MapGlobeWalking &walking, double seconds);
+    std::optional<BoardingSession> boarding;
+    bool boarding_interrupted = false;
     struct Impl;
     std::unique_ptr<Impl> impl;
     bool initialization_failed = false;

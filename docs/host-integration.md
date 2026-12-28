@@ -236,7 +236,7 @@ Escape still returns directly to orbit. No driver state is persisted. Coverage i
 spawn HUD park all vehicles; recreated bodies also start parked. A
 rejected input is not queued for a later body.
 
-### SHERP articulated front entrance (visual inspection)
+### SHERP articulated front entrance and boarding
 
 The host-provided closed GLB can optionally contain eight named front
 entrance parts: the upper windscreen, lower hatch, nested folding ladder
@@ -262,13 +262,31 @@ Closed physics bounds and wheel/mudguard collision proxies are untouched.
 During walking, the desktop GUI Tab menu offers key 2 to inspect the
 nearest stopped upright SHERP within 2 m of its approximate closed
 bounds. The menu closes on success; repeat to close or reverse. This is
-a visual-only preview; no entrance collision, player climb, actor
-animation, or boarding/exit changes are active yet. Existing instant
-boarding closes the preview; leaving walking resets it. A moving vehicle
-will close its preview. The new `aowis-render-globe-vehicle-entrance`
-geometry test exercises the signed sweep, timeline, nested pivots and
-struts, and the vehicle GPU mock tests cover submission of the
-articulated pose and its shadow.
+a visual-only preview. Moving vehicles close their previews;
+leaving walking resets the rig. The entrance geometry test exercises the
+signed sweep, timeline, nested pivots and struts, and GPU mock tests
+cover submission of the articulated pose and silhouette.
+
+Enter near the stopped vehicle in its front approach sector starts
+first-person boarding when the articulated rig is available. The physics
+session reserves the grounded character, brakes the chassis, aligns the
+camera to the ladder, opens the rig from its current pose, climbs while
+ducking below the raised windshield, and turns into the driver's seat.
+Closing starts once the camera passes the sill. Only after the closure
+finishes is the character removed and cockpit driving enabled. The
+complete sequence takes about ten seconds from a closed door. Input is
+locked except Enter to cancel (restoring the reserved ground camera),
+or Escape to leave walking. Terrain and other vehicles are checked with
+a swept head sphere; movement or excessive roll of the selected body
+interrupts entry. Missing terrain coverage pauses the path. Side/rear
+entry and exit retain their original immediate behavior.
+
+The authored path is visually aligned to the SHERP asset; it is not an
+animated full-body character, and the moving entrance parts do not yet
+have articulated collision shapes. The standalone
+`aowis-render-globe-vehicle-boarding` test covers the front-sector
+classification, body-space transforms, camera continuity, door timing,
+preview handoff and endpoint.
 
 ### SHERP terrain shadows
 

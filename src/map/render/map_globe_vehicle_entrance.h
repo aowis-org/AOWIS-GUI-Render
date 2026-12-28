@@ -60,6 +60,16 @@ public:
                                  : this->elapsed > 0.0;
     }
     MapGlobeEntrancePose pose() const { return mapGlobeEntrancePose(this->elapsed); }
+    double positionSeconds() const { return this->elapsed; }
+    // Scripted boarding owns the timeline. On cancellation the normal
+    // preview clock can close from exactly the last published pose.
+    void synchronizeBoarding(double elapsedSeconds, double clockSeconds)
+    {
+        if (!std::isfinite(elapsedSeconds) || !std::isfinite(clockSeconds)) return;
+        this->elapsed = std::clamp(elapsedSeconds,0.0,MapGlobeEntranceTimes.back());
+        this->last_time = clockSeconds;
+        this->target_open = false;
+    }
     void advanceTo(double seconds)
     {
         if (!std::isfinite(seconds) || seconds < 0.0) return;

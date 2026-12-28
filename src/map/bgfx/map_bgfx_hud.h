@@ -1,6 +1,8 @@
 #ifndef MAP_BGFX_HUD_H
 #define MAP_BGFX_HUD_H
 
+#include "map/render/map_globe_vehicle_boarding.h"
+
 #include "map/bgfx/map_bgfx_2d_projection.h"
 #include "map/bgfx/map_bgfx_hud_canvas.h"
 #include "map/bgfx/map_bgfx_hud_text_cache.h"
@@ -289,6 +291,7 @@ public:
             this->vehicle_interaction_failed = false;
     }
     void setDrivingActive(bool active) { this->driving_active = active; }
+    void setBoardingStage(std::optional<MapGlobeBoarding::Stage> stage) { this->boarding_stage = stage; }
     void setVehicleInteractionFailed(bool failed) { this->vehicle_interaction_failed = failed; }
     // Globe controls and their state (call per frame while the globe is
     // shown; visible=false hides them).
@@ -627,6 +630,7 @@ private:
     bool vehicle_entrance_preview_failed = false;
     bool walking_active = false;
     bool driving_active = false;
+    std::optional<MapGlobeBoarding::Stage> boarding_stage;
     bool vehicle_interaction_failed = false;
     // Derived afresh from FrameInputs for every draw; never persisted as a user setting.
     bool right_to_left = false;

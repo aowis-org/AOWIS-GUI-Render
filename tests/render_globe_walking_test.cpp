@@ -103,6 +103,28 @@ int main()
     check(!simulated.setFeetPosition({std::numeric_limits<double>::quiet_NaN(), 0, 0}),
           "nonfinite physics pose rejected");
 
+    MapGlobeWalking boarding = origin;
+    const auto reserved_feet = boarding.feetPosition();
+    const auto boarding_eye = GeoWgs84Ellipsoid::geodeticToEcefD(8.002,50.003,407.0);
+    boarding.beginBoardingCamera();
+    check(boarding.boardingVehicle() && !boarding.drivingVehicle(), "boarding reserves the walking capsule");
+    check(boarding.setBoardingCamera(boarding_eye,90,-25), "publish a separate boarding camera");
+    check(GeoWgs84Ellipsoid::ecefToGeodetic(boarding.eyePose().eye,&longitude,&latitude,&height)
+          && near(height,407.0), "boarding camera follows the authored eye");
+    const auto feet_during = boarding.feetPosition();
+    check(std::hypot(feet_during.x-reserved_feet.x,feet_during.y-reserved_feet.y,feet_during.z-reserved_feet.z)<1e-6,
+          "path does not teleport the capsule");
+    check(!boarding.move(0,1,1,false) && !boarding.look(5,5), "boarding consumes movement and look");
+    boarding.clearBoardingCamera();
+    check(!boarding.boardingVehicle() && !boarding.drivingVehicle(), "cancel returns to ground camera");
+    const auto restored = boarding.eyePose().eye;
+    const auto original_eye = origin.eyePose().eye;
+    check(std::hypot(restored.x-original_eye.x,restored.y-original_eye.y,restored.z-original_eye.z)<1e-6,
+          "cancel restores the original eye");
+    boarding.beginBoardingCamera();
+    check(boarding.setDrivingCamera(boarding_eye,90,-25) && boarding.drivingVehicle() && !boarding.boardingVehicle(),
+          "seat handoff clears the boarding camera");
+
     MapGlobeWalking driving = origin;
     const auto chase_eye = GeoWgs84Ellipsoid::geodeticToEcefD(8.002,50.003,407.0);
     check(driving.setDrivingCamera(chase_eye,90,-25), "install chase camera");
