@@ -24,10 +24,9 @@ const bgfx::Memory *copied(const std::vector<Element> &elements)
     return bgfx::copy(elements.data(), std::uint32_t(elements.size() * sizeof(Element)));
 }
 
-std::array<float, 4> rgba(std::uint32_t argb)
+float channel(std::uint32_t argb, int shift)
 {
-    return {float((argb >> 16) & 0xffu) / 255.0f, float((argb >> 8) & 0xffu) / 255.0f,
-            float(argb & 0xffu) / 255.0f, float((argb >> 24) & 0xffu) / 255.0f};
+    return float((argb >> shift) & 0xffu) / 255.0f;
 }
 }
 
@@ -182,29 +181,30 @@ void MapBgfxTerrainLinesGpu::drawGlobe(const Screen &screen, const MapBgfxTerrai
 void MapBgfxTerrainLinesGpu::submit(const Screen &screen, const Drawing &drawing,
                                     const MapBgfxTerrainLineStyle &style,
                                     const std::array<float, 16> &view_projection,
-                                    const std::array<float, 4> &eye, const std::array<float, 4> &origin,
+                                    const float (&eye)[4], const float (&origin)[4],
                                     bool on_globe)
 {
     if (!ready() || !bgfx::isValid(drawing.vertices) || !bgfx::isValid(drawing.indices)
         || !(style.width_scale > 0.0))
         return;
-    const std::array<float, 4> viewport = {
+    const float viewport[4] = {
         float(std::max(1.0, screen.width)), float(std::max(1.0, screen.height)),
         float(1.0 / (screen.device_pixel_ratio > 0.0 ? screen.device_pixel_ratio : 1.0)), on_globe ? 1.0f : 0.0f};
     // All edges first, so that none crosses a line where lines meet.
     for (const bool edges : {true, false})
     {
-        const std::array<float, 4> color = rgba(edges ? style.edge_color : style.color);
+        const std::uint32_t argb = edges ? style.edge_color : style.color;
+        const float color[4] = {channel(argb, 16), channel(argb, 8), channel(argb, 0), channel(argb, 24)};
         if (!(color[3] > 0.0f) || (edges && !(style.edge_width > 0.0)))
             continue;
-        const std::array<float, 4> widths = {float(style.width_scale), edges ? float(style.edge_width) : 0.0f,
-                                             edges ? 1.0f : 0.0f, 0.0f};
+        const float widths[4] = {float(style.width_scale), edges ? float(style.edge_width) : 0.0f,
+                                 edges ? 1.0f : 0.0f, 0.0f};
         bgfx::setUniform(this->view_projection_uniform, view_projection.data());
-        bgfx::setUniform(this->viewport_uniform, viewport.data());
-        bgfx::setUniform(this->style_uniform, widths.data());
-        bgfx::setUniform(this->color_uniform, color.data());
-        bgfx::setUniform(this->eye_uniform, eye.data());
-        bgfx::setUniform(this->origin_uniform, origin.data());
+        bgfx::setUniform(this->viewport_uniform, viewport);
+        bgfx::setUniform(this->style_uniform, widths);
+        bgfx::setUniform(this->color_uniform, color);
+        bgfx::setUniform(this->eye_uniform, eye);
+        bgfx::setUniform(this->origin_uniform, origin);
         bgfx::setVertexBuffer(0, drawing.vertices);
         bgfx::setIndexBuffer(drawing.indices, 0, drawing.index_count);
         bgfx::setState(LineState);

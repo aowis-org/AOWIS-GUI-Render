@@ -68,8 +68,8 @@ private:
     bool upload(Drawing *drawing);
     static void discard(Drawing *drawing);
     void submit(const Screen &screen, const Drawing &drawing, const MapBgfxTerrainLineStyle &style,
-                const std::array<float, 16> &view_projection, const std::array<float, 4> &eye,
-                const std::array<float, 4> &origin, bool on_globe);
+                const std::array<float, 16> &view_projection, const float (&eye)[4],
+                const float (&origin)[4], bool on_globe);
 
     bgfx::VertexLayout layout;
     bgfx::ProgramHandle program = BGFX_INVALID_HANDLE;
