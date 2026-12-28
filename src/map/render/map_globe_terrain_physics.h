@@ -7,6 +7,7 @@
 
 #include <cstddef>
 #include <memory>
+#include <variant>
 
 class MapGlobeSurfacePreparation;
 struct MapGlobeEyePose;
@@ -48,7 +49,7 @@ public:
     bool setVehicleDriveInput(std::uint64_t id, aowis::physics::VehicleDriveInput input);
     void parkVehicles();
     // Toggle the driver's seat at the closest stopped vehicle within reach.
-    // On exit select a clear ground point beside the stopped chassis.
+    // On exit reserve a safe front landing (legacy side exit for static rigs).
     bool toggleDriving(const MapGlobeSurfacePreparation &surface, MapGlobeWalking &walking,
                        const MapGlobeVehicleBounds &bounds,
                        bool entranceAvailable = false,
@@ -57,7 +58,7 @@ public:
     std::optional<MapGlobeBoarding::Sample> boardingSample() const
     {
         if (!this->boarding) return std::nullopt;
-        return this->boarding->path.sample(this->boarding->elapsed);
+        return this->boarding->sample();
     }
     bool takeBoardingInterrupted()
     {
@@ -81,9 +82,19 @@ private:
     {
         std::uint64_t id;
         MapGlobeVehicleBounds bounds;
-        MapGlobeBoarding::Path path;
+        std::variant<MapGlobeBoarding::Path, MapGlobeBoarding::ExitPath> path;
         aowis::physics::BodyState initial_ecef;
         double elapsed = 0.0;
+        aowis::physics::Vector reserved_feet_ecef{};
+        bool exiting() const { return std::holds_alternative<MapGlobeBoarding::ExitPath>(this->path); }
+        double duration() const
+        {
+            return std::visit([](const auto &p) { return p.duration(); },this->path);
+        }
+        MapGlobeBoarding::Sample sample() const
+        {
+            return std::visit([this](const auto &p) { return p.sample(this->elapsed); },this->path);
+        }
     };
     void cancelBoarding(MapGlobeWalking &walking, bool interrupted);
     MapGlobeWalkingStep advanceBoarding(MapGlobeWalking &walking, double seconds);

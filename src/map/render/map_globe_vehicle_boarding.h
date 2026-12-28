@@ -140,7 +140,12 @@ inline constexpr double TurnStartSeconds = 2.34;
 // Shared endpoint/occupied cockpit eye. Match COCKPIT_EYE in the GUI
 // SHERP generator (Blender coordinates are X, -forward, up).
 inline constexpr Camera DriverEye{{-.36,1.87,.98},0.0,0.0};
-enum class Stage { Align, Open, Climb, Seat, Close, Complete };
+enum class Stage { Align, Open, Climb, Seat, Close, ExitOpen, LeaveSeat, Descend, ExitClose, Complete };
+inline bool isExitStage(Stage stage)
+{
+    return stage == Stage::ExitOpen || stage == Stage::LeaveSeat ||
+        stage == Stage::Descend || stage == Stage::ExitClose;
+}
 
 struct Sample
 {
@@ -148,6 +153,32 @@ struct Sample
     double door_seconds = 0;
     Stage stage = Stage::Align;
 };
+
+// Share the proven head-clearance corridor in both directions. The
+// exit has its own look direction, but no second set of spatial knots.
+inline constexpr std::array<double,9> ClimbTimes{0,.46,.95,1.42,1.89,2.34,2.80,3.30,SeatSeconds};
+inline std::array<Vector,9> climbEyes(Vector stagingEye)
+{
+    return {{stagingEye, {.05,1.70,2.57}, {.05,1.83,2.38},
+        {.05,1.92,2.16}, {.05,1.91,1.90}, {.05,1.91,1.52},
+        {.05,1.94,1.24}, {-.20,1.94,1.12}, DriverEye.eye}};
+}
+inline Vector climbEyeAt(Vector stagingEye,double seconds)
+{
+    if (seconds <= 0.0) return stagingEye;
+    if (seconds >= SeatSeconds) return DriverEye.eye;
+    const auto eyes = climbEyes(stagingEye);
+    for (std::size_t i=1;i<ClimbTimes.size();++i)
+        if (seconds < ClimbTimes[i])
+        {
+            const double t = (seconds-ClimbTimes[i-1])/(ClimbTimes[i]-ClimbTimes[i-1]);
+            const auto curve = [&](auto value) { return throughKeyframes(ClimbTimes,value,i,t); };
+            return {curve([&](std::size_t k) { return eyes[k].x; }),
+                    curve([&](std::size_t k) { return eyes[k].y; }),
+                    curve([&](std::size_t k) { return eyes[k].z; })};
+        }
+    return DriverEye.eye;
+}
 
 // One authored FPS head trajectory. The path intentionally crouches
 // under the raised windshield, rather than adding a standing eye height
@@ -177,29 +208,22 @@ public:
         if (seconds < climbStart())
             return {this->staging,this->initial_door+(seconds-alignEnd())*PlaybackRate,Stage::Open};
         const double climb = (seconds-climbStart())*PlaybackRate;
-        const std::array<double,9> times{0,.46,.95,1.42,1.89,2.34,2.80,3.30,SeatSeconds};
-        const std::array<Vector,9> eyes{{
-            this->staging.eye, {.05,1.70,2.57}, {.05,1.83,2.38},
-            {.05,1.92,2.16}, {.05,1.91,1.90},
-            {.05,1.91,1.52}, {.05,1.94,1.24},
-            {-.20,1.94,1.12}, DriverEye.eye}};
         const std::array<double,9> pitches{this->staging.pitch,-33,-24,-13,-5,-4,-9,-6,DriverEye.pitch};
         Camera camera = DriverEye;
-        for (std::size_t i=1;i<times.size();++i)
-            if (climb < times[i])
-            {
-                const double t = (climb-times[i-1])/(times[i]-times[i-1]);
-                const auto curve = [&](auto value) { return throughKeyframes(times,value,i,t); };
-                camera.eye = {curve([&](std::size_t k) { return eyes[k].x; }),
-                              curve([&](std::size_t k) { return eyes[k].y; }),
-                              curve([&](std::size_t k) { return eyes[k].z; })};
-                // One smooth half-turn into the seat, independent of
-                // the camera position knots. Begin near the doorway,
-                // using an unwrapped angle through 360 degrees.
-                camera.yaw = 180.0+180.0*smooth((climb-TurnStartSeconds)/(SeatSeconds-TurnStartSeconds));
-                camera.pitch = curve([&](std::size_t k) { return pitches[k]; });
-                break;
-            }
+        if (climb < SeatSeconds)
+        {
+            camera.eye = climbEyeAt(this->staging.eye,climb);
+            // One smooth half-turn into the seat, independent of the
+            // positions. Begin near the doorway.
+            camera.yaw = 180.0+180.0*smooth((climb-TurnStartSeconds)/(SeatSeconds-TurnStartSeconds));
+            for (std::size_t i=1;i<ClimbTimes.size();++i)
+                if (climb < ClimbTimes[i])
+                {
+                    const double t = (climb-ClimbTimes[i-1])/(ClimbTimes[i]-ClimbTimes[i-1]);
+                    camera.pitch = throughKeyframes(ClimbTimes,[&](std::size_t k) { return pitches[k]; },i,t);
+                    break;
+                }
+        }
         const double door = std::clamp(MapGlobeEntranceTimes.back()-
             std::max(0.0,seconds-closingStart())*PlaybackRate,0.0,MapGlobeEntranceTimes.back());
         const Stage stage = climb < ClearEntranceSeconds ? Stage::Climb
@@ -211,6 +235,58 @@ private:
     Camera staging;
     double initial_door;
     double align_seconds;
+};
+// Exit from either driving camera. The exterior camera is switched to
+// the seat by the host; a cockpit look offset eases back to neutral while
+// the entrance deploys. The camera travels forward down the same corridor
+// and is level, facing outwards, at the reserved walking destination.
+class ExitPath
+{
+public:
+    ExitPath(Camera initial,Camera landing,double initialDoorSeconds)
+        : initial(initial), landing(landing),
+          initial_door(std::clamp(initialDoorSeconds,0.0,MapGlobeEntranceTimes.back()))
+    {
+    }
+    void setLanding(Camera landing) { this->landing = landing; }
+    double descentStart() const
+    {
+        return std::max(.35,(MapGlobeEntranceTimes.back()-this->initial_door)/PlaybackRate);
+    }
+    double closingStart() const { return descentStart()+SeatSeconds/PlaybackRate; }
+    double duration() const { return closingStart()+MapGlobeEntranceTimes.back()/PlaybackRate; }
+    Sample sample(double seconds) const
+    {
+        if (!std::isfinite(seconds)) seconds = 0.0;
+        seconds = std::clamp(seconds,0.0,duration());
+        if (seconds >= duration()) return {this->landing,0.0,Stage::Complete};
+        if (seconds < descentStart())
+            return {blend(this->initial,DriverEye,seconds/descentStart()),
+                std::min(MapGlobeEntranceTimes.back(),this->initial_door+seconds*PlaybackRate),
+                Stage::ExitOpen};
+        if (seconds < closingStart())
+        {
+            const double elapsed = (seconds-descentStart())*PlaybackRate;
+            // Look to the centre of the vehicle as we leave the seat,
+            // then down towards the treads. Ease to the actual world's
+            // horizontal walking orientation during the final step.
+            const double turn = smooth(elapsed/.65)*(1.0-smooth((elapsed-.65)/1.15));
+            const double level = smooth((elapsed-2.65)/(SeatSeconds-2.65));
+            const double down = smooth(elapsed/1.35)*(1.0-level);
+            const Camera camera{climbEyeAt(this->landing.eye,SeatSeconds-elapsed),
+                25.0*turn+this->landing.yaw*level,-28.0*down+this->landing.pitch*level};
+            return {camera,MapGlobeEntranceTimes.back(),
+                elapsed < SeatSeconds-ClearEntranceSeconds ? Stage::LeaveSeat : Stage::Descend};
+        }
+        // The entire door sweep stays outside the player, who is now
+        // standing at the reserved landing. Release input after closing.
+        return {this->landing,std::clamp(MapGlobeEntranceTimes.back()-
+            (seconds-closingStart())*PlaybackRate,0.0,MapGlobeEntranceTimes.back()),Stage::ExitClose};
+    }
+private:
+    Camera initial;
+    Camera landing;
+    double initial_door;
 };
 } // namespace MapGlobeBoarding
 

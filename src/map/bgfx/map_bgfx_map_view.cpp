@@ -919,6 +919,14 @@ MapGlobeWalkingStep MapBgfxMapView::advanceWalkingPhysics(
     }
     const bool camera_mode_changed = previous_cockpit != walking.cockpitCamera();
     const std::uint64_t boardingBefore = this->terrain_physics.boardingVehicleId();
+    const bool drivingBefore = walking.drivingVehicle();
+    if (drivingBefore && boardingBefore == 0)
+        for (const MapGlobeVehiclePlacement &vehicle : this->vehicles)
+            if (vehicle.id == this->terrain_physics.occupiedVehicleId() && vehicle.entrance.moving())
+            {
+                right = forward = 0.0;
+                break;
+            }
     const MapGlobeWalkingStep step = this->terrain_physics.advanceWalking(this->globe_surface->preparation(),
         walking, right, forward, seconds, running);
     const auto boarding = this->terrain_physics.boardingSample();
@@ -929,7 +937,9 @@ MapGlobeWalkingStep MapBgfxMapView::advanceWalkingPhysics(
             vehicle.entrance.synchronizeBoarding(boarding->door_seconds,now);
         else if (boardingBefore != 0 && vehicle.id == boardingBefore)
         {
-            if (walking.drivingVehicle()) vehicle.entrance.reset();
+            // Successful entry OR exit changes occupancy; cancellation
+            // keeps it and closes smoothly from the interrupted pose.
+            if (walking.drivingVehicle() != drivingBefore) vehicle.entrance.reset();
             else vehicle.entrance.setOpen(false,now);
         }
     }
@@ -1896,7 +1906,7 @@ bool MapBgfxMapView::handleHudKeyPress(QKeyEvent *event)
         }
         if (event && event->key() == Qt::Key_C && this->terrain_physics.drivingVehicle())
         {
-            if (!event->isAutoRepeat())
+            if (!event->isAutoRepeat() && this->terrain_physics.boardingVehicleId() == 0)
                 this->vehicle_camera_toggle_pending = !this->vehicle_camera_toggle_pending;
             return true;
         }
@@ -2208,8 +2218,7 @@ void MapBgfxMapView::renderGlobe(const QSizeF &logical, bool camera_moving)
             vehicle_resources = this->globe_network.vehicleDrawResources();
             vehicle_poses.reserve(std::size_t(this->vehicles.size()));
             const double now = double(this->hud_clock.elapsed()) / 1000.0;
-            const bool walking = this->map_model->globeEyePose() && this->map_model->globeEyePose()->ground_walk
-                && !this->terrain_physics.drivingVehicle();
+            const bool walking = this->map_model->globeEyePose() && this->map_model->globeEyePose()->ground_walk;
             const auto boarding = this->terrain_physics.boardingSample();
             for (MapGlobeVehiclePlacement &vehicle : this->vehicles)
             {
@@ -2222,8 +2231,8 @@ void MapBgfxMapView::renderGlobe(const QSizeF &logical, bool camera_moving)
                 }
                 else
                 {
-                    if (vehicle.entrance.targetOpen() && (!vehicle.physical_state
-                        || !mapGlobeVehicleAccessStopped(*vehicle.physical_state)))
+                    if (vehicle.entrance.targetOpen() && (this->terrain_physics.drivingVehicle()
+                        || !vehicle.physical_state || !mapGlobeVehicleAccessStopped(*vehicle.physical_state)))
                         vehicle.entrance.setOpen(false,now);
                     vehicle.entrance.advanceTo(now);
                     entranceAnimating = entranceAnimating || vehicle.entrance.moving();

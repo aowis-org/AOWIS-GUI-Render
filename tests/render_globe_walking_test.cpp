@@ -125,6 +125,23 @@ int main()
     check(boarding.setDrivingCamera(boarding_eye,90,-25) && boarding.drivingVehicle() && !boarding.boardingVehicle(),
           "seat handoff clears the boarding camera");
 
+    boarding.toggleDrivingCamera();
+    const auto seated_eye = boarding.eyePose().eye;
+    boarding.beginExitCamera();
+    check(boarding.boardingVehicle() && boarding.drivingVehicle(), "exit reserves occupancy");
+    check(boarding.setBoardingCamera(target_feet,90,-20), "exit publishes a separate head pose");
+    check(!boarding.move(0,1,1,false) && !boarding.look(5,5), "exit consumes movement and look");
+    boarding.toggleDrivingCamera();
+    check(boarding.cockpitCamera(), "camera toggle ignored during exit");
+    boarding.requestJump();
+    check(!boarding.takeJumpRequest(), "exit cannot jump");
+    boarding.clearBoardingCamera();
+    const auto cancelled_exit = boarding.eyePose().eye;
+    check(boarding.drivingVehicle() && !boarding.boardingVehicle()
+          && std::hypot(cancelled_exit.x-seated_eye.x,cancelled_exit.y-seated_eye.y,
+                        cancelled_exit.z-seated_eye.z)<1e-6,
+          "cancel exit restores the occupied eye");
+
     MapGlobeWalking driving = origin;
     const auto chase_eye = GeoWgs84Ellipsoid::geodeticToEcefD(8.002,50.003,407.0);
     check(driving.setDrivingCamera(chase_eye,90,-25), "install chase camera");

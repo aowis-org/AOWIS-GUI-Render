@@ -287,14 +287,38 @@ locked except Enter to cancel (restoring the reserved ground camera),
 or Escape to leave walking. Terrain and other vehicles are checked with
 a swept head sphere; movement or excessive roll of the selected body
 interrupts entry. Missing terrain coverage pauses the path. Side/rear
-entry and exit retain their original immediate behavior.
+entry retains its original immediate behavior.
+
+Enter while seated starts the front exit on a stopped SHERP with a
+complete entrance rig. The front staging terrain must be available
+and the entire walking capsule clear. Physics reserves a real
+character at that position, keeps the selected vehicle occupied
+and parked, and opens the entrance fully before leaving the seat.
+The eye travels down the same C2-continuous corridor in reverse,
+looking toward the doorway and down the treads. The closing phase
+holds the actual reserved character's eye and outward horizontal
+heading. When closure is complete, occupancy is released and normal
+walking resumes with no capsule teleport or camera cut. The nominal
+closed-door exit takes 5.025 seconds. From the exterior chase view
+there is an explicit cut into the cockpit before the sequence starts.
+
+Enter cancels while exiting, removing the reserved capsule and
+returning to the cockpit; an interrupted entrance closes from its
+last published state, with driving demand held at zero until it
+closes. Missing coverage pauses the path. Unsafe or displaced
+landings and moving chassis abort rather than forcing an exit.
+An asset with no working entrance rig retains the original side
+dismount as a compatibility fallback.
 
 The authored path is visually aligned to the SHERP asset; it is not an
 animated full-body character, and the moving entrance parts do not yet
 have articulated collision shapes. The standalone
 `aowis-render-globe-vehicle-boarding` test covers the front-sector
 classification, body-space transforms, camera continuity, door timing,
-preview handoff and endpoint.
+preview handoff and endpoint, and the reversible exit corridor,
+opening/closing order and exact landing handoff. The terrain physics
+integration regression exercises exit cancellation, retry and release
+of the grounded character.
 
 ### SHERP terrain shadows
 

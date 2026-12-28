@@ -95,15 +95,13 @@ std::optional<BoardingEye> boardingEye(const MapGlobePhysicsFrame &frame,
         std::atan2(up,std::hypot(east,north))*180.0/std::numbers::pi};
 }
 
-std::optional<MapGlobeBoarding::Path> buildBoardingPath(
+// Common front staging terrain sample. The visible terrain and the
+// physical collision footprint must both be ready before invoking this.
+std::optional<GeoWgs84Ellipsoid::EcefPositionD> stagingGround(
     const MapGlobeSurfacePreparation &surface,const MapGlobePhysicsFrame &frame,
-    const aowis::physics::World &world,aowis::physics::World::Body ignored,
-    const aowis::physics::BodyState &body,const MapGlobeVehicleBounds &bounds,
-    const MapGlobeWalking &walking,double initialDoor)
+    const aowis::physics::BodyState &body,const MapGlobeVehicleBounds &bounds)
 {
     using namespace MapGlobeBoarding;
-    // Staging position sits outside the ladder's entire sweep. Sample
-    // real terrain at that location; reject cliffs or unknown coverage.
     const Vector staging = frame.toEcef(fromModel(body,bounds,{EntranceX,0,StagingForward}));
     CoordinateWGS84 coordinate;
     if (!GeoWgs84Ellipsoid::ecefToGeodetic(GeoWgs84Ellipsoid::EcefPositionD{staging.x,staging.y,staging.z},
@@ -117,31 +115,85 @@ std::optional<MapGlobeBoarding::Path> buildBoardingPath(
     const auto feet = GeoWgs84Ellipsoid::geodeticToEcefD(coordinate.longitude_deg,coordinate.latitude_deg,height);
     const Vector localFeet = toModel(body,bounds,frame.toLocal({feet.x,feet.y,feet.z}));
     if (std::abs(localFeet.y) > .35) return std::nullopt;
+    return feet;
+}
 
-    const MapGlobeEyePose eye = walking.eyePose();
+MapGlobeBoarding::Camera modelCamera(const MapGlobePhysicsFrame &frame,
+    const aowis::physics::BodyState &body,const MapGlobeVehicleBounds &bounds,const MapGlobeEyePose &eye)
+{
+    using namespace MapGlobeBoarding;
     const Vector start = frame.toLocal({eye.eye.x,eye.eye.y,eye.eye.z});
     const QVector3D worldForward = eye.orientation.rotatedVector(QVector3D(0,0,-1));
     const Vector f = frame.projectDirection({worldForward.x(),worldForward.y(),worldForward.z()});
-    const Camera initial = cameraAt(toModel(body,bounds,start),
+    return cameraAt(toModel(body,bounds,start),
         {dot(f,body.axisX),dot(f,body.axisY),-dot(f,body.axisZ)});
-    if (!finite(initial.eye) || !std::isfinite(initial.yaw) || !std::isfinite(initial.pitch))
+}
+
+// Keep the real walking camera vertical with respect to the planet, not
+// the tilted chassis. Its eye is the exact animation endpoint.
+std::optional<MapGlobeWalking> exitWalking(const MapGlobePhysicsFrame &frame,
+    const aowis::physics::BodyState &body,const MapGlobeVehicleBounds &bounds,
+    aowis::physics::Vector feet)
+{
+    const auto ecef = frame.toEcef(feet);
+    double lon = 0.0, lat = 0.0, height = 0.0;
+    if (!GeoWgs84Ellipsoid::ecefToGeodetic(GeoWgs84Ellipsoid::EcefPositionD{ecef.x,ecef.y,ecef.z},
+        &lon,&lat,&height) || !std::isfinite(lon) || !std::isfinite(lat) || !std::isfinite(height))
         return std::nullopt;
-    const Path path(initial,localFeet.y+MapGlobeWalking::EyeHeightM,initialDoor);
-    // The own hull proxy is intentionally conservative and solid. For
-    // the authored head path, ignore only this body; terrain and other
-    // vehicles still block the sweep. The real character stays grounded.
-    constexpr double cameraRadius = .12;
-    Vector previous = start;
-    // Curved motion must be swept in shorter chords even though
-    // the sequence now plays twice as fast.
+    const auto outward = boardingEye(frame,body,bounds,{MapGlobeBoarding::toModel(body,bounds,feet),0,0});
+    if (!outward)
+        return std::nullopt;
+    return MapGlobeWalking(lon,lat,height,outward->heading);
+}
+
+// Reserve only a standing capsule with clear space above the terrain.
+// This checks the entire capsule (the swept sphere is its exact shape)
+// using the normal rigid collision filters. Nearby vehicle character-only
+// proxies are conservatively checked by vehicle-body distance as well.
+bool landingClear(const aowis::physics::World &world,aowis::physics::Vector feet)
+{
+    constexpr double radius = .35;
+    constexpr double height = 1.8;
+    return world.cameraCastFraction({feet.x,feet.y+radius,feet.z},
+        {feet.x,feet.y+height-radius,feet.z},radius) >= .999;
+}
+
+template<typename Path>
+bool transferPathClear(const Path &path,const aowis::physics::World &world,
+    aowis::physics::World::Body ignored,const aowis::physics::BodyState &body,
+    const MapGlobeVehicleBounds &bounds)
+{
+    using namespace MapGlobeBoarding;
+    // Ignore only the chosen hull: the authored path runs through that
+    // conservative solid proxy, not through terrain or other rigid bodies.
+    Vector previous = fromModel(body,bounds,path.sample(0).camera.eye);
     const int steps = int(std::ceil(path.duration()/.025));
     for (int i=1;i<=steps;++i)
     {
         const Vector next = fromModel(body,bounds,path.sample(path.duration()*i/steps).camera.eye);
-        if (world.cameraCastFraction(previous,next,cameraRadius,ignored) < .999)
-            return std::nullopt;
+        if (world.cameraCastFraction(previous,next,.12,ignored) < .999)
+            return false;
         previous = next;
     }
+    return true;
+}
+
+std::optional<MapGlobeBoarding::Path> buildBoardingPath(
+    const MapGlobeSurfacePreparation &surface,const MapGlobePhysicsFrame &frame,
+    const aowis::physics::World &world,aowis::physics::World::Body ignored,
+    const aowis::physics::BodyState &body,const MapGlobeVehicleBounds &bounds,
+    const MapGlobeWalking &walking,double initialDoor)
+{
+    using namespace MapGlobeBoarding;
+    const auto feet = stagingGround(surface,frame,body,bounds);
+    if (!feet) return std::nullopt;
+    const Vector localFeet = toModel(body,bounds,frame.toLocal({feet->x,feet->y,feet->z}));
+    const Camera initial = modelCamera(frame,body,bounds,walking.eyePose());
+    if (!finite(initial.eye) || !std::isfinite(initial.yaw) || !std::isfinite(initial.pitch))
+        return std::nullopt;
+    const Path path(initial,localFeet.y+MapGlobeWalking::EyeHeightM,initialDoor);
+    if (!transferPathClear(path,world,ignored,body,bounds))
+        return std::nullopt;
     return path;
 }
 
@@ -589,8 +641,7 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advanceWalking(
     }
     if (walking.boardingVehicle() && !this->boarding)
     {
-        walking.clearBoardingCamera();
-        this->boarding_interrupted = true;
+        cancelBoarding(walking,true);
         return Step::Moved;
     }
     const auto waiting = [&]() {
@@ -612,6 +663,10 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advanceWalking(
     if (!this->coverage_ready)
     {
         parkVehicles();
+        // Preserve the override during an interrupted terrain rebuild
+        // instead of publishing a chase/cockpit pose over the animation.
+        if (this->boarding)
+            return waiting();
         if (this->occupied_vehicle_id != 0)
         {
             const auto it = this->impl->vehicle_bodies.find(this->occupied_vehicle_id);
@@ -882,15 +937,23 @@ bool MapGlobeTerrainPhysics::captureVehicleStates(std::span<MapGlobeVehiclePlace
 void MapGlobeTerrainPhysics::cancelBoarding(MapGlobeWalking &walking,bool interrupted)
 {
     parkVehicles();
-    walking.clearBoardingCamera();
-    // The still-live, stopped character was never moved to the eye path.
-    // If a world rebase removed it, normal walking recreates it at feet.
-    this->boarding.reset();
-    this->boarding_interrupted = interrupted;
 #ifdef AOWIS_RENDER_HAS_PHYSICS
-    if (this->impl && this->impl->character == 0)
+    // Entry reserves the original walker. Exit reserves a NEW capsule:
+    // on cancellation the driver remains seated and that reservation
+    // must not survive into the driving simulation.
+    const bool exiting = (this->boarding && this->boarding->exiting()) ||
+        (walking.drivingVehicle() && walking.boardingVehicle());
+    if (exiting && this->impl && this->impl->character != 0)
+    {
+        this->impl->world.removeCharacter(this->impl->character);
+        this->impl->character = 0;
+    }
+    if (!exiting && this->impl && this->impl->character == 0)
         this->impl->check_spawn_height = true;
 #endif
+    walking.clearBoardingCamera();
+    this->boarding.reset();
+    this->boarding_interrupted = interrupted;
 }
 
 MapGlobeWalkingStep MapGlobeTerrainPhysics::advanceBoarding(MapGlobeWalking &walking,double seconds)
@@ -905,9 +968,11 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advanceBoarding(MapGlobeWalking &wal
     if (!this->boarding || !walking.boardingVehicle() || !this->impl || this->impl->character == 0)
         return abort();
     BoardingSession &session = *this->boarding;
+    const bool exiting = session.exiting();
     const auto it = this->impl->vehicle_bodies.find(session.id);
     parkVehicles();
-    if (it == this->impl->vehicle_bodies.end() || it->second == 0)
+    if (it == this->impl->vehicle_bodies.end() || it->second == 0 ||
+        exiting != walking.drivingVehicle() || (exiting && this->occupied_vehicle_id != session.id))
         return abort();
     BodyState body;
     aowis::physics::CharacterState character;
@@ -916,16 +981,43 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advanceBoarding(MapGlobeWalking &wal
         || !this->impl->world.setCharacterVelocity(this->impl->character,{})
         || !this->impl->world.advance(seconds))
         return abort();
-    if (!this->impl->world.characterState(this->impl->character,character))
-        return abort();
-    const Vector feet = this->impl->frame.toEcef(character.feet);
-    walking.setFeetPosition({feet.x,feet.y,feet.z});
-    if (character.ground != aowis::physics::CharacterGroundState::OnGround
+    if (!this->impl->world.characterState(this->impl->character,character)
         || !this->impl->world.bodyState(it->second,body) || !stable(body)
         || !stayedNear(session.initial_ecef,mapGlobeVehicleBodyToEcef(this->impl->frame,body)))
         return abort();
-    session.elapsed = std::min(session.path.duration(),session.elapsed+std::min(seconds,.10));
-    const Sample sample = session.path.sample(session.elapsed);
+    const Vector feet = this->impl->frame.toEcef(character.feet);
+    session.elapsed = std::min(session.duration(),session.elapsed+std::min(seconds,.10));
+    std::optional<MapGlobeWalking> landing;
+    if (exiting)
+    {
+        auto &path = std::get<ExitPath>(session.path);
+        // The reserved capsule may settle the initial 5 cm while the
+        // entrance opens, but cannot move away or stand on a steep slope.
+        if (length(subtract(feet,session.reserved_feet_ecef)) > .20
+            || character.ground == aowis::physics::CharacterGroundState::OnSteepGround
+            || (session.elapsed >= path.descentStart()
+                && character.ground != aowis::physics::CharacterGroundState::OnGround))
+            return abort();
+        // Recheck the reserved space before releasing the driver. Lift
+        // the sweep 5 cm to avoid counting the supporting ground itself.
+        if (session.elapsed >= session.duration() &&
+            !landingClear(this->impl->world,{character.feet.x,character.feet.y+.05,character.feet.z}))
+            return abort();
+        landing = exitWalking(this->impl->frame,body,session.bounds,character.feet);
+        if (!landing) return abort();
+        const Camera target = modelCamera(this->impl->frame,body,session.bounds,landing->eyePose());
+        if (!finite(target.eye) || !std::isfinite(target.yaw) || !std::isfinite(target.pitch)
+            || target.eye.z < 2.45 || target.eye.z > 3.40 || std::abs(target.eye.x-EntranceX) > .50)
+            return abort();
+        path.setLanding(target);
+    }
+    else
+    {
+        walking.setFeetPosition({feet.x,feet.y,feet.z});
+        if (character.ground != aowis::physics::CharacterGroundState::OnGround)
+            return abort();
+    }
+    const Sample sample = session.sample();
     const auto previous = walking.eyePose().eye;
     const Vector start = this->impl->frame.toLocal({previous.x,previous.y,previous.z});
     const Vector end = fromModel(body,session.bounds,sample.camera.eye);
@@ -936,19 +1028,33 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advanceBoarding(MapGlobeWalking &wal
         return abort();
     if (sample.stage == Stage::Complete)
     {
-        MapGlobeWalking seated = walking;
-        if (!seated.setDrivingCamera(eye->eye,eye->heading,eye->pitch))
-            return abort();
-        if (!seated.cockpitCamera())
-            seated.toggleDrivingCamera();
-        if (!this->impl->world.removeCharacter(this->impl->character))
-            return abort();
-        this->impl->character = 0;
-        this->occupied_vehicle_id = session.id;
-        this->occupied_bounds = session.bounds;
+        if (exiting)
+        {
+            // The final sample already equals the grounded character's
+            // eye and heading. Retain the reserved capsule and release
+            // occupancy only after the entrance has finished closing.
+            this->impl->check_spawn_height = false;
+            this->walking_started = true;
+            this->occupied_vehicle_id = 0;
+            this->occupied_bounds = {};
+            walking = *landing;
+        }
+        else
+        {
+            MapGlobeWalking seated = walking;
+            if (!seated.setDrivingCamera(eye->eye,eye->heading,eye->pitch))
+                return abort();
+            if (!seated.cockpitCamera())
+                seated.toggleDrivingCamera();
+            if (!this->impl->world.removeCharacter(this->impl->character))
+                return abort();
+            this->impl->character = 0;
+            this->occupied_vehicle_id = session.id;
+            this->occupied_bounds = session.bounds;
+            walking = seated;
+        }
         this->boarding.reset();
         this->chase_diagnostics = {};
-        walking = seated;
     }
     return Step::Moved;
 #else
@@ -1047,6 +1153,73 @@ bool MapGlobeTerrainPhysics::toggleDriving(const MapGlobeSurfacePreparation &sur
     if (current == this->impl->vehicle_bodies.end() || current->second == 0
         || !this->impl->world.bodyState(current->second,body) || !mapGlobeVehicleAccessStopped(body))
         return false;
+    if (entranceAvailable)
+    {
+        using namespace MapGlobeBoarding;
+        if (!walking.drivingVehicle() || !stable(body) || this->impl->character != 0)
+            return false;
+        const auto ground = stagingGround(surface,this->impl->frame,body,bounds);
+        if (!ground)
+            return false;
+        double lon = 0.0, lat = 0.0, height = 0.0;
+        if (!GeoWgs84Ellipsoid::ecefToGeodetic(*ground,&lon,&lat,&height))
+            return false;
+        const auto spawn = GeoWgs84Ellipsoid::geodeticToEcefD(lon,lat,height+.05);
+        const Vector feet = this->impl->frame.toLocal({spawn.x,spawn.y,spawn.z});
+        if (!landingClear(this->impl->world,feet))
+            return false;
+        const double radius = std::hypot(extent->x,extent->y,extent->z);
+        for (const auto &entry : this->impl->vehicle_bodies)
+        {
+            if (entry.first == this->occupied_vehicle_id || entry.second == 0)
+                continue;
+            BodyState other;
+            if (this->impl->world.bodyState(entry.second,other)
+                && std::hypot(feet.x-other.center.x,feet.z-other.center.z) < radius+.8)
+                return false;
+        }
+        const auto landing = exitWalking(this->impl->frame,body,bounds,feet);
+        if (!landing)
+            return false;
+        const Camera target = modelCamera(this->impl->frame,body,bounds,landing->eyePose());
+        if (!finite(target.eye) || !std::isfinite(target.yaw) || !std::isfinite(target.pitch)
+            || target.eye.z < 2.45 || target.eye.z > 3.40
+            || std::abs(target.eye.x-EntranceX) > .50)
+            return false;
+
+        // A chase view cannot fly through the solid hull to reach the
+        // seat. Cut to cockpit only when the entire exit has been accepted.
+        MapGlobeWalking visual = walking;
+        if (!visual.cockpitCamera())
+            visual.toggleDrivingCamera();
+        const Camera initial{DriverEye.eye,visual.drivingYaw(),visual.drivingPitch()};
+        const auto eye = boardingEye(this->impl->frame,body,bounds,initial);
+        if (!eye)
+            return false;
+        visual.setDrivingCamera(eye->eye,eye->heading,eye->pitch);
+        visual.beginExitCamera();
+        double initialDoor = 0.0;
+        for (const MapGlobeVehiclePlacement &placement : placements)
+            if (placement.id == this->occupied_vehicle_id)
+            {
+                initialDoor = placement.entrance.positionSeconds();
+                break;
+            }
+        const ExitPath path(initial,target,initialDoor);
+        if (!transferPathClear(path,this->impl->world,current->second,body,bounds))
+            return false;
+        const auto character = this->impl->world.addCharacter(feet);
+        if (character == 0)
+            return false;
+        this->impl->character = character;
+        this->boarding = BoardingSession{this->occupied_vehicle_id,bounds,path,
+            mapGlobeVehicleBodyToEcef(this->impl->frame,body),0.0,{spawn.x,spawn.y,spawn.z}};
+        this->boarding_interrupted = false;
+        walking = visual;
+        return true;
+    }
+
+    // Compatibility for assets without an articulated entrance rig.
     const double radius = std::hypot(extent->x,extent->y,extent->z);
     for (double side : {1.0,-1.0})
     {

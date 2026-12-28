@@ -39,10 +39,11 @@ public:
     bool setFeetPosition(const GeoWgs84Ellipsoid::EcefPositionD &feet);
     GeoWgs84Ellipsoid::EcefPositionD feetPosition() const;
 
-    // During front boarding the visual head is independent of the still
-    // grounded character. The physics session owns this transient override.
+    // During front entry/exit the visual head is independent of the
+    // reserved grounded character. Physics owns the transient override.
     bool boardingVehicle() const { return this->boarding_pose.has_value(); }
     void beginBoardingCamera() { if (!this->driving_vehicle && !this->boarding_pose) this->boarding_pose = eyePose(); }
+    void beginExitCamera() { if (this->driving_vehicle && !this->boarding_pose) this->boarding_pose = eyePose(); }
     bool setBoardingCamera(const GeoWgs84Ellipsoid::EcefPositionD &eye,
         double heading_deg, double elevation_deg);
     void clearBoardingCamera() { this->boarding_pose.reset(); }
@@ -82,7 +83,7 @@ public:
     void resetChaseCamera();
     bool advanceChaseCamera(double seconds);
     void toggleDrivingCamera() {
-        if (!this->driving_vehicle) return;
+        if (!this->driving_vehicle || this->boarding_pose) return;
         this->cockpit_camera = !this->cockpit_camera;
         this->driving_yaw = this->driving_pitch = 0.0;
         this->chase_reset_active = false;

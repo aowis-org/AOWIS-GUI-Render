@@ -141,6 +141,67 @@ int main()
             previous = pose.camera;
         }
     }
+    const Camera seated{DriverEye.eye,65,-20};
+    // Non-nominal landing orientation/height also ends exactly at the
+    // real ground camera; the authored corridor itself is shared.
+    const Camera landing{{.08,1.76,2.88},-3,4};
+    for (double initialDoor : {0.0,1.0,MapGlobeEntranceTimes.back()})
+    {
+        ExitPath path(seated,landing,initialDoor);
+        const auto start = path.sample(0);
+        CHECK(start.stage == Stage::ExitOpen && isExitStage(start.stage));
+        CHECK(near(start.camera.eye,seated.eye));
+        CHECK(near(start.camera.yaw,seated.yaw));
+        CHECK(near(start.camera.pitch,seated.pitch));
+        CHECK(near(start.door_seconds,initialDoor));
+        if (initialDoor == 0.0)
+            CHECK(near(path.duration(),5.025));
+        const auto departure = path.sample(path.descentStart()+.01);
+        CHECK(departure.stage == Stage::LeaveSeat);
+        CHECK(near(departure.door_seconds,MapGlobeEntranceTimes.back()));
+        const auto descent = path.sample(path.descentStart()+1.0);
+        CHECK(descent.stage == Stage::Descend);
+        CHECK(descent.camera.eye.z > DriverEye.eye.z && descent.camera.pitch < 0);
+        CHECK(near(path.sample(path.closingStart()-.01).door_seconds,MapGlobeEntranceTimes.back()));
+        const auto closing = path.sample(path.closingStart()+.01);
+        CHECK(closing.stage == Stage::ExitClose);
+        CHECK(near(closing.camera.eye,landing.eye));
+        CHECK(closing.door_seconds < MapGlobeEntranceTimes.back());
+        const auto end = path.sample(path.duration());
+        CHECK(end.stage == Stage::Complete && end.door_seconds == 0.0);
+        CHECK(near(end.camera.eye,landing.eye) && near(end.camera.yaw,landing.yaw) &&
+            near(end.camera.pitch,landing.pitch));
+
+        // The entire exit must trace the same, continuously moving
+        // spatial trajectory without per-knot easing to a stop.
+        for (double t=.001;t<SeatSeconds;t+=.001)
+        {
+            const auto pose = path.sample(path.descentStart()+t/PlaybackRate);
+            CHECK(near(pose.camera.eye,climbEyeAt(landing.eye,SeatSeconds-t)));
+            CHECK(near(pose.door_seconds,MapGlobeEntranceTimes.back()));
+        }
+        constexpr double h=.00001;
+        for (double knot : ClimbTimes)
+        {
+            const double t=path.descentStart()+(SeatSeconds-knot)/PlaybackRate;
+            const auto left=path.sample(t-h).camera;
+            const auto mid=path.sample(t).camera;
+            const auto right=path.sample(t+h).camera;
+            const Vector vl=subtract(mid.eye,left.eye), vr=subtract(right.eye,mid.eye);
+            CHECK(length(subtract(vl,vr))/h < .001);
+            CHECK(std::abs(std::remainder(mid.yaw-left.yaw,360.0)
+                -std::remainder(right.yaw-mid.yaw,360.0))/h < .03);
+            if (knot>0 && knot<SeatSeconds)
+                CHECK(vl.z/h > .15 && vr.z/h > .15);
+        }
+
+        // Real reserved ground may settle during the opening. The final
+        // sample is then the updated horizontal walking eye, not a cut.
+        const Camera settled{{.075,1.71,2.88},-3.1,3.8};
+        path.setLanding(settled);
+        CHECK(near(path.sample(path.duration()).camera.eye,settled.eye));
+        CHECK(near(direction(path.sample(path.duration()).camera),direction(settled)));
+    }
     MapGlobeEntranceMotion motion;
     motion.synchronizeBoarding(2.0,10.0);
     CHECK(near(motion.positionSeconds(),2.0));

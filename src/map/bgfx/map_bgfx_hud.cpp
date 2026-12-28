@@ -602,7 +602,9 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
                 move_keys.append(key);
         }
         const QString title = this->boarding_stage
-            ? tr("Boarding SHERP — Enter: cancel · Esc: return to map")
+            ? (MapGlobeBoarding::isExitStage(*this->boarding_stage)
+                ? tr("Exiting SHERP — Enter: cancel · Esc: return to map")
+                : tr("Boarding SHERP — Enter: cancel · Esc: return to map"))
             : this->driving_active
             ? tr("Driving SHERP — C: camera · M: map · Enter: exit · Esc: return to map")
             : this->vehicle_menu_open ? tr("Vehicles — SHERP")
@@ -620,16 +622,20 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
             switch (*this->boarding_stage)
             {
             case Stage::Align: detail = tr("Approaching entrance"); break;
-            case Stage::Open: detail = tr("Opening entrance"); break;
+            case Stage::Open:
+            case Stage::ExitOpen: detail = tr("Opening entrance"); break;
+            case Stage::LeaveSeat: detail = tr("Leaving the driver's seat"); break;
+            case Stage::Descend: detail = tr("Climbing down"); break;
             case Stage::Climb: detail = tr("Climbing into cabin"); break;
             case Stage::Seat: detail = tr("Taking the driver's seat"); break;
             case Stage::Close:
+            case Stage::ExitClose:
             case Stage::Complete: detail = tr("Closing entrance"); break;
             }
         }
         else if (this->driving_active)
             detail = this->vehicle_interaction_failed
-                ? tr("Exit unavailable — stop and try Enter again")
+                ? tr("Exit unavailable — stop on clear, level ground and try Enter")
                 : tr("%1: drive · Mouse: look · Release keys: brake").arg(keys);
         else if (this->vehicle_menu_open)
             detail = this->vehicle_entrance_preview_failed

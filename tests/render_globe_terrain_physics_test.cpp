@@ -317,6 +317,44 @@ int main()
         CHECK(physics.advanceWalking(surface,driver,0,0,1.0/60.0,false) != Step::Waiting);
         physics.captureVehicleStates(vehicles);
     }
+    // Exit from the chase view into the scripted cockpit sequence.
+    // Retry after cancellation must free the first reserved capsule.
+    CHECK(physics.toggleDriving(surface,driver,bounds,true,vehicles));
+    CHECK(physics.drivingVehicle() && driver.drivingVehicle() && driver.boardingVehicle() && driver.cockpitCamera());
+    CHECK(physics.boardingSample() && physics.boardingSample()->stage == MapGlobeBoarding::Stage::ExitOpen);
+    CHECK(!physics.setVehicleDriveInput(vehicles[0].id,{1,1}));
+    for (int i=0;i<30;++i)
+        CHECK(physics.advanceWalking(surface,driver,0,1,1.0/60.0,false) == Step::Moved);
+    CHECK(physics.toggleDriving(surface,driver,bounds,true,vehicles));
+    CHECK(physics.drivingVehicle() && driver.drivingVehicle() && !driver.boardingVehicle());
+    CHECK(!physics.boardingSample());
+    CHECK(physics.toggleDriving(surface,driver,bounds,true,vehicles));
+    bool descending = false, closing = false;
+    for (int i=0;i<360 && driver.boardingVehicle();++i)
+    {
+        const auto current = physics.boardingSample();
+        CHECK(current && physics.drivingVehicle());
+        descending = descending || current->stage == MapGlobeBoarding::Stage::Descend;
+        closing = closing || current->stage == MapGlobeBoarding::Stage::ExitClose;
+        const auto previous_eye = driver.eyePose().eye;
+        CHECK(physics.advanceWalking(surface,driver,0,0,1.0/60.0,false) == Step::Moved);
+        if (!driver.boardingVehicle())
+            CHECK(distance(previous_eye,driver.eyePose().eye) < .02);
+        physics.captureVehicleStates(vehicles);
+    }
+    CHECK(descending && closing && !driver.boardingVehicle() && !physics.drivingVehicle());
+    CHECK(!physics.takeBoardingInterrupted() && !driver.drivingVehicle());
+    const auto exited = driver.feetPosition();
+    CHECK(vehicles[0].physical_state);
+    const auto exit_local = MapGlobeBoarding::toModel(*vehicles[0].physical_state,bounds,
+        {exited.x,exited.y,exited.z});
+    CHECK(std::abs(exit_local.x-MapGlobeBoarding::EntranceX)<.5
+          && std::abs(exit_local.z-MapGlobeBoarding::StagingForward)<.5);
+    CHECK(std::abs(driver.groundHeightM()) < .2);
+    // Compatibility for non-articulated assets still provides the
+    // existing instant entry and safe side dismount.
+    CHECK(physics.toggleDriving(surface,driver,bounds));
+    CHECK(driver.drivingVehicle() && physics.drivingVehicle());
     CHECK(physics.toggleDriving(surface,driver,bounds));
     CHECK(!driver.drivingVehicle() && !physics.drivingVehicle());
     CHECK(physics.chaseDiagnostics().mode == MapGlobeChaseMode::Inactive);

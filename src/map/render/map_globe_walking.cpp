@@ -182,7 +182,7 @@ bool MapGlobeWalking::setBoardingCamera(const GeoWgs84Ellipsoid::EcefPositionD &
     double heading_deg, double elevation_deg)
 {
     double lon = 0.0, lat = 0.0, height = 0.0;
-    if (!this->boarding_pose || this->driving_vehicle || !std::isfinite(heading_deg)
+    if (!this->boarding_pose || !std::isfinite(heading_deg)
         || !std::isfinite(elevation_deg) || !std::isfinite(eye.x) || !std::isfinite(eye.y)
         || !std::isfinite(eye.z) || !GeoWgs84Ellipsoid::ecefToGeodetic(eye,&lon,&lat,&height)
         || !std::isfinite(height) || !std::isfinite(lon) || !std::isfinite(lat))
