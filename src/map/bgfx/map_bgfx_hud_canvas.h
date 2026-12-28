@@ -1,12 +1,15 @@
 #ifndef MAP_BGFX_HUD_CANVAS_H
 #define MAP_BGFX_HUD_CANVAS_H
 
+#include "map/bgfx/map_bgfx_terrain_lines.h"
+
 #include <QtGlobal>
 #include <QVector>
 
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <memory>
 #include <utility>
 
 // Immediate-mode draw list for the native bgfx HUD (slice 6).
@@ -89,7 +92,28 @@ public:
     {
         this->vertex_list.clear();
         this->index_list.clear();
+        this->lines = TerrainLines();
     }
+
+    // Lines on the ground that the graphics card keeps, above everything
+    // drawn so far and below everything drawn after. Only on the overlay of
+    // the map (MapBgfxMapView::setOverlayBuilder(), setGlobeOverlayBuilder()),
+    // and only one such set of lines. They follow the camera by themselves,
+    // also where the canvas is reused and moved. Passing the same lines again
+    // costs nothing.
+    struct TerrainLines
+    {
+        std::shared_ptr<const MapBgfxTerrainLines> lines;
+        MapBgfxTerrainLineStyle style;
+        // How many of indices() are below them.
+        qsizetype below = 0;
+    };
+    void setTerrainLines(std::shared_ptr<const MapBgfxTerrainLines> terrain_lines,
+                         const MapBgfxTerrainLineStyle &style)
+    {
+        this->lines = {std::move(terrain_lines), style, this->index_list.size()};
+    }
+    const TerrainLines &terrainLines() const { return this->lines; }
 
     // Atlas coordinate of an opaque white texel (used for solid shapes).
     void setWhiteTexel(float u, float v)
@@ -552,6 +576,7 @@ private:
 
     QVector<MapBgfxHudVertex> vertex_list;
     QVector<quint32> index_list;
+    TerrainLines lines;
     float white_u = 0.0f;
     float white_v = 0.0f;
 };

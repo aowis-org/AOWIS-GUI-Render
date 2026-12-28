@@ -113,23 +113,21 @@ void MapBgfxHudGpu::uploadAtlas(MapBgfxHudTextCache *cache)
     cache->markUploaded();
 }
 
-void MapBgfxHudGpu::draw(bgfx::ViewId view, const MapBgfxHudCanvas &canvas,
-                         const QSizeF &logical_viewport, const QPointF &offset)
+bool MapBgfxHudGpu::copyToTransient(const MapBgfxHudCanvas &canvas, const QPointF &offset,
+                                    bgfx::TransientVertexBuffer *vertices, bgfx::TransientIndexBuffer *indices)
 {
     if (!ready() || !bgfx::isValid(this->atlas_texture) || canvas.indices().isEmpty()
         || canvas.overflowed())
-        return;
+        return false;
     const uint32_t vertex_count = uint32_t(canvas.vertices().size());
     const uint32_t index_count = uint32_t(canvas.indices().size());
-    bgfx::TransientVertexBuffer vertices;
-    bgfx::TransientIndexBuffer indices;
     // 32-bit indices (MapBgfxHudCanvas): the editor overlay exceeds 65535
     // vertices on large networks. Skip the frame's draw (with one warning)
     // rather than drawing a truncated list when the transient budget is out.
     if (bgfx::getAvailTransientVertexBuffer(vertex_count, this->layout) < vertex_count
         || bgfx::getAvailTransientIndexBuffer(index_count, true) < index_count
-        || !bgfx::allocTransientBuffers(&vertices, this->layout, vertex_count,
-                                        &indices, index_count, true))
+        || !bgfx::allocTransientBuffers(vertices, this->layout, vertex_count,
+                                        indices, index_count, true))
     {
         if (!this->budget_warning_shown)
         {
@@ -137,11 +135,11 @@ void MapBgfxHudGpu::draw(bgfx::ViewId view, const MapBgfxHudCanvas &canvas,
                        << vertex_count << "vertices" << index_count << "indices";
             this->budget_warning_shown = true;
         }
-        return;
+        return false;
     }
     if (offset.isNull())
     {
-        std::memcpy(vertices.data, canvas.vertices().constData(),
+        std::memcpy(vertices->data, canvas.vertices().constData(),
                     vertex_count * sizeof(MapBgfxHudVertex));
     }
     else
@@ -151,7 +149,7 @@ void MapBgfxHudGpu::draw(bgfx::ViewId view, const MapBgfxHudCanvas &canvas,
         const float offset_x = float(offset.x());
         const float offset_y = float(offset.y());
         const MapBgfxHudVertex *source = canvas.vertices().constData();
-        MapBgfxHudVertex *target = reinterpret_cast<MapBgfxHudVertex *>(vertices.data);
+        MapBgfxHudVertex *target = reinterpret_cast<MapBgfxHudVertex *>(vertices->data);
         for (uint32_t index = 0; index < vertex_count; ++index)
         {
             target[index] = source[index];
@@ -159,13 +157,33 @@ void MapBgfxHudGpu::draw(bgfx::ViewId view, const MapBgfxHudCanvas &canvas,
             target[index].y += offset_y;
         }
     }
-    std::memcpy(indices.data, canvas.indices().constData(), index_count * sizeof(quint32));
+    std::memcpy(indices->data, canvas.indices().constData(), index_count * sizeof(quint32));
+    return true;
+}
+
+void MapBgfxHudGpu::draw(bgfx::ViewId view, const MapBgfxHudCanvas &canvas,
+                         const QSizeF &logical_viewport, const QPointF &offset,
+                         const std::function<void()> &draw_terrain_lines)
+{
+    bgfx::TransientVertexBuffer vertices;
+    bgfx::TransientIndexBuffer indices;
+    const bool drawable = copyToTransient(canvas, offset, &vertices, &indices);
     const float viewport[4] = {float(logical_viewport.width()), float(logical_viewport.height()),
                                0.0f, 0.0f};
-    bgfx::setUniform(this->viewport_uniform, viewport);
-    bgfx::setVertexBuffer(0, &vertices);
-    bgfx::setIndexBuffer(&indices);
-    bgfx::setTexture(0, this->atlas_sampler, this->atlas_texture, uint32_t(kAtlasSamplerFlags));
-    bgfx::setState(kHudState);
-    bgfx::submit(view, this->program);
+    const std::function<void(qsizetype, qsizetype)> submit = [&](qsizetype from, qsizetype to)
+    {
+        if (!drawable || from >= to)
+            return;
+        bgfx::setUniform(this->viewport_uniform, viewport);
+        bgfx::setVertexBuffer(0, &vertices);
+        bgfx::setIndexBuffer(&indices, uint32_t(from), uint32_t(to - from));
+        bgfx::setTexture(0, this->atlas_sampler, this->atlas_texture, uint32_t(kAtlasSamplerFlags));
+        bgfx::setState(kHudState);
+        bgfx::submit(view, this->program);
+    };
+    const qsizetype below = draw_terrain_lines ? canvas.terrainLines().below : 0;
+    submit(0, below);
+    if (draw_terrain_lines)
+        draw_terrain_lines();
+    submit(below, canvas.indices().size());
 }

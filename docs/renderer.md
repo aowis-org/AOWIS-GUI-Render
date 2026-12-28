@@ -307,6 +307,17 @@ is coloured by, in the legend's unit (`MapLabelSettings`,
   the view keeps presenting frames until it appears. A full atlas is cleared
   at the start of the next overlay frame (`beginFrame()`); its generation
   tells a builder that keeps a pan-reused draw list to rebuild.
+* Lines on the ground (`map_bgfx_terrain_lines*.h`): a host with very many
+  line points (the GUI's rivers) hands them to its overlay canvas once, with
+  `MapBgfxHudCanvas::setTerrainLines()`, instead of filling quads in every
+  frame. They stay in a vertex buffer; the vertex shader widens them on screen
+  (2D and globe), so the camera, the width and the colours are only uniforms.
+  They are drawn at the place in the canvas where they were set and, like the
+  rest of the overlay, not hidden by relief. On the globe every line is split
+  into chunks that remember the terrain tiles below them; only chunks in sight
+  whose tiles changed get new heights, within a time budget per frame. Lines
+  can therefore be slightly off the ground for a moment. The host makes a new
+  `MapBgfxTerrainLines` object whenever the lines change.
 * Fade-in: a label the previous build did not draw fades in over 0.18 s, so
   labels revealed by zooming or panning do not pop; the view keeps building
   frames while one fades.

@@ -282,6 +282,18 @@ inline const Memory *copy(const void *data, std::uint32_t bytes)
         std::memcpy(memory->bytes.data(), data, bytes);
     return memory;
 }
+inline DynamicVertexBufferHandle createDynamicVertexBuffer(const Memory *memory, const VertexLayout &)
+{
+    delete memory;
+    ++mock::created_vertex_buffers;
+    return {mock::next_handle++};
+}
+inline DynamicIndexBufferHandle createDynamicIndexBuffer(const Memory *memory, std::uint16_t)
+{
+    delete memory;
+    ++mock::created_index_buffers;
+    return {mock::next_handle++};
+}
 inline void update(DynamicVertexBufferHandle handle, std::uint32_t first, const Memory *memory)
 {
     mock::vertex_update_history.push_back({handle.idx, first, memory->bytes});

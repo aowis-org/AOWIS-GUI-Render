@@ -35,6 +35,7 @@ set(AOWIS_BGFX_SHADER_NAMES
     vs_imagery_2d fs_imagery_2d
     fs_heatmap_2d
     vs_hud fs_hud fs_label_sdf
+    vs_terrain_line fs_terrain_line
     vs_globe_surface fs_globe_surface vs_globe_surface_shadow fs_globe_surface_shadow
     vs_globe_wireframe fs_globe_wireframe
     vs_globe_link fs_globe_link fs_globe_link_xray vs_globe_flow
@@ -67,6 +68,9 @@ foreach(aowis_shader_name
         vs_globe_icon fs_globe_icon vs_globe_model fs_globe_model)
     set(AOWIS_BGFX_SHADER_VARYINGS_${aowis_shader_name} varying_globe_network.def.sc)
 endforeach()
+# Lines on the ground (map_bgfx_terrain_lines_gpu.h).
+set(AOWIS_BGFX_SHADER_VARYINGS_vs_terrain_line varying_terrain_line.def.sc)
+set(AOWIS_BGFX_SHADER_VARYINGS_fs_terrain_line varying_terrain_line.def.sc)
 function(aowis_bgfx_shader_varyings shader_name out_variable)
     if(DEFINED AOWIS_BGFX_SHADER_VARYINGS_${shader_name})
         set(${out_variable} "${AOWIS_BGFX_SHADER_VARYINGS_${shader_name}}" PARENT_SCOPE)
@@ -101,6 +105,7 @@ list(APPEND AOWIS_BGFX_SHADER_INPUTS
     "${AOWIS_BGFX_SHADER_DIR}/varying_globe_shadow.def.sc"
     "${AOWIS_BGFX_SHADER_DIR}/varying_globe_network.def.sc"
     "${AOWIS_BGFX_SHADER_DIR}/varying_globe_heatmap.def.sc"
+    "${AOWIS_BGFX_SHADER_DIR}/varying_terrain_line.def.sc"
     "${AOWIS_BGFX_SHADER_DIR}/globe_network.sh"
     "${AOWIS_BGFX_SHADER_DIR}/globe_hillshade.sh"
     "${AOWIS_BGFX_SHADER_DIR}/entity_style.sh"

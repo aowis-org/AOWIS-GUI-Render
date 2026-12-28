@@ -1228,6 +1228,7 @@ void MapBgfxMapView::releaseGpuResources()
     this->gpu_2d_scene.release();
     this->hud_gpu.release();
     this->overlay_gpu.release();
+    this->terrain_lines_gpu.release();
     this->overlay_label_gpu.release();
     this->label_gpu.release();
     this->panorama_gpu.release();
@@ -2066,7 +2067,11 @@ void MapBgfxMapView::renderOverlay(const QSizeF &logical, const MapBgfx2d::Camer
     const QPointF offset = this->overlay_builder(&this->overlay_canvas, &this->overlay_text_cache,
                                                  &glyphs, camera, logical);
     this->overlay_gpu.uploadAtlas(&this->overlay_text_cache);
-    this->overlay_gpu.draw(this->map_view_id, this->overlay_canvas, logical, offset);
+    this->overlay_gpu.draw(this->map_view_id, this->overlay_canvas, logical, offset, [&]
+    {
+        const MapBgfxHudCanvas::TerrainLines &lines = this->overlay_canvas.terrainLines();
+        this->terrain_lines_gpu.drawFlat(terrainLineScreen(logical), lines.lines, lines.style, camera);
+    });
     drawOverlayGlyphs(glyphs, logical, offset);
 }
 
@@ -2334,6 +2339,89 @@ void MapBgfxMapView::renderGlobe(const QSizeF &logical, bool camera_moving)
     }
 }
 
+bool MapBgfxMapView::drawnTerrainHeight(double longitude_deg, double latitude_deg, double *height_m,
+                                        MapBgfxGlobeHeightCache::Source *source) const
+{
+    // drawnSurfaceHeightAt()'s ray start, above any exaggerated relief (as
+    // MapGlobeTerrainNavigation::drawnSurfaceHeightAtCoordinate()).
+    constexpr double ray_start_height_m = 9000.0 * MapModel::MaxView3dVerticalExaggeration + 1000.0;
+    const MapGlobeSurfacePreparation &preparation = this->globe_surface->preparation();
+    // On the surface as drawn: the relief (vertical exaggeration
+    // included) of the drawn tile under the coordinate, the ellipsoid
+    // where none is drawn (off screen, flat tiles).
+    //
+    // The mesh ray (drawnSurfaceHeightAt()) misses at many lattice points:
+    // the lattice is aligned with tile borders, so its points lie on the
+    // drawn meshes' cell edges, vertices and tile borders, where the
+    // ray-triangle test can slip through every adjacent triangle (and a
+    // tile border's neighbour tile is never tried). Those points fell to
+    // sea level (spikes down through the terrain). For them the DEM the
+    // drawn tile was built from gives the same height: its samples are
+    // the mesh's vertices (elevation x exaggeration, as
+    // MapGlobeVerticalTransform::terrainHeightM()), bilinear between.
+    // Not the navigation's all-tiles ray scan: far too slow for a
+    // lattice per frame.
+    CoordinateWGS84 coordinate;
+    coordinate.longitude_deg = longitude_deg;
+    coordinate.latitude_deg = latitude_deg;
+    MapGlobeSurfacePreparation::DrawnTile tile;
+    const MapGlobeSurfacePreparation::DrawnSurfaceHeight drawn =
+        preparation.drawnSurfaceHeightAt(coordinate, ray_start_height_m, height_m, &tile);
+    *source = {tile.position_key, tile.collision_revision};
+    if (drawn == MapGlobeSurfacePreparation::DrawnSurfaceHeight::Relief && std::isfinite(*height_m))
+        return true;
+    int visible_terrain_zoom = -1;
+    double visible_cell_size_m = 0.0;
+    if (!preparation.visibleTerrainSamplingAtCoordinate(
+            coordinate, &visible_terrain_zoom, &visible_cell_size_m))
+        return false;
+    double elevation_m = 0.0;
+    double cell_size_m = 0.0;
+    if (!this->terrain_navigation.terrainElevationAtCoordinate(coordinate, &elevation_m, &cell_size_m)
+        || !std::isfinite(elevation_m))
+        return false;
+    *height_m = elevation_m * this->map_model->view3dVerticalExaggeration();
+    return std::isfinite(*height_m);
+}
+
+MapBgfxTerrainLinesGpu::Screen MapBgfxMapView::terrainLineScreen(const QSizeF &logical) const
+{
+    return {this->map_view_id, logical.width(), logical.height(), viewDevicePixelRatio()};
+}
+
+void MapBgfxMapView::drawGlobeTerrainLines(const QSizeF &logical, const MapBgfxTerrainLineMesh::Sight &sight)
+{
+    const MapBgfxHudCanvas::TerrainLines &lines = this->overlay_canvas.terrainLines();
+    MapBgfxTerrainLineMesh::Terrain terrain;
+    terrain.revision = this->globe_surface->surfaceRevision();
+    terrain.vertical_exaggeration = this->map_model->view3dVerticalExaggeration();
+    terrain.height = [this](double longitude_deg, double latitude_deg, MapBgfxGlobeHeightCache::Source *source)
+    {
+        double height_m = 0.0;
+        return drawnTerrainHeight(longitude_deg, latitude_deg, &height_m, source) ? height_m : 0.0;
+    };
+    terrain.unchanged = [this](const MapBgfxGlobeHeightCache::Source &source)
+    {
+        return this->globe_surface->preparation().drawnTileUnchanged({source.tile, source.revision});
+    };
+    // The terrain changes in nearly every frame that moves. Lines that are a
+    // little off the ground for a moment are better than a map that jerks.
+    QElapsedTimer clock;
+    clock.start();
+    const std::function<bool(bool)> time_left = [&clock](bool missing)
+    {
+        return clock.nsecsElapsed() < (missing ? 5000000 : 1500000);
+    };
+    if (!this->terrain_lines_gpu.prepareGlobe(lines.lines, terrain, sight, time_left))
+        requestRedraw();
+    // Relative to the origin of the lines: precise at Earth scale.
+    const QMatrix4x4 matrix =
+        this->globe_camera.viewProjectionMatrixForOrigin(this->terrain_lines_gpu.globeOrigin());
+    std::array<float, 16> view_projection;
+    std::copy_n(matrix.constData(), view_projection.size(), view_projection.begin());
+    this->terrain_lines_gpu.drawGlobe(terrainLineScreen(logical), lines.style, view_projection, sight.eye);
+}
+
 void MapBgfxMapView::renderGlobeOverlay(const QSizeF &logical)
 {
     if (!this->globe_overlay_builder || !this->overlay_gpu.ready())
@@ -2354,9 +2442,6 @@ void MapBgfxMapView::renderGlobeOverlay(const QSizeF &logical)
     const double eye_x = origin.x + double(basis.eye.x());
     const double eye_y = origin.y + double(basis.eye.y());
     const double eye_z = origin.z + double(basis.eye.z());
-    // drawnSurfaceHeightAt()'s ray start, above any exaggerated relief (as
-    // MapGlobeTerrainNavigation::drawnSurfaceHeightAtCoordinate()).
-    const double ray_start_height_m = 9000.0 * MapModel::MaxView3dVerticalExaggeration + 1000.0;
     const double vertical_exaggeration = this->map_model->view3dVerticalExaggeration();
     this->globe_overlay_height_cache.synchronize(
         this->globe_surface->surfaceRevision(), vertical_exaggeration);
@@ -2411,60 +2496,18 @@ void MapBgfxMapView::renderGlobeOverlay(const QSizeF &logical)
     };
     // Both the draped and raised overlay use this exact same cached height.
     const std::function<double(double,double)> ground_height_at =
-        [this, ray_start_height_m, vertical_exaggeration](
-            double longitude_deg, double latitude_deg) -> double
+        [this](double longitude_deg, double latitude_deg) -> double
     {
-        const MapGlobeSurfacePreparation &preparation = this->globe_surface->preparation();
-        const MapGlobeTerrainNavigation &navigation = this->terrain_navigation;
-        // On the surface as drawn: the relief (vertical exaggeration
-        // included) of the drawn tile under the coordinate, the ellipsoid
-        // where none is drawn (off screen, flat tiles).
-        //
-        // The mesh ray (drawnSurfaceHeightAt()) misses at many lattice points:
-        // the lattice is aligned with tile borders, so its points lie on the
-        // drawn meshes' cell edges, vertices and tile borders, where the
-        // ray-triangle test can slip through every adjacent triangle (and a
-        // tile border's neighbour tile is never tried). Those points fell to
-        // sea level (spikes down through the terrain). For them the DEM the
-        // drawn tile was built from gives the same height: its samples are
-        // the mesh's vertices (elevation x exaggeration, as
-        // MapGlobeVerticalTransform::terrainHeightM()), bilinear between.
-        // Not the navigation's all-tiles ray scan: far too slow for a
-        // lattice per frame.
-        CoordinateWGS84 coordinate;
-        coordinate.longitude_deg = longitude_deg;
-        coordinate.latitude_deg = latitude_deg;
         double height_m = 0.0;
         const bool height_known = this->globe_overlay_height_cache.height(
             longitude_deg, latitude_deg, &height_m,
-            [&preparation, &navigation, &coordinate, ray_start_height_m,
-             vertical_exaggeration](double *sampled_height_m,
-                                    MapBgfxGlobeHeightCache::Source *source) -> bool
+            [this, longitude_deg, latitude_deg](double *sampled_height_m,
+                                                MapBgfxGlobeHeightCache::Source *source) -> bool
         {
-            MapGlobeSurfacePreparation::DrawnTile tile;
-            const MapGlobeSurfacePreparation::DrawnSurfaceHeight drawn =
-                preparation.drawnSurfaceHeightAt(coordinate, ray_start_height_m,
-                                                 sampled_height_m, &tile);
-            *source = {tile.position_key, tile.collision_revision};
-            if (drawn
-                    == MapGlobeSurfacePreparation::DrawnSurfaceHeight::Relief
-                && std::isfinite(*sampled_height_m))
-                return true;
-            int visible_terrain_zoom = -1;
-            double visible_cell_size_m = 0.0;
-            if (!preparation.visibleTerrainSamplingAtCoordinate(
-                    coordinate, &visible_terrain_zoom, &visible_cell_size_m))
-                return false;
-            double elevation_m = 0.0;
-            double cell_size_m = 0.0;
-            if (!navigation.terrainElevationAtCoordinate(coordinate, &elevation_m, &cell_size_m)
-                || !std::isfinite(elevation_m))
-                return false;
-            *sampled_height_m = elevation_m * vertical_exaggeration;
-            return std::isfinite(*sampled_height_m);
-        }, [&preparation](const MapBgfxGlobeHeightCache::Source &source)
+            return drawnTerrainHeight(longitude_deg, latitude_deg, sampled_height_m, source);
+        }, [this](const MapBgfxGlobeHeightCache::Source &source)
         {
-            return preparation.drawnTileUnchanged({source.tile, source.revision});
+            return this->globe_surface->preparation().drawnTileUnchanged({source.tile, source.revision});
         });
         return height_known ? height_m : 0.0; // ellipsoid without relief
     };
@@ -2565,7 +2608,10 @@ void MapBgfxMapView::renderGlobeOverlay(const QSizeF &logical)
                               quint64(this->globe_overlay_height_cache.evictionCount()
                                       - evictions_before));
     this->overlay_gpu.uploadAtlas(&this->overlay_text_cache);
-    this->overlay_gpu.draw(this->map_view_id, this->overlay_canvas, logical, QPointF());
+    this->overlay_gpu.draw(this->map_view_id, this->overlay_canvas, logical, QPointF(), [&]
+    {
+        drawGlobeTerrainLines(logical, {frustum, {eye_x, eye_y, eye_z}});
+    });
     drawOverlayGlyphs(glyphs, logical, QPointF());
 }
 
@@ -3227,6 +3273,9 @@ bool MapBgfxMapView::adoptInitializedDevice()
     const bool hud_ready = imagery_ready && this->hud_gpu.initialize()
         && this->overlay_gpu.initialize() && this->label_gpu.initialize()
         && this->overlay_label_gpu.initialize();
+    // Without it only the lines on the ground are missing.
+    if (hud_ready)
+        this->terrain_lines_gpu.initialize(&MapBgfxBackend::loadProgram);
     // The globe is optional: without it (editor, or its GPU setup failed)
     // the 2D map works as before and the HUD offers no 3D.
     this->globe_ready = network_ready && imagery_ready && hud_ready

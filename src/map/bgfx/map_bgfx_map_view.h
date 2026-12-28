@@ -22,6 +22,7 @@
 #include "map/bgfx/map_bgfx_overlay_glyphs.h"
 #include "map/bgfx/map_bgfx_pan_reuse.h"
 #include "map/bgfx/map_bgfx_panorama_gpu.h"
+#include "map/bgfx/map_bgfx_terrain_lines_gpu.h"
 #include "map/core/map_frame_pacer.h"
 #include "map/render/map_camera_view_state.h"
 #include "map/render/map_globe_benchmark_sequence.h"
@@ -698,6 +699,14 @@ private:
     MapBgfxHudTextCache overlay_text_cache{2048};
     MapBgfxHudCanvas overlay_canvas;
     MapBgfxHudGpu overlay_gpu;
+    // The overlay's lines on the ground (MapBgfxHudCanvas::setTerrainLines()).
+    MapBgfxTerrainLinesGpu terrain_lines_gpu;
+    MapBgfxTerrainLinesGpu::Screen terrainLineScreen(const QSizeF &logical) const;
+    void drawGlobeTerrainLines(const QSizeF &logical, const MapBgfxTerrainLineMesh::Sight &sight);
+    // Of the surface as drawn, vertical exaggeration included; false where no
+    // terrain is drawn.
+    bool drawnTerrainHeight(double longitude_deg, double latitude_deg, double *height_m,
+                            MapBgfxGlobeHeightCache::Source *source) const;
     // Overlay text (annotations): its own glyph distance atlas (created on
     // first use: 1 MiB, never cleared under the map labels' feet and vice
     // versa), the glyph quads and their SDF program. deferred: glyphs were

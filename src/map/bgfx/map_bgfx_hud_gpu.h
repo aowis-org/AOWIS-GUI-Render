@@ -9,6 +9,8 @@
 
 #include <bgfx/bgfx.h>
 
+#include <functional>
+
 // bgfx side of the native HUD: one program, the HUD atlas texture (updated
 // only where MapBgfxHudTextCache changed) and one transient indexed draw per
 // frame, submitted last in the map view (Sequential), so the HUD is on top.
@@ -25,10 +27,15 @@ public:
     void uploadAtlas(MapBgfxHudTextCache *cache);
     // offset: logical px added to every vertex while it is copied into the
     // transient buffer (a draw list reused across a pan, map_bgfx_pan_reuse.h).
+    // draw_terrain_lines: called once where the canvas has its terrain lines,
+    // also if there is nothing else to draw.
     void draw(bgfx::ViewId view, const MapBgfxHudCanvas &canvas, const QSizeF &logical_viewport,
-              const QPointF &offset = QPointF());
+              const QPointF &offset = QPointF(), const std::function<void()> &draw_terrain_lines = {});
 
 private:
+    // Fills the transient buffers for the whole canvas.
+    bool copyToTransient(const MapBgfxHudCanvas &canvas, const QPointF &offset,
+                         bgfx::TransientVertexBuffer *vertices, bgfx::TransientIndexBuffer *indices);
     bgfx::VertexLayout layout;
     bgfx::ProgramHandle program = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle viewport_uniform = BGFX_INVALID_HANDLE;

@@ -857,6 +857,7 @@ if(AOWIS_RENDER_BUILD_MAP_CORE)
         src/map/bgfx/map_bgfx_pan_reuse.h
         src/map/bgfx/bgfx_antialiasing.h
         src/map/bgfx/map_bgfx_hud_canvas.h
+        src/map/bgfx/map_bgfx_terrain_lines.h
         src/map/bgfx/map_bgfx_hud_gpu.cpp
         src/map/bgfx/map_bgfx_hud_gpu.h
         src/map/bgfx/map_bgfx_hud_text_cache.cpp
@@ -1032,6 +1033,10 @@ if(AOWIS_RENDER_BUILD_MAP)
         src/map/bgfx/map_bgfx_hud.cpp
         src/map/bgfx/map_bgfx_labels.h
         src/map/bgfx/map_bgfx_labels.cpp
+        src/map/bgfx/map_bgfx_terrain_line_mesh.h
+        src/map/bgfx/map_bgfx_terrain_line_mesh.cpp
+        src/map/bgfx/map_bgfx_terrain_lines_gpu.h
+        src/map/bgfx/map_bgfx_terrain_lines_gpu.cpp
         src/map/bgfx/map_bgfx_map_view.h
         src/map/bgfx/map_bgfx_map_view.cpp
         src/map/core/map_frame_pacer.h
@@ -1057,7 +1062,8 @@ if(AOWIS_RENDER_BUILD_MAP)
         # the native-window focus policy.
         foreach(aowis_render_map_test IN ITEMS
                 bgfx_entity_style bgfx_2d_picking map_bgfx_layer_visibility bgfx_hud bgfx_labels
-                map_bgfx_map_view map_input_focus_policy map_benchmark_key_filter bgfx_frame_coordinator_flush)
+                map_bgfx_map_view map_input_focus_policy map_benchmark_key_filter bgfx_frame_coordinator_flush
+                terrain_line_mesh)
             string(REPLACE "_" "-" aowis_render_map_test_name "${aowis_render_map_test}")
             add_executable(aowis-render-${aowis_render_map_test_name}-tests
                 tests/${aowis_render_map_test}_test.cpp)
@@ -1068,6 +1074,16 @@ if(AOWIS_RENDER_BUILD_MAP)
             set_tests_properties(aowis-render-${aowis_render_map_test_name} PROPERTIES
                 LABELS "aowis;rendering" ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
         endforeach()
+        add_executable(aowis-render-terrain-lines-gpu-mock-tests
+            src/map/bgfx/map_bgfx_terrain_line_mesh.cpp
+            src/map/bgfx/map_bgfx_terrain_lines_gpu.cpp
+            tests/render_terrain_lines_gpu_mock_test.cpp)
+        target_link_libraries(aowis-render-terrain-lines-gpu-mock-tests PRIVATE AOWIS::RenderGeo)
+        target_include_directories(aowis-render-terrain-lines-gpu-mock-tests BEFORE PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/mock_bgfx")
+        add_test(NAME aowis-render-terrain-lines-gpu-mock
+            COMMAND aowis-render-terrain-lines-gpu-mock-tests)
+        set_tests_properties(aowis-render-terrain-lines-gpu-mock PROPERTIES LABELS "aowis;rendering")
         # Full-viewport input sweeps are CPU-intensive: never concurrently,
         # with a bounded timeout to detect genuine hangs.
         set_tests_properties(aowis-render-bgfx-hud PROPERTIES RUN_SERIAL TRUE TIMEOUT 240)
