@@ -997,7 +997,7 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advanceBoarding(MapGlobeWalking &wal
         // entrance opens, but cannot move away or stand on a steep slope.
         if (length(subtract(feet,session.reserved_feet_ecef)) > .20
             || character.ground == aowis::physics::CharacterGroundState::OnSteepGround
-            || (session.elapsed >= path.descentStart()
+            || (session.elapsed >= path.groundRequiredTime()
                 && character.ground != aowis::physics::CharacterGroundState::OnGround))
             return abort();
         // Recheck the reserved space before releasing the driver. Lift

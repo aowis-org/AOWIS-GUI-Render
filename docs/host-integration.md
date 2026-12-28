@@ -331,10 +331,12 @@ capsule teleport or camera cut. The nominal closed-door exit takes
 independently over another 1.525 seconds at the scripted 2x rate,
 without blocking walking or looking.
 
-The rear exit reverses the established rear boarding corridor, turns
-towards the rear hatch during opening, traverses the raised engine cover,
-descends the ladder, and finishes diagonally facing the SHERP. From a
-closed hatch it takes 4.925 seconds until handoff, then the correct rear
+The rear exit reverses the established rear boarding corridor. The
+camera immediately turns and leaves the seat while the rear hatch opens
+in parallel with traversal of the raised engine cover. The ladder is
+fully deployed before the camera reaches the opening. The player descends
+and finishes diagonally facing the SHERP. From a closed or partly open
+hatch it takes 3.60 seconds until handoff, then the correct rear
 rig closes independently over 1.325 seconds. The front rig is not opened
 by a rear exit. From the exterior chase view
 there is an explicit cut into the cockpit before the sequence starts.
@@ -354,7 +356,7 @@ have articulated collision shapes. The standalone
 `aowis-render-globe-vehicle-boarding` test covers front/rear sector classification, front-first fallback,
 blocked lower ladder corridors, body-space transforms, camera continuity, door timing,
 preview handoff and endpoint, and the reversible exit corridor,
-opening/departure order, hatch-facing exit, rear-sector selection,
+opening/departure order, parallel rear deployment, hatch-facing exit, rear-sector selection,
 rear boarding and exiting with independent closure. The terrain physics integration
 regression exercises exit cancellation, retry, final heading and immediate
 walking after release of the grounded character, as well as side-entry rejection, blocked-front rear exit, both-exits-blocked rejection, rear boarding

@@ -390,10 +390,14 @@ public:
     }
     void setLanding(Camera landing) { this->landing = landing; }
     bool rearExit() const { return this->rear; }
-    double descentStart() const
+    // Front access still requires the ladder to deploy before moving.
+    // Rear access starts walking immediately: the cabin traversal itself
+    // provides more time than the entire rear hatch deployment needs.
+    double groundRequiredTime() const
     {
         return std::max(.35,(exitDoorDuration(this->rear)-this->initial_door)/PlaybackRate);
     }
+    double descentStart() const { return this->rear ? 0.0 : groundRequiredTime(); }
     double duration() const { return descentStart()+(this->rear ? RearSeatSeconds : SeatSeconds)/PlaybackRate; }
     Sample sample(double seconds) const
     {
@@ -401,30 +405,35 @@ public:
         seconds = std::clamp(seconds,0.0,duration());
         const double open = exitDoorDuration(this->rear);
         if (seconds >= duration()) return {this->landing,open,Stage::Complete,this->rear};
-        // Aim at the actual front access hatch (offset to the right of
-        // the driver), not the direction of travel.
-        const Vector hatchPoint = this->rear ? Vector{0,1.85,-1.62} : Vector{EntranceX,1.63,1.48};
-        const Camera hatch = cameraAt(DriverEye.eye,subtract(hatchPoint,DriverEye.eye));
-        if (seconds < descentStart())
-            return {blend(this->initial,hatch,seconds/std::min(.50,descentStart())),
-                std::min(open,this->initial_door+seconds*PlaybackRate),
-                Stage::ExitOpen,this->rear};
-        const double elapsed = (seconds-descentStart())*PlaybackRate;
         if (this->rear)
         {
-            // Trace the same head-clearance curve backwards through the
-            // raised engine compartment. Keep facing the rear until the
-            // latter part of the ladder descent, then look back toward
-            // the vehicle. Unwrap yaw around 180 degrees for continuity.
-            const double yaw = hatch.yaw+std::remainder(180.0-hatch.yaw,360.0)*smooth(elapsed/1.6)
+            // The reverse corridor first crosses the cabin and engine
+            // cover. Run the hatch clock in parallel with that movement,
+            // not after a stationary turn. The fully open requirement is
+            // reached before crossing the same clearance threshold at
+            // which rear boarding may start closing the hatch.
+            static_assert(MapGlobeRearEntranceSeconds < RearSeatSeconds-RearClearSeconds);
+            const double elapsed = seconds*PlaybackRate;
+            const double door = std::min(open,this->initial_door+elapsed);
+            const double yaw = this->initial.yaw
+                +std::remainder(180.0-this->initial.yaw,360.0)*smooth(elapsed/1.80)
                 +std::remainder(this->landing.yaw-180.0,360.0)*smooth((elapsed-5.0)/(RearSeatSeconds-5.0));
-            const double down = hatch.pitch*(1.0-smooth(elapsed/1.4))
+            const double down = this->initial.pitch*(1.0-smooth(elapsed/1.4))
                 -18.0*smooth(elapsed/1.4)*(1.0-smooth((elapsed-2.7)/1.1))
                 -30.0*smooth((elapsed-3.8)/1.2)*(1.0-smooth((elapsed-5.65)/(RearSeatSeconds-5.65)))
                 +this->landing.pitch*smooth((elapsed-5.65)/(RearSeatSeconds-5.65));
-            return {{rearClimbEyeAt(this->landing.eye,RearSeatSeconds-elapsed),yaw,down},open,
-                elapsed < RearSeatSeconds-RearClearSeconds ? Stage::LeaveSeat : Stage::Descend,true};
+            const Stage stage = elapsed >= RearSeatSeconds-RearClearSeconds ? Stage::Descend
+                : door < open ? Stage::ExitOpen : Stage::LeaveSeat;
+            return {{rearClimbEyeAt(this->landing.eye,RearSeatSeconds-elapsed),yaw,down},door,stage,true};
         }
+        // Aim at the actual front access hatch (offset to the right of
+        // the driver), not the direction of travel.
+        const Camera hatch = cameraAt(DriverEye.eye,subtract({EntranceX,1.63,1.48},DriverEye.eye));
+        if (seconds < descentStart())
+            return {blend(this->initial,hatch,seconds/std::min(.50,descentStart())),
+                std::min(open,this->initial_door+seconds*PlaybackRate),
+                Stage::ExitOpen};
+        const double elapsed = (seconds-descentStart())*PlaybackRate;
         // Look to the centre of the vehicle as we leave the seat,
         // then down towards the treads. Begin the look back during
         // the latter part of the descent, easing to rest as the

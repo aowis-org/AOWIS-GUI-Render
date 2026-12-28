@@ -312,16 +312,24 @@ int main()
     {
         ExitPath path(seated,rearLanding,initialDoor,true);
         const auto start = path.sample(0);
-        CHECK(path.rearExit() && start.rear && start.stage == Stage::ExitOpen);
+        CHECK(path.rearExit() && start.rear);
+        CHECK(start.stage == (initialDoor < MapGlobeRearEntranceSeconds ? Stage::ExitOpen : Stage::LeaveSeat));
         CHECK(near(start.camera.eye,seated.eye) && near(direction(start.camera),direction(seated)));
         CHECK(near(start.door_seconds,initialDoor));
-        if (initialDoor == 0.0) CHECK(near(path.duration(),4.925));
-        const auto hatch = path.sample(path.descentStart());
-        CHECK(hatch.rear && hatch.stage == Stage::LeaveSeat);
-        CHECK(direction(hatch.camera).z < -.95);
-        CHECK(near(hatch.door_seconds,MapGlobeRearEntranceSeconds));
-        const auto engine = path.sample(path.descentStart()+(RearSeatSeconds-4.35)/PlaybackRate);
+        CHECK(near(path.descentStart(),0.0));
+        CHECK(near(path.duration(),RearSeatSeconds/PlaybackRate));
+        CHECK(path.groundRequiredTime() >= .35);
+        const auto turn = path.sample(.45);
+        CHECK(length(subtract(turn.camera.eye,seated.eye)) > .10);
+        CHECK(std::abs(std::remainder(turn.camera.yaw-seated.yaw,360.0)) > 20);
+        if (initialDoor == 0.0)
+            CHECK(turn.stage == Stage::ExitOpen && turn.door_seconds > 0.0 && turn.door_seconds < MapGlobeRearEntranceSeconds);
+        const auto facingRear = path.sample(.9);
+        CHECK(direction(facingRear.camera).z < -.90);
+        const auto engine = path.sample((RearSeatSeconds-4.35)/PlaybackRate);
         CHECK(engine.camera.eye.y > 2.15 && std::abs(engine.camera.eye.z-.10) < 1e-8);
+        const double clearTime = (RearSeatSeconds-RearClearSeconds)/PlaybackRate;
+        CHECK(near(path.sample(clearTime).door_seconds,MapGlobeRearEntranceSeconds));
         const auto end = path.sample(path.duration());
         CHECK(end.rear && end.stage == Stage::Complete);
         CHECK(near(end.camera.eye,rearLanding.eye) && near(direction(end.camera),direction(rearLanding)));
@@ -335,12 +343,13 @@ int main()
             CHECK(length(subtract(pose.camera.eye,previous.eye)) < .08);
             CHECK(std::abs(std::remainder(pose.camera.yaw-previous.yaw,360.0)) < 12);
             CHECK(pose.door_seconds >= 0.0 && pose.door_seconds <= MapGlobeRearEntranceSeconds);
-            if (t >= path.descentStart())
-            {
-                CHECK(near(pose.camera.eye,rearClimbEyeAt(rearLanding.eye,
-                    RearSeatSeconds-(t-path.descentStart())*PlaybackRate)));
+            CHECK(near(pose.camera.eye,rearClimbEyeAt(rearLanding.eye,RearSeatSeconds-t*PlaybackRate)));
+            CHECK(near(pose.door_seconds,std::min(MapGlobeRearEntranceSeconds,initialDoor+t*PlaybackRate)));
+            if (pose.stage == Stage::Descend)
                 CHECK(near(pose.door_seconds,MapGlobeRearEntranceSeconds));
-            }
+            // No stationary opening interval: even while the hatch moves,
+            // the eye follows the same uninterrupted reverse spatial curve.
+            CHECK(length(subtract(pose.camera.eye,seated.eye)) > 1e-8);
             previous = pose.camera;
         }
         constexpr double h=.00001;
@@ -351,6 +360,13 @@ int main()
             CHECK(length(subtract(subtract(mid.eye,left.eye),subtract(right.eye,mid.eye)))/h < .001);
             CHECK(std::abs(std::remainder(mid.yaw-left.yaw,360.0)
                 -std::remainder(right.yaw-mid.yaw,360.0))/h < .03);
+        }
+        if (initialDoor == 0.0)
+        {
+            const double t=MapGlobeRearEntranceSeconds/PlaybackRate;
+            const auto left=path.sample(t-h).camera, mid=path.sample(t).camera, right=path.sample(t+h).camera;
+            CHECK(length(subtract(mid.eye,left.eye))/h > .10);
+            CHECK(length(subtract(subtract(mid.eye,left.eye),subtract(right.eye,mid.eye)))/h < .001);
         }
         const Camera settled{{.04,1.67,-3.13},-44,3};
         path.setLanding(settled);

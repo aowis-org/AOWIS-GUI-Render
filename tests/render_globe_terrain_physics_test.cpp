@@ -487,14 +487,19 @@ int main()
     CHECK(physics.boardingSample() && physics.boardingSample()->rear);
     CHECK(physics.boardingSample()->stage == MapGlobeBoarding::Stage::ExitOpen);
     CHECK(physics.drivingVehicle() && rearWalker.boardingVehicle());
+    const auto initialRearExitEye = rearWalker.eyePose().eye;
     for (int i=0;i<20;++i)
         CHECK(physics.advanceWalking(surface,rearWalker,0,0,1.0/60.0,false) == Step::Moved);
+    CHECK(physics.boardingSample() && physics.boardingSample()->stage == MapGlobeBoarding::Stage::ExitOpen);
+    CHECK(physics.boardingSample()->door_seconds > 0.0 && physics.boardingSample()->door_seconds < MapGlobeRearEntranceSeconds);
+    CHECK(distance(initialRearExitEye,rearWalker.eyePose().eye) > .10);
     // Cancellation frees the reservation so the same rear exit can retry.
     CHECK(physics.toggleDriving(surface,rearWalker,bounds,true,vehicles,true));
     CHECK(physics.drivingVehicle() && !rearWalker.boardingVehicle() && !physics.boardingSample());
     CHECK(physics.toggleDriving(surface,rearWalker,bounds,true,vehicles,true));
     bool rearDescending = false;
-    for (int i=0;i<330 && rearWalker.boardingVehicle();++i)
+    int rearExitTicks = 0;
+    for (;rearExitTicks<240 && rearWalker.boardingVehicle();++rearExitTicks)
     {
         const auto sample = physics.boardingSample();
         CHECK(sample && sample->rear && physics.drivingVehicle());
@@ -509,6 +514,7 @@ int main()
             CHECK(distance(previous_eye,rearWalker.eyePose().eye) < .02);
         physics.captureVehicleStates(vehicles);
     }
+    CHECK(rearExitTicks <= 217);
     CHECK(rearDescending && !rearWalker.boardingVehicle() && !rearWalker.drivingVehicle() && !physics.drivingVehicle());
     CHECK(!physics.takeBoardingInterrupted());
     const auto rearExited = rearWalker.feetPosition();
