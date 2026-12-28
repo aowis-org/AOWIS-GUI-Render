@@ -53,6 +53,19 @@ int main()
     for (double initialDoor : {0.0,1.0,MapGlobeEntranceTimes.back()})
     {
         const Path path(initial,1.7,initialDoor);
+        // Preserve the exact old authored time, played at double speed.
+        const double oldAlign = std::clamp(.65+.45*length(subtract(initial.eye,Vector{EntranceX,1.7,StagingForward})),.65,1.60);
+        const double oldDuration = oldAlign+(MapGlobeEntranceTimes.back()-initialDoor)
+            +ClearEntranceSeconds+MapGlobeEntranceTimes.back();
+        CHECK(near(path.duration(),oldDuration*.5));
+        CHECK(near(path.alignEnd(),oldAlign*.5));
+        CHECK(near(path.climbStart()-path.alignEnd(),(MapGlobeEntranceTimes.back()-initialDoor)*.5));
+        if (initialDoor < MapGlobeEntranceTimes.back())
+        {
+            const double halfOpening = (path.climbStart()+path.alignEnd())*.5;
+            CHECK(near(path.sample(halfOpening).door_seconds,
+                (initialDoor+MapGlobeEntranceTimes.back())*.5));
+        }
         const auto start = path.sample(0);
         CHECK(start.stage == Stage::Align);
         CHECK(near(start.camera.eye,initial.eye));
@@ -68,13 +81,56 @@ int main()
         CHECK(end.stage == Stage::Complete);
         CHECK(near(end.camera.eye,DriverEye.eye));
         CHECK(near(direction(end.camera),Vector{0,0,1}));
-        CHECK(near(end.door_seconds,0));
+        CHECK(end.door_seconds == 0.0);
+        CHECK(near(path.sample((path.closingStart()+path.duration())*.5).door_seconds,
+            MapGlobeEntranceTimes.back()*.5));
+
+        // The intermediate climb/seat points are pass-through knots,
+        // not individual eased moves. Verify nonzero forward velocity
+        // and continuity of BOTH its first and second derivatives.
+        constexpr double h = .00001;
+        const auto delta = [](const Camera &a,const Camera &b) {
+            return std::array<double,5>{a.eye.x-b.eye.x,a.eye.y-b.eye.y,a.eye.z-b.eye.z,
+                std::remainder(a.yaw-b.yaw,360.0),a.pitch-b.pitch};
+        };
+        for (const double knot : {.46,.95,1.42,1.89,2.34,2.80,3.30,SeatSeconds})
+        {
+            const double t = path.climbStart()+knot/PlaybackRate;
+            const auto v0 = delta(path.sample(t-h).camera,path.sample(t-2*h).camera);
+            const auto vl = delta(path.sample(t).camera,path.sample(t-h).camera);
+            const auto vr = delta(path.sample(t+h).camera,path.sample(t).camera);
+            const auto v1 = delta(path.sample(t+2*h).camera,path.sample(t+h).camera);
+            if (knot < SeatSeconds)
+                CHECK(vl[2]/h < -.15 && vr[2]/h < -.15);
+            else
+                CHECK(std::abs(vl[2]/h) < .001 && std::abs(vr[2]/h) < .001);
+            for (std::size_t i=0;i<vl.size();++i)
+            {
+                const double velocityTolerance = i<3 ? .001 : .03;
+                const double accelerationTolerance = i<3 ? .04 : 1.0;
+                CHECK(std::abs((vl[i]-vr[i])/h) < velocityTolerance);
+                CHECK(std::abs(((vl[i]-v0[i])-(v1[i]-vr[i]))/(h*h)) < accelerationTolerance);
+            }
+        }
+
+        // At alignment/wait/climb boundaries translation and orientation
+        // ease all the way to rest, even for an already-open entrance.
+        for (double t : {path.alignEnd(),path.climbStart()})
+        {
+            const auto left = delta(path.sample(t).camera,path.sample(t-h).camera);
+            const auto right = delta(path.sample(t+h).camera,path.sample(t).camera);
+            for (std::size_t i=0;i<left.size();++i)
+                CHECK(std::abs(left[i]/h) < .001 && std::abs(right[i]/h) < .001);
+        }
+
         Camera previous = start.camera;
         for (double t=.01; t<path.duration(); t+=.01)
         {
             const auto pose = path.sample(t);
             CHECK(finite(pose.camera.eye));
-            CHECK(length(subtract(pose.camera.eye,previous.eye)) < .04);
+            CHECK(length(subtract(pose.camera.eye,previous.eye)) < .08);
+            if (t > path.climbStart()+.01)
+                CHECK(pose.camera.eye.z <= previous.eye.z+1e-9);
             CHECK(std::abs(std::remainder(pose.camera.yaw-previous.yaw,360.0)) < 5);
             CHECK(pose.door_seconds >= 0 && pose.door_seconds <= MapGlobeEntranceTimes.back());
             previous = pose.camera;

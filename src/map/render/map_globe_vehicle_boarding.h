@@ -80,10 +80,12 @@ inline Camera cameraAt(Vector eye,Vector look)
     return {eye,std::atan2(look.x,look.z)*180.0/std::numbers::pi,
         std::atan2(look.y,std::hypot(look.x,look.z))*180.0/std::numbers::pi};
 }
+// Quintic ease only at genuine stops (alignment, the wait for the
+// entrance, and the final seat), not at every intermediate keyframe.
 inline double smooth(double t)
 {
     t = std::clamp(t,0.0,1.0);
-    return t*t*(3.0-2.0*t);
+    return t*t*t*(10.0+t*(-15.0+6.0*t));
 }
 inline Camera blend(Camera a,Camera b,double t)
 {
@@ -92,10 +94,49 @@ inline Camera blend(Camera a,Camera b,double t)
         a.yaw+std::remainder(b.yaw-a.yaw,360.0)*t,std::lerp(a.pitch,b.pitch,t)};
 }
 
+// Shape-preserving quintic motion through the authored keyframes.
+// The velocity at a knot is shared by the two adjoining segments;
+// both also have zero acceleration there (C2). Harmonic-mean tangents
+// keep movement flowing without overshooting a tight cabin clearance.
+// The 1.25 cap makes the six Bezier controls monotone even for a
+// large change of spacing between consecutive keyframes.
+template<std::size_t N,typename Value>
+double throughKeyframes(const std::array<double,N> &times,Value value,std::size_t right,double t)
+{
+    const auto tangent = [&](std::size_t i) {
+        if (i == 0 || i+1 == N) return 0.0;
+        const double h0 = times[i]-times[i-1];
+        const double h1 = times[i+1]-times[i];
+        const double d0 = (value(i)-value(i-1))/h0;
+        const double d1 = (value(i+1)-value(i))/h1;
+        if (d0 == 0.0 || d1 == 0.0 || std::signbit(d0) != std::signbit(d1))
+            return 0.0;
+        const double w0 = 2.0*h1+h0, w1 = h1+2.0*h0;
+        const double mean = (w0+w1)/(w0/d0+w1/d1);
+        return std::copysign(std::min(std::abs(mean),1.25*std::min(std::abs(d0),std::abs(d1))),mean);
+    };
+    const std::size_t left = right-1;
+    const double h = times[right]-times[left];
+    const double a = value(left), b = value(right);
+    const double da = h*tangent(left)/5.0, db = h*tangent(right)/5.0;
+    std::array<double,6> controls{a,a+da,a+2.0*da,b-2.0*db,b-db,b};
+    // de Casteljau evaluation is stable at both ends of a segment.
+    t = std::clamp(t,0.0,1.0);
+    for (std::size_t n=controls.size()-1;n>0;--n)
+        for (std::size_t i=0;i<n;++i)
+            controls[i] = std::lerp(controls[i],controls[i+1],t);
+    return controls.front();
+}
+
+// Authored seconds describe the original motion; the entire boarding
+// sequence plays at twice that rate, including the entrance mechanics.
+// Keep the independent Tab-menu preview clock unchanged.
+inline constexpr double PlaybackRate = 2.0;
 inline constexpr double StagingForward = 2.85;
 inline constexpr double EntranceX = .05;
 inline constexpr double ClearEntranceSeconds = 2.80;
 inline constexpr double SeatSeconds = 3.95;
+inline constexpr double TurnStartSeconds = 2.34;
 inline constexpr Camera DriverEye{{-.36,2.03,.71},0.0,0.0};
 enum class Stage { Align, Open, Climb, Seat, Close, Complete };
 
@@ -119,36 +160,47 @@ public:
           align_seconds(std::clamp(.65+.45*length(subtract(initial.eye,this->staging.eye)),.65,1.60))
     {
     }
-    double alignEnd() const { return this->align_seconds; }
-    double climbStart() const { return alignEnd()+MapGlobeEntranceTimes.back()-this->initial_door; }
-    double closingStart() const { return climbStart()+ClearEntranceSeconds; }
-    double duration() const { return closingStart()+MapGlobeEntranceTimes.back(); }
+    double alignEnd() const { return this->align_seconds/PlaybackRate; }
+    double climbStart() const { return alignEnd()+(MapGlobeEntranceTimes.back()-this->initial_door)/PlaybackRate; }
+    double closingStart() const { return climbStart()+ClearEntranceSeconds/PlaybackRate; }
+    double duration() const { return closingStart()+MapGlobeEntranceTimes.back()/PlaybackRate; }
     Sample sample(double seconds) const
     {
         if (!std::isfinite(seconds)) seconds = 0.0;
         seconds = std::clamp(seconds,0.0,duration());
+        if (seconds >= duration())
+            return {DriverEye,0.0,Stage::Complete};
         if (seconds < alignEnd())
             return {blend(this->initial,this->staging,seconds/alignEnd()),this->initial_door,Stage::Align};
         if (seconds < climbStart())
-            return {this->staging,this->initial_door+seconds-alignEnd(),Stage::Open};
-        const double climb = seconds-climbStart();
+            return {this->staging,this->initial_door+(seconds-alignEnd())*PlaybackRate,Stage::Open};
+        const double climb = (seconds-climbStart())*PlaybackRate;
         const std::array<double,9> times{0,.46,.95,1.42,1.89,2.34,2.80,3.30,SeatSeconds};
-        const std::array<Camera,9> cameras{{
-            this->staging, {{.05,1.70,2.57},180,-33}, {{.05,1.83,2.38},180,-24},
-            {{.05,1.92,2.16},180,-13}, {{.05,1.91,1.90},180,-5},
-            {{.05,1.91,1.52},180,-4}, {{.05,1.94,1.24},185,-9},
-            {{-.20,1.94,1.12},265,-6}, DriverEye}};
+        const std::array<Vector,9> eyes{{
+            this->staging.eye, {.05,1.70,2.57}, {.05,1.83,2.38},
+            {.05,1.92,2.16}, {.05,1.91,1.90},
+            {.05,1.91,1.52}, {.05,1.94,1.24},
+            {-.20,1.94,1.12}, DriverEye.eye}};
+        const std::array<double,9> pitches{this->staging.pitch,-33,-24,-13,-5,-4,-9,-6,DriverEye.pitch};
         Camera camera = DriverEye;
         for (std::size_t i=1;i<times.size();++i)
             if (climb < times[i])
             {
-                camera = blend(cameras[i-1],cameras[i],(climb-times[i-1])/(times[i]-times[i-1]));
+                const double t = (climb-times[i-1])/(times[i]-times[i-1]);
+                const auto curve = [&](auto value) { return throughKeyframes(times,value,i,t); };
+                camera.eye = {curve([&](std::size_t k) { return eyes[k].x; }),
+                              curve([&](std::size_t k) { return eyes[k].y; }),
+                              curve([&](std::size_t k) { return eyes[k].z; })};
+                // One smooth half-turn into the seat, independent of
+                // the camera position knots. Begin near the doorway,
+                // using an unwrapped angle through 360 degrees.
+                camera.yaw = 180.0+180.0*smooth((climb-TurnStartSeconds)/(SeatSeconds-TurnStartSeconds));
+                camera.pitch = curve([&](std::size_t k) { return pitches[k]; });
                 break;
             }
         const double door = std::clamp(MapGlobeEntranceTimes.back()-
-            std::max(0.0,seconds-closingStart()),0.0,MapGlobeEntranceTimes.back());
-        const Stage stage = seconds >= duration() ? Stage::Complete
-            : climb < ClearEntranceSeconds ? Stage::Climb
+            std::max(0.0,seconds-closingStart())*PlaybackRate,0.0,MapGlobeEntranceTimes.back());
+        const Stage stage = climb < ClearEntranceSeconds ? Stage::Climb
             : climb < SeatSeconds ? Stage::Seat : Stage::Close;
         return {camera,door,stage};
     }

@@ -132,7 +132,9 @@ std::optional<MapGlobeBoarding::Path> buildBoardingPath(
     // vehicles still block the sweep. The real character stays grounded.
     constexpr double cameraRadius = .12;
     Vector previous = start;
-    const int steps = int(std::ceil(path.duration()/.10));
+    // Curved motion must be swept in shorter chords even though
+    // the sequence now plays twice as fast.
+    const int steps = int(std::ceil(path.duration()/.025));
     for (int i=1;i<=steps;++i)
     {
         const Vector next = fromModel(body,bounds,path.sample(path.duration()*i/steps).camera.eye);

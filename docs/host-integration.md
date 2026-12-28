@@ -274,7 +274,12 @@ camera to the ladder, opens the rig from its current pose, climbs while
 ducking below the raised windshield, and turns into the driver's seat.
 Closing starts once the camera passes the sill. Only after the closure
 finishes is the character removed and cockpit driving enabled. The
-complete sequence takes about ten seconds from a closed door. Input is
+complete sequence takes about five seconds from a closed door (2x
+playback). A shape-preserving quintic camera trajectory passes through
+the climb keyframes with continuous velocity and acceleration; it no
+longer stops at each one. A single smooth half-turn into the driver's
+seat is independent of the positional keyframes. The independent manual
+door preview retains its original timing. Input is
 locked except Enter to cancel (restoring the reserved ground camera),
 or Escape to leave walking. Terrain and other vehicles are checked with
 a swept head sphere; movement or excessive roll of the selected body
