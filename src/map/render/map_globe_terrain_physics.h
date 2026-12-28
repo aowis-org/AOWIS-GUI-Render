@@ -48,8 +48,8 @@ public:
     // for missing bodies. The host must submit fresh input on resume.
     bool setVehicleDriveInput(std::uint64_t id, aowis::physics::VehicleDriveInput input);
     void parkVehicles();
-    // Toggle the driver's seat at the closest stopped vehicle within reach.
-    // On exit reserve a safe front landing (legacy side exit for static rigs).
+    // Board at the closest available front/rear entrance. Exit reserves
+    // a safe front landing first, then tries the rear; no instant access.
     bool toggleDriving(const MapGlobeSurfacePreparation &surface, MapGlobeWalking &walking,
                        const MapGlobeVehicleBounds &bounds,
                        bool entranceAvailable = false,

@@ -194,11 +194,6 @@ int main()
     const auto rear = mapGlobeVehicleCockpitCamera(access,cockpit_bounds,180,0);
     CHECK(near(std::abs(rear.heading_deg),90) && rear.heading_deg < 0);
     CHECK(near(rear.eye.x,cockpit.eye.x) && near(rear.eye.y,cockpit.eye.y));
-    const auto left_exit = mapGlobeVehicleSideExit(access,access_extent,-1);
-    const auto right_exit = mapGlobeVehicleSideExit(access,access_extent,1);
-    CHECK(left_exit.z < -2.0 && right_exit.z > 2.0);
-    CHECK(mapGlobeVehicleAccessDistance(right_exit,access,access_extent) > 0.8);
-
     CHECK(near(mapGlobeChaseTerrainDistance(4.0, 0.3,
         [](double) -> std::optional<double> { return std::nullopt; }), 4.0));
     CHECK(near(mapGlobeChaseTerrainDistance(4.0, 0.3,

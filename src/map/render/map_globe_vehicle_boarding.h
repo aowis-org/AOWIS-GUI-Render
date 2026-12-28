@@ -41,8 +41,8 @@ inline bool frontApproach(Vector feet,const MapGlobeVehicleBounds &bounds)
 {
     if (!finite(feet)) return false;
     // The front plane and a narrow front sector, not a compass heading
-    // or the direction the player happens to look. Side access
-    // retains instant boarding. A player on top of a tire isn't in the sector.
+    // or the direction the player happens to look. A player beside
+    // or on top of a tire is not in the sector.
     const double forward = feet.z-bounds.maximum.z;
     const double halfWidth = (bounds.maximum.x-bounds.minimum.x)*.5;
     return forward >= -.025 && forward <= 2.05
@@ -60,8 +60,18 @@ inline bool rearApproach(Vector feet,const MapGlobeVehicleBounds &bounds)
         && feet.y >= bounds.minimum.y-.45 && feet.y <= bounds.minimum.y+.45;
 }
 
-// The animated approach requires a more stable vehicle than the existing
-// instant access threshold; a tilted/rolling vehicle is never a moving target.
+// Only a sector with an articulated entrance is eligible. No side or
+// missing-rig fallback can place a player straight into the seat.
+inline std::optional<MapGlobeEntranceSide> boardingSide(Vector feet,
+    const MapGlobeVehicleBounds &bounds,bool frontAvailable,bool rearAvailable)
+{
+    if (frontAvailable && frontApproach(feet,bounds)) return MapGlobeEntranceSide::Front;
+    if (rearAvailable && rearApproach(feet,bounds)) return MapGlobeEntranceSide::Rear;
+    return std::nullopt;
+}
+
+// The animated approach requires a stable vehicle; a tilted/rolling
+// vehicle is never a moving target.
 inline bool stable(const BodyState &body)
 {
     return finite(body.center) && finite(body.axisY) && body.axisY.y >= .94
@@ -322,6 +332,47 @@ private:
 // End diagonally looking back at the front of the vehicle rather
 // than straight ahead, with the player free to turn farther.
 inline constexpr double ExitLookBackDegrees = 135.0;
+inline double exitOutwardYaw(bool rear) { return rear ? 180.0 : 0.0; }
+inline double exitDoorDuration(bool rear)
+{
+    return rear ? MapGlobeRearEntranceSeconds : MapGlobeEntranceTimes.back();
+}
+
+inline bool validExitLanding(Camera target,bool rear)
+{
+    const double forward = rear ? -target.eye.z : target.eye.z;
+    return finite(target.eye) && std::isfinite(target.yaw) && std::isfinite(target.pitch)
+        && forward >= (rear ? 2.70 : 2.45) && forward <= (rear ? 3.65 : 3.40)
+        && std::abs(target.eye.x-(rear ? 0.0 : EntranceX)) <= .50;
+}
+
+// Try the front first. A failed candidate must leave walking and physics
+// occupancy unchanged, so the same Enter press can try the rear instead.
+template<typename TryExit>
+bool tryExit(bool frontAvailable,bool rearAvailable,TryExit attempt)
+{
+    return (frontAvailable && attempt(false)) || (rearAvailable && attempt(true));
+}
+
+// In addition to head clearance and the destination capsule, check the
+// exterior ladder corridor below head height. A low obstacle in front of
+// the hatch must not be missed merely because the camera can pass above it.
+// This is a conservative access check, not articulated door collision.
+template<typename SweepClear>
+bool exitLowerCorridorClear(const MapGlobeVehicleBounds &bounds,bool rear,
+    Vector landingEye,SweepClear clear)
+{
+    const double x = rear ? 0.0 : EntranceX;
+    const double doorZ = rear ? bounds.minimum.z : bounds.maximum.z;
+    for (double offset : {-.20,.20})
+        for (double height : {.60,1.10})
+        {
+            const Vector start{x+offset,bounds.minimum.y+height,doorZ};
+            const Vector end{landingEye.x+offset,start.y,landingEye.z};
+            if (!clear(start,end,.18)) return false;
+        }
+    return true;
+}
 
 // Exit from either driving camera. The exterior camera is switched to
 // the seat by the host; the view turns toward the hatch immediately as
@@ -332,30 +383,48 @@ inline constexpr double ExitLookBackDegrees = 135.0;
 class ExitPath
 {
 public:
-    ExitPath(Camera initial,Camera landing,double initialDoorSeconds)
+    ExitPath(Camera initial,Camera landing,double initialDoorSeconds,bool rear = false)
         : initial(initial), landing(landing),
-          initial_door(std::clamp(initialDoorSeconds,0.0,MapGlobeEntranceTimes.back()))
+          initial_door(std::clamp(initialDoorSeconds,0.0,exitDoorDuration(rear))), rear(rear)
     {
     }
     void setLanding(Camera landing) { this->landing = landing; }
+    bool rearExit() const { return this->rear; }
     double descentStart() const
     {
-        return std::max(.35,(MapGlobeEntranceTimes.back()-this->initial_door)/PlaybackRate);
+        return std::max(.35,(exitDoorDuration(this->rear)-this->initial_door)/PlaybackRate);
     }
-    double duration() const { return descentStart()+SeatSeconds/PlaybackRate; }
+    double duration() const { return descentStart()+(this->rear ? RearSeatSeconds : SeatSeconds)/PlaybackRate; }
     Sample sample(double seconds) const
     {
         if (!std::isfinite(seconds)) seconds = 0.0;
         seconds = std::clamp(seconds,0.0,duration());
-        if (seconds >= duration()) return {this->landing,MapGlobeEntranceTimes.back(),Stage::Complete};
+        const double open = exitDoorDuration(this->rear);
+        if (seconds >= duration()) return {this->landing,open,Stage::Complete,this->rear};
         // Aim at the actual front access hatch (offset to the right of
         // the driver), not the direction of travel.
-        const Camera hatch = cameraAt(DriverEye.eye,subtract({EntranceX,1.63,1.48},DriverEye.eye));
+        const Vector hatchPoint = this->rear ? Vector{0,1.85,-1.62} : Vector{EntranceX,1.63,1.48};
+        const Camera hatch = cameraAt(DriverEye.eye,subtract(hatchPoint,DriverEye.eye));
         if (seconds < descentStart())
             return {blend(this->initial,hatch,seconds/std::min(.50,descentStart())),
-                std::min(MapGlobeEntranceTimes.back(),this->initial_door+seconds*PlaybackRate),
-                Stage::ExitOpen};
+                std::min(open,this->initial_door+seconds*PlaybackRate),
+                Stage::ExitOpen,this->rear};
         const double elapsed = (seconds-descentStart())*PlaybackRate;
+        if (this->rear)
+        {
+            // Trace the same head-clearance curve backwards through the
+            // raised engine compartment. Keep facing the rear until the
+            // latter part of the ladder descent, then look back toward
+            // the vehicle. Unwrap yaw around 180 degrees for continuity.
+            const double yaw = hatch.yaw+std::remainder(180.0-hatch.yaw,360.0)*smooth(elapsed/1.6)
+                +std::remainder(this->landing.yaw-180.0,360.0)*smooth((elapsed-5.0)/(RearSeatSeconds-5.0));
+            const double down = hatch.pitch*(1.0-smooth(elapsed/1.4))
+                -18.0*smooth(elapsed/1.4)*(1.0-smooth((elapsed-2.7)/1.1))
+                -30.0*smooth((elapsed-3.8)/1.2)*(1.0-smooth((elapsed-5.65)/(RearSeatSeconds-5.65)))
+                +this->landing.pitch*smooth((elapsed-5.65)/(RearSeatSeconds-5.65));
+            return {{rearClimbEyeAt(this->landing.eye,RearSeatSeconds-elapsed),yaw,down},open,
+                elapsed < RearSeatSeconds-RearClearSeconds ? Stage::LeaveSeat : Stage::Descend,true};
+        }
         // Look to the centre of the vehicle as we leave the seat,
         // then down towards the treads. Begin the look back during
         // the latter part of the descent, easing to rest as the
@@ -367,13 +436,14 @@ public:
         const Camera camera{climbEyeAt(this->landing.eye,SeatSeconds-elapsed),
             hatch.yaw*turn+std::remainder(this->landing.yaw,360.0)*lookBack,
             down+this->landing.pitch*level};
-        return {camera,MapGlobeEntranceTimes.back(),
+        return {camera,open,
             elapsed < SeatSeconds-ClearEntranceSeconds ? Stage::LeaveSeat : Stage::Descend};
     }
 private:
     Camera initial;
     Camera landing;
     double initial_door;
+    bool rear;
 };
 } // namespace MapGlobeBoarding
 

@@ -257,17 +257,53 @@ int main()
     CHECK(distance(vehicles[0].physical_state->center,saved_vehicle.center) < 0.002);
     CHECK(distance(vehicles[0].physical_state->axisY,saved_vehicle.axisY) < 0.001);
     CHECK(distance(vehicles[0].physical_state->linearVelocity,saved_vehicle.linearVelocity) < 0.001);
-    // Move the test's walking state into access range beside the restored
-    // stopped SHERP. Enter uses its live chassis; the driving camera
-    // replaces the capsule until a clear terrain exit is available.
-    double board_lon = 0.0, board_lat = 0.0;
-    CHECK(GeoWgs84Ellipsoid::ecefToGeodetic(
-        GeoWgs84Ellipsoid::EcefPositionD{saved_vehicle.center.x,saved_vehicle.center.y,saved_vehicle.center.z},
-        &board_lon,&board_lat));
-    CHECK(GeoWgs84Ellipsoid::offsetGeodetic(board_lon,board_lat,0,1.8,&board_lon,&board_lat));
-    MapGlobeWalking driver(board_lon,board_lat,0,90);
-    CHECK(physics.toggleDriving(surface,driver,bounds));
-    CHECK(driver.drivingVehicle() && physics.drivingVehicle());
+    // Spawn real grounded characters at the side and front in turn.
+    // The old instant side-entry shortcut must not work even with both
+    // animated entrances available. Reset to place a fresh capsule,
+    // rather than teleporting only the published walking camera.
+    const auto walkerAt = [&](aowis::physics::Vector point) {
+        const auto feet = MapGlobeBoarding::fromModel(*vehicles[0].physical_state,bounds,point);
+        double lon=0,lat=0,height=0;
+        GeoWgs84Ellipsoid::ecefToGeodetic(
+            GeoWgs84Ellipsoid::EcefPositionD{feet.x,feet.y,feet.z},&lon,&lat,&height);
+        return MapGlobeWalking(lon,lat,height,90);
+    };
+    const auto spawnWalker = [&](MapGlobeWalking &walker) {
+        physics.reset();
+        eye = walker.eyePose();
+        model.setGlobeEyePose(eye);
+        surface.prepareVisibleWindow(viewport);
+        if (!settle() || !physics.coverageReady()) return false;
+        physics.syncVehicleColliders(surface,vehicles,bounds,eye);
+        for (int i=0;i<120;++i)
+        {
+            if (physics.advanceWalking(surface,walker,0,0,1.0/60.0,false) == Step::Waiting)
+                return false;
+            physics.captureVehicleStates(vehicles);
+        }
+        return true;
+    };
+    MapGlobeWalking sideWalker = walkerAt({1.8,.05,0});
+    CHECK(spawnWalker(sideWalker));
+    CHECK(!physics.toggleDriving(surface,sideWalker,bounds,true,vehicles,true));
+    CHECK(!physics.drivingVehicle() && !sideWalker.drivingVehicle() && !sideWalker.boardingVehicle());
+    MapGlobeWalking driver = walkerAt({MapGlobeBoarding::EntranceX,.05,MapGlobeBoarding::StagingForward});
+    CHECK(spawnWalker(driver));
+    // Missing rigs no longer allow instant access, even from the front.
+    CHECK(!physics.toggleDriving(surface,driver,bounds,false,vehicles,false));
+    CHECK(physics.toggleDriving(surface,driver,bounds,true,vehicles,true));
+    CHECK(driver.boardingVehicle() && !driver.drivingVehicle());
+    for (int i=0;i<360 && driver.boardingVehicle();++i)
+    {
+        const auto sample=physics.boardingSample();
+        CHECK(sample && !sample->rear);
+        CHECK(physics.advanceWalking(surface,driver,0,0,1.0/60.0,false) == Step::Moved);
+        physics.captureVehicleStates(vehicles);
+    }
+    CHECK(driver.drivingVehicle() && physics.drivingVehicle() && !driver.boardingVehicle() && driver.cockpitCamera());
+    CHECK(!physics.takeBoardingInterrupted());
+    driver.toggleDrivingCamera();
+    CHECK(physics.advanceWalking(surface,driver,0,0,1.0/60.0,false) != Step::Waiting);
     const MapGlobeChaseDiagnostics initial_camera = physics.chaseDiagnostics();
     CHECK(initial_camera.coverage_ready && initial_camera.radial_casts > 0);
     CHECK(initial_camera.mode == MapGlobeChaseMode::Chase ||
@@ -319,16 +355,17 @@ int main()
     }
     // Exit from the chase view into the scripted cockpit sequence.
     // Retry after cancellation must free the first reserved capsule.
-    CHECK(physics.toggleDriving(surface,driver,bounds,true,vehicles));
+    CHECK(physics.toggleDriving(surface,driver,bounds,true,vehicles,true));
     CHECK(physics.drivingVehicle() && driver.drivingVehicle() && driver.boardingVehicle() && driver.cockpitCamera());
-    CHECK(physics.boardingSample() && physics.boardingSample()->stage == MapGlobeBoarding::Stage::ExitOpen);
+    CHECK(physics.boardingSample() && !physics.boardingSample()->rear
+        && physics.boardingSample()->stage == MapGlobeBoarding::Stage::ExitOpen);
     CHECK(!physics.setVehicleDriveInput(vehicles[0].id,{1,1}));
     for (int i=0;i<30;++i)
         CHECK(physics.advanceWalking(surface,driver,0,1,1.0/60.0,false) == Step::Moved);
-    CHECK(physics.toggleDriving(surface,driver,bounds,true,vehicles));
+    CHECK(physics.toggleDriving(surface,driver,bounds,true,vehicles,true));
     CHECK(physics.drivingVehicle() && driver.drivingVehicle() && !driver.boardingVehicle());
     CHECK(!physics.boardingSample());
-    CHECK(physics.toggleDriving(surface,driver,bounds,true,vehicles));
+    CHECK(physics.toggleDriving(surface,driver,bounds,true,vehicles,true));
     bool descending = false;
     int exit_ticks = 0;
     for (;exit_ticks<240 && driver.boardingVehicle();++exit_ticks)
@@ -361,15 +398,11 @@ int main()
     for (int i=0;i<6;++i)
         CHECK(physics.advanceWalking(surface,driver,0,-1,1.0/60.0,false) != Step::Waiting);
     CHECK(distance(exited,driver.feetPosition()) > .05);
-    // Compatibility for non-articulated assets still provides the
-    // existing instant entry and safe side dismount.
-    CHECK(physics.toggleDriving(surface,driver,bounds));
-    CHECK(driver.drivingVehicle() && physics.drivingVehicle());
-    CHECK(physics.toggleDriving(surface,driver,bounds));
-    CHECK(!driver.drivingVehicle() && !physics.drivingVehicle());
+    // Non-articulated assets must not bypass the entrance animation.
+    CHECK(!physics.toggleDriving(surface,driver,bounds));
+    CHECK(!driver.drivingVehicle() && !physics.drivingVehicle() && !driver.boardingVehicle());
     CHECK(physics.chaseDiagnostics().mode == MapGlobeChaseMode::Inactive);
     CHECK(std::abs(driver.groundHeightM()) < 0.2);
-    CHECK(physics.advanceWalking(surface,driver,0,0,1.0/60.0,false) != Step::Waiting);
 
     physics.reset();
     CHECK(physics.bodyCount() == 0 && !physics.coverageReady() && physics.vehicleColliderCount() == 0);
@@ -421,6 +454,73 @@ int main()
     const auto rearEye = rearWalker.eyePose().eye;
     const auto seatEye = MapGlobeBoarding::fromModel(*vehicles[0].physical_state,bounds,MapGlobeBoarding::DriverEye.eye);
     CHECK(distance(rearEye,seatEye) < .02);
+    // Two actual stopped vehicle bodies block the front and rear landing
+    // areas. Neither exit may alter occupancy, camera or reservation.
+    const auto addBlocker = [&](std::uint64_t id,double z) {
+        const auto position = MapGlobeBoarding::fromModel(*vehicles[0].physical_state,bounds,{0,0,z});
+        double lon=0,lat=0,height=0;
+        if (!GeoWgs84Ellipsoid::ecefToGeodetic(
+            GeoWgs84Ellipsoid::EcefPositionD{position.x,position.y,position.z},&lon,&lat,&height))
+            return false;
+        vehicles.push_back({id,lon,lat,0,vehicles[0].heading});
+        return true;
+    };
+    CHECK(addBlocker(3,5.1) && addBlocker(4,-5.35));
+    physics.syncVehicleColliders(surface,vehicles,bounds,rearWalker.eyePose());
+    CHECK(physics.vehicleColliderCount() == 3);
+    for (int i=0;i<180;++i)
+    {
+        CHECK(physics.advanceWalking(surface,rearWalker,0,0,1.0/60.0,false) != Step::Waiting);
+        physics.captureVehicleStates(vehicles);
+    }
+    const auto blockedEye = rearWalker.eyePose().eye;
+    CHECK(!physics.toggleDriving(surface,rearWalker,bounds,true,vehicles,true));
+    CHECK(physics.drivingVehicle() && rearWalker.drivingVehicle() && !rearWalker.boardingVehicle());
+    CHECK(!physics.boardingSample() && distance(blockedEye,rearWalker.eyePose().eye)<1e-6);
+    // Remove only the rear blocker. The front is still unavailable,
+    // so one Enter must start the rear exit without releasing occupancy.
+    vehicles.pop_back();
+    physics.syncVehicleColliders(surface,vehicles,bounds,rearWalker.eyePose());
+    CHECK(physics.vehicleColliderCount() == 2);
+    CHECK(!physics.toggleDriving(surface,rearWalker,bounds,true,vehicles,false));
+    CHECK(physics.toggleDriving(surface,rearWalker,bounds,true,vehicles,true));
+    CHECK(physics.boardingSample() && physics.boardingSample()->rear);
+    CHECK(physics.boardingSample()->stage == MapGlobeBoarding::Stage::ExitOpen);
+    CHECK(physics.drivingVehicle() && rearWalker.boardingVehicle());
+    for (int i=0;i<20;++i)
+        CHECK(physics.advanceWalking(surface,rearWalker,0,0,1.0/60.0,false) == Step::Moved);
+    // Cancellation frees the reservation so the same rear exit can retry.
+    CHECK(physics.toggleDriving(surface,rearWalker,bounds,true,vehicles,true));
+    CHECK(physics.drivingVehicle() && !rearWalker.boardingVehicle() && !physics.boardingSample());
+    CHECK(physics.toggleDriving(surface,rearWalker,bounds,true,vehicles,true));
+    bool rearDescending = false;
+    for (int i=0;i<330 && rearWalker.boardingVehicle();++i)
+    {
+        const auto sample = physics.boardingSample();
+        CHECK(sample && sample->rear && physics.drivingVehicle());
+        if (sample->stage == MapGlobeBoarding::Stage::Descend)
+        {
+            rearDescending = true;
+            CHECK(sample->door_seconds == MapGlobeRearEntranceSeconds);
+        }
+        const auto previous_eye = rearWalker.eyePose().eye;
+        CHECK(physics.advanceWalking(surface,rearWalker,0,0,1.0/60.0,false) == Step::Moved);
+        if (!rearWalker.boardingVehicle())
+            CHECK(distance(previous_eye,rearWalker.eyePose().eye) < .02);
+        physics.captureVehicleStates(vehicles);
+    }
+    CHECK(rearDescending && !rearWalker.boardingVehicle() && !rearWalker.drivingVehicle() && !physics.drivingVehicle());
+    CHECK(!physics.takeBoardingInterrupted());
+    const auto rearExited = rearWalker.feetPosition();
+    const auto rearExitLocal = MapGlobeBoarding::toModel(*vehicles[0].physical_state,bounds,
+        {rearExited.x,rearExited.y,rearExited.z});
+    CHECK(std::abs(rearExitLocal.x)<.5 && std::abs(rearExitLocal.z-MapGlobeBoarding::RearStagingForward)<.5);
+    const QVector3D rearLook = rearWalker.eyePose().orientation.rotatedVector(QVector3D(0,0,-1));
+    const double rearFacing = MapGlobeBoarding::dot({rearLook.x(),rearLook.y(),rearLook.z()},vehicles[0].physical_state->axisZ);
+    CHECK(rearFacing < -.55 && rearFacing > -.86);
+    for (int i=0;i<6;++i)
+        CHECK(physics.advanceWalking(surface,rearWalker,0,-1,1.0/60.0,false) != Step::Waiting);
+    CHECK(distance(rearExited,rearWalker.feetPosition()) > .05);
     physics.reset();
 
     // A highly magnified, high-latitude view crossing the date line must

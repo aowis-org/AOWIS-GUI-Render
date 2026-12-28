@@ -229,9 +229,9 @@ coverage the solver supplements its casts with retained surface-height
 samples; unknown height does not imply flat terrain. Automatic emergency
 transitions interpolate only when the intermediate pose and movement path
 pass clearance checks; otherwise they cut to the accepted destination.
-Enter dismounts only once stopped and a
-sampled ground point beside the vehicle is available; approximate
-clearance checks avoid nearby vehicles and large ground-height changes.
+Enter dismounts only once stopped and from a clear, articulated front
+or rear entrance. Clearance checks validate the terrain, walking capsule
+and animated access path before reserving an exit.
 Escape still returns directly to orbit. No driver state is persisted. Coverage interruption, focus loss and opening the
 spawn HUD park all vehicles; recreated bodies also start parked. A
 rejected input is not queued for a later body.
@@ -249,7 +249,7 @@ Two pairs of strut parts and two pairs of cable segments follow the
 attachment points. All hinge angles are signed local glTF X rotations.
 The rear opening follows the authored phase boundaries 0, 0.65, 1.45,
 2.10 and 2.65 seconds, and closes in reverse order. Older front-only or
-single-rear-door GLBs retain front articulation and instant rear entry.
+single-rear-door GLBs retain front articulation only.
 Both independent timelines drive the visible mesh and shadow silhouette.
 The loader already retains accumulated rest transforms and flattened
 parent indices. GPU upload assigns each moving subtree a rig slot, just
@@ -296,8 +296,9 @@ door preview retains its original timing. Input is
 locked except Enter to cancel (restoring the reserved ground camera),
 or Escape to leave walking. Terrain and other vehicles are checked with
 a swept head sphere; movement or excessive roll of the selected body
-interrupts entry. Missing terrain coverage pauses the path. Side entry
-retains its original immediate behavior.
+interrupts entry. Missing terrain coverage pauses the path. Entry is
+only possible at an available front or rear entrance sector of a stopped
+vehicle. Side approaches and missing entrance rigs cannot bypass the animation.
 
 Enter from the rear approach sector of the revised model aligns the
 camera outside the rear hatch sweep, lifts the upper window, lowers the
@@ -308,12 +309,14 @@ player is clear and while the camera traverses the cabin. The final
 movement around the front of the driver seat ends at the original cockpit
 eye anchor. The rear rig has its own timing at the existing 2x boarding
 rate; front previews and closing animations do not drive the rear hinges.
-Compatibility assets without a complete split rear rig retain instant
-rear entry.
+Assets without a complete split rear rig cannot be boarded from the rear.
 
-Enter while seated starts the front exit on a stopped SHERP with a
-complete entrance rig. The front staging terrain must be available
-and the entire walking capsule clear. Physics reserves a real
+Enter while seated first attempts the front exit on a stopped SHERP.
+If its staging terrain, walking capsule, lower ladder corridor, nearby
+vehicle clearance, or full camera path fails the preflight, the same
+Enter press tries the rear entrance instead. Both routes require their
+complete articulated rigs. If neither validates, the player remains
+seated with brakes applied and no capsule reservation. Physics reserves a real
 character at that position, keeps the selected vehicle occupied
 and parked, and opens the entrance fully before leaving the seat.
 During opening, the camera turns immediately toward the offset front
@@ -326,7 +329,14 @@ grounded character, occupancy is released and walking resumes with no
 capsule teleport or camera cut. The nominal closed-door exit takes
 3.5 seconds until control returns. The fully open entrance then closes
 independently over another 1.525 seconds at the scripted 2x rate,
-without blocking walking or looking. From the exterior chase view
+without blocking walking or looking.
+
+The rear exit reverses the established rear boarding corridor, turns
+towards the rear hatch during opening, traverses the raised engine cover,
+descends the ladder, and finishes diagonally facing the SHERP. From a
+closed hatch it takes 4.925 seconds until handoff, then the correct rear
+rig closes independently over 1.325 seconds. The front rig is not opened
+by a rear exit. From the exterior chase view
 there is an explicit cut into the cockpit before the sequence starts.
 
 Enter cancels while exiting, removing the reserved capsule and
@@ -334,19 +344,20 @@ returning to the cockpit; an interrupted entrance closes from its
 last published state, with driving demand held at zero until it
 closes. Missing coverage pauses the path. Unsafe or displaced
 landings and moving chassis abort rather than forcing an exit.
-An asset with no working entrance rig retains the original side
-dismount as a compatibility fallback.
+If an obstacle appears after an exit has started, the existing sweep
+checks abort to the seated state; a subsequent Enter reevaluates both
+entrances. No instant side dismount is available.
 
 The authored path is visually aligned to the SHERP asset; it is not an
 animated full-body character, and the moving entrance parts do not yet
 have articulated collision shapes. The standalone
-`aowis-render-globe-vehicle-boarding` test covers the front-sector
-classification, body-space transforms, camera continuity, door timing,
+`aowis-render-globe-vehicle-boarding` test covers front/rear sector classification, front-first fallback,
+blocked lower ladder corridors, body-space transforms, camera continuity, door timing,
 preview handoff and endpoint, and the reversible exit corridor,
 opening/departure order, hatch-facing exit, rear-sector selection,
-rear boarding and independent closure. The terrain physics integration
+rear boarding and exiting with independent closure. The terrain physics integration
 regression exercises exit cancellation, retry, final heading and immediate
-walking after release of the grounded character, as well as rear boarding
+walking after release of the grounded character, as well as side-entry rejection, blocked-front rear exit, both-exits-blocked rejection, rear boarding
 cancellation and cockpit handoff.
 
 ### SHERP terrain shadows

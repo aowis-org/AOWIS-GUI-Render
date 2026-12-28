@@ -35,6 +35,36 @@ int main()
     CHECK(!rearApproach({1.55,0,0},bounds));
     CHECK(!rearApproach({0,1,-2.5},bounds));
     CHECK(!rearApproach({0,0,-5},bounds));
+    CHECK(boardingSide(front,bounds,true,true) == MapGlobeEntranceSide::Front);
+    CHECK(boardingSide({0,0,-2.5},bounds,true,true) == MapGlobeEntranceSide::Rear);
+    for (bool frontAvailable : {false,true})
+        for (bool rearAvailable : {false,true})
+        {
+            CHECK(!boardingSide({1.55,0,0},bounds,frontAvailable,rearAvailable));
+            CHECK(!boardingSide({-1.55,0,0},bounds,frontAvailable,rearAvailable));
+            CHECK(boardingSide(front,bounds,frontAvailable,rearAvailable).has_value() == frontAvailable);
+            CHECK(boardingSide({0,0,-2.5},bounds,frontAvailable,rearAvailable).has_value() == rearAvailable);
+            // Exercise every exit selection outcome (including missing
+            // rig support), with front precedence and no side fallback.
+            for (bool frontClear : {false,true})
+                for (bool rearClear : {false,true})
+                {
+                    int frontAttempts = 0, rearAttempts = 0;
+                    const bool exited = tryExit(frontAvailable,rearAvailable,[&](bool rear) {
+                        if (rear) { ++rearAttempts; return rearClear; }
+                        ++frontAttempts;
+                        return frontClear;
+                    });
+                    CHECK(exited == ((frontAvailable && frontClear) || (rearAvailable && rearClear)));
+                    CHECK(frontAttempts == int(frontAvailable));
+                    CHECK(rearAttempts == int(rearAvailable && !(frontAvailable && frontClear)));
+                }
+        }
+    // A low obstacle can block a ladder even if the head can pass over it.
+    CHECK(!exitLowerCorridorClear(bounds,false,{EntranceX,1.7,StagingForward},
+        [](Vector a,Vector b,double r) { return !(a.z < 2.3 && b.z > 2.3 && a.y-r < 1.0); }));
+    CHECK(exitLowerCorridorClear(bounds,true,{0,1.7,RearStagingForward},
+        [](Vector a,Vector b,double r) { return !(a.z < 2.3 && b.z > 2.3 && a.y-r < 1.0); }));
     BodyState body{};
     body.center = {20,3,-50};
     body.axisX = {0,0,-1};
@@ -271,6 +301,71 @@ int main()
         path.setLanding(settled);
         CHECK(near(path.sample(path.duration()).camera.eye,settled.eye));
         CHECK(near(direction(path.sample(path.duration()).camera),direction(settled)));
+    }
+    const Camera rearLanding{{.02,1.72,-3.12},-45,2};
+    CHECK(validExitLanding(rearLanding,true) && !validExitLanding(rearLanding,false));
+    CHECK(validExitLanding(landing,false) && !validExitLanding(landing,true));
+    CHECK(!validExitLanding({{1,1.72,-3.12},-45,2},true));
+    CHECK(!validExitLanding({{0,1.72,-1.7},-45,2},true));
+    CHECK(!validExitLanding({{0,1.72,-4.0},-45,2},true));
+    for (double initialDoor : {0.0,1.0,MapGlobeRearEntranceSeconds})
+    {
+        ExitPath path(seated,rearLanding,initialDoor,true);
+        const auto start = path.sample(0);
+        CHECK(path.rearExit() && start.rear && start.stage == Stage::ExitOpen);
+        CHECK(near(start.camera.eye,seated.eye) && near(direction(start.camera),direction(seated)));
+        CHECK(near(start.door_seconds,initialDoor));
+        if (initialDoor == 0.0) CHECK(near(path.duration(),4.925));
+        const auto hatch = path.sample(path.descentStart());
+        CHECK(hatch.rear && hatch.stage == Stage::LeaveSeat);
+        CHECK(direction(hatch.camera).z < -.95);
+        CHECK(near(hatch.door_seconds,MapGlobeRearEntranceSeconds));
+        const auto engine = path.sample(path.descentStart()+(RearSeatSeconds-4.35)/PlaybackRate);
+        CHECK(engine.camera.eye.y > 2.15 && std::abs(engine.camera.eye.z-.10) < 1e-8);
+        const auto end = path.sample(path.duration());
+        CHECK(end.rear && end.stage == Stage::Complete);
+        CHECK(near(end.camera.eye,rearLanding.eye) && near(direction(end.camera),direction(rearLanding)));
+        CHECK(near(end.door_seconds,MapGlobeRearEntranceSeconds) && direction(end.camera).z > .6);
+
+        Camera previous = start.camera;
+        for (double t=.01; t<path.duration(); t+=.01)
+        {
+            const auto pose = path.sample(t);
+            CHECK(pose.rear && isExitStage(pose.stage));
+            CHECK(length(subtract(pose.camera.eye,previous.eye)) < .08);
+            CHECK(std::abs(std::remainder(pose.camera.yaw-previous.yaw,360.0)) < 12);
+            CHECK(pose.door_seconds >= 0.0 && pose.door_seconds <= MapGlobeRearEntranceSeconds);
+            if (t >= path.descentStart())
+            {
+                CHECK(near(pose.camera.eye,rearClimbEyeAt(rearLanding.eye,
+                    RearSeatSeconds-(t-path.descentStart())*PlaybackRate)));
+                CHECK(near(pose.door_seconds,MapGlobeRearEntranceSeconds));
+            }
+            previous = pose.camera;
+        }
+        constexpr double h=.00001;
+        for (double knot : RearClimbTimes)
+        {
+            const double t=path.descentStart()+(RearSeatSeconds-knot)/PlaybackRate;
+            const auto left=path.sample(t-h).camera, mid=path.sample(t).camera, right=path.sample(t+h).camera;
+            CHECK(length(subtract(subtract(mid.eye,left.eye),subtract(right.eye,mid.eye)))/h < .001);
+            CHECK(std::abs(std::remainder(mid.yaw-left.yaw,360.0)
+                -std::remainder(right.yaw-mid.yaw,360.0))/h < .03);
+        }
+        const Camera settled{{.04,1.67,-3.13},-44,3};
+        path.setLanding(settled);
+        CHECK(near(path.sample(path.duration()).camera.eye,settled.eye));
+        CHECK(near(direction(path.sample(path.duration()).camera),direction(settled)));
+        // Front stays closed; rear starts closing on its independent clock
+        // after occupancy/walking handoff, even from a partially open start.
+        MapGlobeVehiclePlacement vehicle;
+        MapGlobeEntranceMotion &closure = vehicle.entranceMotion(end.rear);
+        closure.synchronizeBoarding(closure.duration(),10.0);
+        closure.setOpen(false,10.0,PlaybackRate);
+        CHECK(vehicle.entrance.pose().closed() && closure.moving());
+        CHECK(near(closure.positionSeconds(),MapGlobeRearEntranceSeconds));
+        closure.advanceTo(10.0+MapGlobeRearEntranceSeconds/PlaybackRate+.01);
+        CHECK(!closure.moving() && closure.pose().rearClosed());
     }
     MapGlobeEntranceMotion motion;
     motion.synchronizeBoarding(2.0,10.0);

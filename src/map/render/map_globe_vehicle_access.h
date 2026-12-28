@@ -181,15 +181,4 @@ inline bool mapGlobeVehicleAccessStopped(const aowis::physics::BodyState &state)
         std::hypot(state.angularVelocity.x,state.angularVelocity.y,state.angularVelocity.z) <= 0.5;
 }
 
-// Exit outside a conservative sphere enclosing the tilted vehicle. Try
-// both sides; the caller checks ground availability and nearby obstacles.
-inline aowis::physics::Vector mapGlobeVehicleSideExit(
-    const aowis::physics::BodyState &state, aowis::physics::Vector half_extent, double side)
-{
-    const double radians = mapGlobeVehicleHeading(state) * std::numbers::pi / 180.0;
-    const double distance = std::hypot(half_extent.x,half_extent.y,half_extent.z) + 0.8;
-    return {state.center.x + side * std::cos(radians) * distance, state.center.y,
-            state.center.z + side * std::sin(radians) * distance};
-}
-
 #endif // MAP_GLOBE_VEHICLE_ACCESS_H

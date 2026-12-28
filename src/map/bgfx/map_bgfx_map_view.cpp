@@ -943,8 +943,9 @@ MapGlobeWalkingStep MapBgfxMapView::advanceWalkingPhysics(
             // is already closed; cancellation retains the last pose.
             if (drivingBefore && !walking.drivingVehicle())
             {
-                vehicle.entrance.synchronizeBoarding(MapGlobeEntranceTimes.back(),now);
-                vehicle.entrance.setOpen(false,now,MapGlobeBoarding::PlaybackRate);
+                MapGlobeEntranceMotion &motion = vehicle.entranceMotion(previousBoarding && previousBoarding->rear);
+                motion.synchronizeBoarding(motion.duration(),now);
+                motion.setOpen(false,now,MapGlobeBoarding::PlaybackRate);
             }
             else if (!drivingBefore && walking.drivingVehicle())
                 vehicle.entranceMotion(previousBoarding && previousBoarding->rear).reset();
