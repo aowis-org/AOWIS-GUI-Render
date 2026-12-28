@@ -1,4 +1,5 @@
 #include "map/render/map_globe_vehicle_boarding.h"
+#include "map/render/map_globe_vehicle_access.h"
 
 #include <cstdlib>
 #include <iostream>
@@ -80,6 +81,10 @@ int main()
         const auto end = path.sample(path.duration());
         CHECK(end.stage == Stage::Complete);
         CHECK(near(end.camera.eye,DriverEye.eye));
+        // A rotated, off-centre body must publish exactly the same eye
+        // after boarding as the first frame of the occupied cockpit.
+        const auto cockpit = mapGlobeVehicleCockpitCamera(body,bounds,0,0);
+        CHECK(near(cockpit.eye,fromModel(body,bounds,end.camera.eye)));
         CHECK(near(direction(end.camera),Vector{0,0,1}));
         CHECK(end.door_seconds == 0.0);
         CHECK(near(path.sample((path.closingStart()+path.duration())*.5).door_seconds,

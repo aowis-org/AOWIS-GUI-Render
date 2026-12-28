@@ -273,7 +273,10 @@ session reserves the grounded character, brakes the chassis, aligns the
 camera to the ladder, opens the rig from its current pose, climbs while
 ducking below the raised windshield, and turns into the driver's seat.
 Closing starts once the camera passes the sill. Only after the closure
-finishes is the character removed and cockpit driving enabled. The
+finishes is the character removed and cockpit driving enabled. Both
+the final boarding sample and the occupied cockpit use the same
+driver eye anchor at glTF metres (-0.36, 1.87, 0.98), coordinated
+with the low front seat in the GUI SHERP generator. The
 complete sequence takes about five seconds from a closed door (2x
 playback). A shape-preserving quintic camera trajectory passes through
 the climb keyframes with continuous velocity and acceleration; it no

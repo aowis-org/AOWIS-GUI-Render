@@ -137,7 +137,9 @@ inline constexpr double EntranceX = .05;
 inline constexpr double ClearEntranceSeconds = 2.80;
 inline constexpr double SeatSeconds = 3.95;
 inline constexpr double TurnStartSeconds = 2.34;
-inline constexpr Camera DriverEye{{-.36,2.03,.71},0.0,0.0};
+// Shared endpoint/occupied cockpit eye. Match COCKPIT_EYE in the GUI
+// SHERP generator (Blender coordinates are X, -forward, up).
+inline constexpr Camera DriverEye{{-.36,1.87,.98},0.0,0.0};
 enum class Stage { Align, Open, Climb, Seat, Close, Complete };
 
 struct Sample
