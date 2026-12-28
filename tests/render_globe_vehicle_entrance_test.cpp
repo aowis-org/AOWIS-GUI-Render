@@ -70,7 +70,10 @@ int main()
     const MapGlobeEntrancePivots pivots{{
         {0,1.33976,2.104}, {0,1.674,1.100}, {.05,1.40045,1.505},
         {.05,1.43536,1.19650}, {-.626,1.42175,1.575}, {-.626,1.34435,1.915},
-        {.626,1.42175,1.575}, {.626,1.34435,1.915}, {-.635,-1.635,1.12}
+        {.626,1.42175,1.575}, {.626,1.34435,1.915},
+        {0,-1.625,2.273},{0,-1.635,1.300},{0,-1.680,1.815},{0,-1.735,1.355},
+        {-.603,-1.52,1.86},{-.603,-1.585,2.11},{.603,-1.52,1.86},{.603,-1.585,2.11},
+        {-.565,-1.53,1.805},{-.565,-1.57,1.805},{.565,-1.53,1.805},{.565,-1.57,1.805}
     }};
     const MapGlobeEntranceTransforms rest = mapGlobeEntranceTransforms(pivots,{});
     const Vector probe{.25,1.5,1.3};
@@ -104,23 +107,60 @@ int main()
             CHECK(aligned.y*d.y+aligned.z*d.z > 0);
         }
     }
-    // The rear door rotates independently about the vertical hinge,
-    // with its free edge swinging outward, not into the cabin.
+    // The classic split rear hatch opens upper glazing, lower loading
+    // platform, then each ladder section. Closing reverses that order.
     MapGlobeEntranceMotion rear(MapGlobeEntranceSide::Rear);
     rear.setOpen(true,30);
-    rear.advanceTo(30+MapGlobeRearEntranceSeconds*.5);
-    CHECK(near(rear.pose().rear_deg,52.5));
-    rear.advanceTo(32);
-    CHECK(near(rear.pose().rear_deg,105.0) && !rear.moving());
-    const auto rearTransform = mapGlobeEntranceTransforms(pivots,rear.pose());
-    const Vector hinge = pivots[idx(Part::Rear)];
-    CHECK(near(rearTransform[idx(Part::Rear)].map(hinge),hinge));
-    const auto freeEdge = rearTransform[idx(Part::Rear)].map({hinge.x+1.24,hinge.y,1.8});
-    CHECK(freeEdge.y < hinge.y-1.0 && freeEdge.x < hinge.x && near(freeEdge.z,1.8));
-    for (std::size_t i=0;i<idx(Part::Rear);++i)
-        CHECK(near(rearTransform[i].map(probe),probe));
-    rear.setOpen(false,32,2.0);
+    rear.advanceTo(30+MapGlobeRearEntranceTimes[1]);
+    CHECK(near(rear.pose().rear_upper_deg,88) && near(rear.pose().rear_lower_deg,0));
+    rear.advanceTo(30+MapGlobeRearEntranceTimes[2]);
+    CHECK(near(rear.pose().rear_lower_deg,-90) && near(rear.pose().rear_ladder_deg,0));
+    rear.advanceTo(30+MapGlobeRearEntranceTimes[3]);
+    CHECK(near(rear.pose().rear_ladder_deg,100) && near(rear.pose().rear_extension_deg,0));
     rear.advanceTo(33);
+    CHECK(near(rear.pose().rear_extension_deg,-180) && !rear.moving());
+    const auto rearTransform=mapGlobeEntranceTransforms(pivots,rear.pose());
+    const auto gate=rearTransform[idx(Part::RearLower)];
+    const auto freeEdge=gate.map({0,-1.574,1.806});
+    CHECK(freeEdge.y < -2.13 && freeEdge.z > 1.33 && freeEdge.z < 1.39);
+    const auto windowEdge=rearTransform[idx(Part::RearUpper)].map({0,-1.60,1.85});
+    CHECK(windowEdge.y < -2.0 && windowEdge.z > 2.20);
+    const auto rearMain=rearTransform[idx(Part::RearLadder)].map({0,-1.680,1.414});
+    const auto rearBottom=rearTransform[idx(Part::RearExtension)].map({0,-1.735,1.747});
+    CHECK(std::abs(rearMain.z-.860)<.002 && std::abs(rearBottom.z-.425)<.002);
+    for (double t=0;t<=MapGlobeRearEntranceSeconds;t+=.005)
+    {
+        const auto transforms=mapGlobeEntranceTransforms(pivots,mapGlobeRearEntrancePose(t));
+        for (std::size_t i=0;i<idx(Part::RearUpper);++i)
+            CHECK(near(transforms[i].map(probe),probe));
+        for (Part part : {Part::RearUpper,Part::RearLower})
+            CHECK(near(transforms[idx(part)].map(pivots[idx(part)]),pivots[idx(part)]));
+        CHECK(near(transforms[idx(Part::RearLadder)].map(pivots[idx(Part::RearLadder)]),
+            transforms[idx(Part::RearLower)].map(pivots[idx(Part::RearLadder)])));
+        CHECK(near(transforms[idx(Part::RearExtension)].map(pivots[idx(Part::RearExtension)]),
+            transforms[idx(Part::RearLadder)].map(pivots[idx(Part::RearExtension)])));
+        for (Part body : {Part::RearLeftBody,Part::RearRightBody})
+        {
+            const std::size_t i=idx(body),j=i+1;
+            const Vector a=pivots[i],b=pivots[j],end=transforms[idx(Part::RearUpper)].map(b);
+            CHECK(near(transforms[i].map(a),a) && near(transforms[j].map(b),end));
+            CHECK(length(difference(end,a)) > .2 && length(difference(end,a)) < .48);
+        }
+        for (Part cable : {Part::RearLeftCableFixed,Part::RearRightCableFixed})
+        {
+            const std::size_t i=idx(cable),j=i+1;
+            const Vector a=pivots[i],b=pivots[j],end=transforms[idx(Part::RearLower)].map(b);
+            const double total=length(difference(gate.map(b),a))+.004;
+            const auto restMid=mapGlobeRearCableMidpoint(a,b,total);
+            const auto mid=transforms[i].map(restMid);
+            CHECK(near(transforms[i].map(a),a) && near(transforms[j].map(b),end));
+            CHECK(near(mid,transforms[j].map(restMid)));
+            CHECK(near(length(difference(mid,a)),total*.5));
+            CHECK(near(length(difference(mid,end)),total*.5));
+        }
+    }
+    rear.setOpen(false,33,2.0);
+    rear.advanceTo(34.5);
     CHECK(!rear.moving() && rear.pose().closed());
     const auto deployed = mapGlobeEntranceTransforms(pivots,opened);
     const Vector windowBottom = deployed[idx(Part::Upper)].map({0,1.5084,1.56});

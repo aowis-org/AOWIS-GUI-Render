@@ -34,7 +34,11 @@ struct MapGlobeVehiclePlacement
     MapGlobeEntrancePose entrancePose() const
     {
         auto pose = this->entrance.pose();
-        pose.rear_deg = this->rear_entrance.pose().rear_deg;
+        const auto rear = this->rear_entrance.pose();
+        pose.rear_upper_deg = rear.rear_upper_deg;
+        pose.rear_lower_deg = rear.rear_lower_deg;
+        pose.rear_ladder_deg = rear.rear_ladder_deg;
+        pose.rear_extension_deg = rear.rear_extension_deg;
         return pose;
     }
     bool entranceMoving() const { return this->entrance.moving() || this->rear_entrance.moving(); }

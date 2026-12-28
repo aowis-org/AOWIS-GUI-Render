@@ -247,17 +247,17 @@ private:
     double initial_door;
     double align_seconds;
 };
-// Board via the rear cargo door: climb the fixed steps, crouch under
-// the header and traverse the central aisle. The final movement around
-// the seat's front edge shares the original cockpit eye anchor.
+// Board via the split cargo hatch: climb the folding ladder and
+// tailgate, duck under the raised window, climb over the raised engine
+// cover and descend into the cockpit. The front eye anchor is unchanged.
 inline constexpr double RearStagingForward = -3.10;
 inline constexpr double RearClearSeconds = 3.10;
 inline constexpr double RearSeatSeconds = 7.20;
 inline constexpr std::array<double,12> RearClimbTimes{0,.50,1.05,1.65,2.20,2.80,3.55,4.35,5.15,5.95,6.55,RearSeatSeconds};
 inline std::array<Vector,12> rearClimbEyes(Vector stagingEye)
 {
-    return {{stagingEye,{0,1.72,-2.62},{0,1.85,-2.10},{0,2.00,-1.80},
-        {0,2.02,-1.42},{0,2.05,-.90},{0,2.05,-.30},{0,2.02,.35},
+    return {{stagingEye,{0,1.76,-2.62},{0,1.91,-2.35},{0,1.995,-2.09},
+        {0,2.01,-1.62},{0,2.08,-1.08},{0,2.17,-.43},{0,2.20,.10},
         {0,1.99,.84},{.05,1.94,1.22},{-.20,1.94,1.12},DriverEye.eye}};
 }
 inline Vector rearClimbEyeAt(Vector stagingEye,double seconds)
@@ -304,7 +304,8 @@ public:
         const double climb = (seconds-climbStart())*PlaybackRate;
         // Look down briefly while climbing, then along the aisle. Turn
         // left toward the driver seat and settle facing forward.
-        const double down = -14.0*(1.0-smooth(climb/2.5)) - 12.0*smooth(climb/.65)*(1.0-smooth((climb-.65)/1.8));
+        const double down = -14.0*(1.0-smooth(climb/2.5)) - 12.0*smooth(climb/.65)*(1.0-smooth((climb-.65)/1.8))
+            - 17.0*smooth((climb-2.9)/.75)*(1.0-smooth((climb-4.3)/.95));
         const double seatTurn = -65.0*smooth((climb-5.0)/1.0)*(1.0-smooth((climb-6.0)/(RearSeatSeconds-6.0)));
         const double door = std::clamp(MapGlobeRearEntranceSeconds-
             std::max(0.0,seconds-closingStart())*PlaybackRate,0.0,MapGlobeRearEntranceSeconds);

@@ -155,6 +155,11 @@ int main()
         CHECK(near(start.camera.eye,rearInitial.eye) && near(start.door_seconds,initialDoor));
         CHECK(near(path.sample(path.climbStart()).door_seconds,MapGlobeRearEntranceSeconds));
         CHECK(path.sample(path.climbStart()+1.3).stage == Stage::Traverse);
+        // The camera climbs over the engine enclosure and then drops
+        // into the lower cockpit; it is not a flat walk through the cab.
+        const auto overEngine = path.sample(path.climbStart()+4.35/PlaybackRate).camera.eye;
+        CHECK(overEngine.y > 2.15 && overEngine.z > -.4 && overEngine.z < .4);
+        CHECK(overEngine.y > path.sample(path.climbStart()+5.15/PlaybackRate).camera.eye.y+.15);
         CHECK(near(path.sample(path.closingStart()).door_seconds,MapGlobeRearEntranceSeconds));
         CHECK(path.sample(path.closingStart()+.2).door_seconds < MapGlobeRearEntranceSeconds);
         CHECK(path.sample(path.duration()-.5).stage == Stage::Seat);

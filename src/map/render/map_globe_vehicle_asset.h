@@ -50,7 +50,7 @@ struct MapGlobeVehicleWheelRig {
     aowis::physics::VehicleCollisionShape collisionShape;
 };
 std::optional<MapGlobeVehicleWheelRig> mapGlobeVehicleWheelRig(const MapGlobeVehicleAsset &asset);
-// A complete front entrance with an optional versioned rear door. Node slots include each named part's
+// A complete front entrance with an optional split rear rig. Node slots include each named part's
 // descendants, not just its root mesh. Pivots and per-part rest bounds
 // are in the GPU's ENU convention; absent/ambiguous rigs stay static.
 struct MapGlobeVehicleEntranceRig

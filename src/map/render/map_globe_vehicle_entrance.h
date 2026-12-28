@@ -14,7 +14,10 @@
 // the hatch. Angles below are in glTF coordinates, before ENU conversion.
 enum class MapGlobeEntrancePart : std::size_t
 {
-    Upper, Lower, Ladder, Extension, LeftBody, LeftRod, RightBody, RightRod, Rear, Count
+    Upper, Lower, Ladder, Extension, LeftBody, LeftRod, RightBody, RightRod,
+    RearUpper, RearLower, RearLadder, RearExtension,
+    RearLeftBody, RearLeftRod, RearRightBody, RearRightRod,
+    RearLeftCableFixed, RearLeftCableMoving, RearRightCableFixed, RearRightCableMoving, Count
 };
 inline constexpr std::size_t MapGlobeEntrancePartCount =
     static_cast<std::size_t>(MapGlobeEntrancePart::Count);
@@ -25,26 +28,43 @@ inline constexpr std::size_t mapGlobeEntranceIndex(MapGlobeEntrancePart part)
 
 struct MapGlobeEntrancePose
 {
-    double upper_deg = 0, lower_deg = 0, ladder_deg = 0, extension_deg = 0, rear_deg = 0;
+    double upper_deg = 0, lower_deg = 0, ladder_deg = 0, extension_deg = 0;
+    double rear_upper_deg = 0, rear_lower_deg = 0, rear_ladder_deg = 0, rear_extension_deg = 0;
     bool closed() const
     {
         return this->upper_deg == 0 && this->lower_deg == 0 &&
-            this->ladder_deg == 0 && this->extension_deg == 0 && this->rear_deg == 0;
+            this->ladder_deg == 0 && this->extension_deg == 0 && rearClosed();
+    }
+    bool rearClosed() const
+    {
+        return this->rear_upper_deg == 0 && this->rear_lower_deg == 0 &&
+            this->rear_ladder_deg == 0 && this->rear_extension_deg == 0;
     }
 };
 
 inline constexpr std::array<double, 5> MapGlobeEntranceTimes{0.0, 0.75, 1.55, 2.45, 3.05};
 
-inline constexpr double MapGlobeRearEntranceSeconds = 1.65;
-inline constexpr double MapGlobeRearOpenDegrees = 105.0;
+inline constexpr std::array<double,5> MapGlobeRearEntranceTimes{0.0,.65,1.45,2.10,2.65};
+inline constexpr double MapGlobeRearEntranceSeconds = MapGlobeRearEntranceTimes.back();
+inline constexpr double MapGlobeRearUpperDegrees = 88.0;
+inline constexpr double MapGlobeRearLowerDegrees = -90.0;
+inline constexpr double MapGlobeRearLadderDegrees = 100.0;
+inline constexpr double MapGlobeRearExtensionDegrees = -180.0;
 enum class MapGlobeEntranceSide { Front, Rear };
 
 inline MapGlobeEntrancePose mapGlobeRearEntrancePose(double elapsed)
 {
     if (!std::isfinite(elapsed)) return {};
-    const double t = std::clamp(elapsed/MapGlobeRearEntranceSeconds,0.0,1.0);
+    const auto phase = [elapsed](std::size_t i) {
+        const double t = std::clamp((elapsed-MapGlobeRearEntranceTimes[i])/
+            (MapGlobeRearEntranceTimes[i+1]-MapGlobeRearEntranceTimes[i]),0.0,1.0);
+        return t*t*(3.0-2.0*t);
+    };
     MapGlobeEntrancePose pose;
-    pose.rear_deg = MapGlobeRearOpenDegrees*t*t*(3.0-2.0*t);
+    pose.rear_upper_deg = MapGlobeRearUpperDegrees*phase(0);
+    pose.rear_lower_deg = MapGlobeRearLowerDegrees*phase(1);
+    pose.rear_ladder_deg = MapGlobeRearLadderDegrees*phase(2);
+    pose.rear_extension_deg = MapGlobeRearExtensionDegrees*phase(3);
     return pose;
 }
 
@@ -141,11 +161,8 @@ struct MapGlobeEntranceTransform
 {
     double c = 1.0, s = 0.0;
     aowis::physics::Vector translation{};
-    bool vertical = false;
     aowis::physics::Vector rotate(aowis::physics::Vector p) const
     {
-        if (this->vertical)
-            return {this->c*p.x-this->s*p.y,this->s*p.x+this->c*p.y,p.z};
         return {p.x,this->c*p.y-this->s*p.z,this->s*p.y+this->c*p.z};
     }
     aowis::physics::Vector map(aowis::physics::Vector p) const
@@ -156,9 +173,9 @@ struct MapGlobeEntranceTransform
 };
 
 inline MapGlobeEntranceTransform mapGlobeEntranceDelta(
-    aowis::physics::Vector rest, aowis::physics::Vector current, double radians, bool vertical = false)
+    aowis::physics::Vector rest, aowis::physics::Vector current, double radians)
 {
-    MapGlobeEntranceTransform result{std::cos(radians),std::sin(radians),{},vertical};
+    MapGlobeEntranceTransform result{std::cos(radians),std::sin(radians),{}};
     const aowis::physics::Vector rotated = result.rotate(rest);
     result.translation = {current.x-rotated.x,current.y-rotated.y,current.z-rotated.z};
     return result;
@@ -169,6 +186,28 @@ inline MapGlobeEntranceTransform mapGlobeEntranceCompose(
 {
     return {parent.c*child.c-parent.s*child.s,parent.s*child.c+parent.c*child.s,
         parent.map(child.translation)};
+}
+
+// Supports lie in the hinge's Y/Z plane. Return the change of
+// direction between the rest and moving anchor-to-joint vectors.
+inline double mapGlobeEntranceLinkAngle(aowis::physics::Vector a,aowis::physics::Vector b,
+    aowis::physics::Vector currentA,aowis::physics::Vector currentB)
+{
+    const double oldY=b.y-a.y,oldZ=b.z-a.z;
+    const double newY=currentB.y-currentA.y,newZ=currentB.z-currentA.z;
+    return std::atan2(oldY*newZ-oldZ*newY,oldY*newY+oldZ*newZ);
+}
+
+// Two equal fixed-length cable segments. The folded midpoint hangs
+// below the anchors when closed and approaches a straight line open.
+inline aowis::physics::Vector mapGlobeRearCableMidpoint(aowis::physics::Vector a,
+    aowis::physics::Vector b,double total)
+{
+    const double dy=b.y-a.y,dz=b.z-a.z;
+    const double d=std::hypot(dy,dz);
+    if (d<1e-9) return {a.x,a.y,a.z-total*.5};
+    const double sag=std::sqrt(std::max(0.0,total*total*.25-d*d*.25));
+    return {a.x,(a.y+b.y)*.5-dz/d*sag,(a.z+b.z)*.5+dy/d*sag};
 }
 
 using MapGlobeEntranceTransforms = std::array<MapGlobeEntranceTransform, MapGlobeEntrancePartCount>;
@@ -191,25 +230,42 @@ inline MapGlobeEntranceTransforms mapGlobeEntranceTransforms(
         hinge(Part::Ladder,pose.ladder_deg));
     result[idx(Part::Extension)] = mapGlobeEntranceCompose(result[idx(Part::Ladder)],
         hinge(Part::Extension,pose.extension_deg));
-    // Both endpoints lie in the same local X plane. Orient barrel and
-    // piston in that plane by the change in anchor-to-anchor direction.
-    // The barrel stays at its fixed mounting ball; the rod follows glass.
-    for (Part body : {Part::LeftBody, Part::RightBody})
+    // Telescoping stays retain both ball-stud attachments for either
+    // window. The piston follows the moving anchor, the barrel the body.
+    const auto stay = [&](Part body,Part window) {
+        const std::size_t i=idx(body),j=i+1;
+        const Vector a=pivots[i],b=pivots[j],end=result[idx(window)].map(b);
+        const double angle=mapGlobeEntranceLinkAngle(a,b,a,end);
+        result[i]=mapGlobeEntranceDelta(a,a,angle);
+        result[j]=mapGlobeEntranceDelta(b,end,angle);
+    };
+    stay(Part::LeftBody,Part::Upper);
+    stay(Part::RightBody,Part::Upper);
+
+    if (!pose.rearClosed())
     {
-        const std::size_t i = idx(body), j = i+1;
-        const Vector a = pivots[i], b = pivots[j];
-        const Vector end = result[idx(Part::Upper)].map(b);
-        const double oldY = b.y-a.y, oldZ = b.z-a.z;
-        const double newY = end.y-a.y, newZ = end.z-a.z;
-        const double angle = std::atan2(oldY*newZ-oldZ*newY,oldY*newY+oldZ*newZ);
-        result[i] = mapGlobeEntranceDelta(a,a,angle);
-        result[j] = mapGlobeEntranceDelta(b,end,angle);
+        result[idx(Part::RearUpper)] = hinge(Part::RearUpper,pose.rear_upper_deg);
+        result[idx(Part::RearLower)] = hinge(Part::RearLower,pose.rear_lower_deg);
+        result[idx(Part::RearLadder)] = mapGlobeEntranceCompose(result[idx(Part::RearLower)],
+            hinge(Part::RearLadder,pose.rear_ladder_deg));
+        result[idx(Part::RearExtension)] = mapGlobeEntranceCompose(result[idx(Part::RearLadder)],
+            hinge(Part::RearExtension,pose.rear_extension_deg));
+        stay(Part::RearLeftBody,Part::RearUpper);
+        stay(Part::RearRightBody,Part::RearUpper);
+
+        const auto fullGate=hinge(Part::RearLower,MapGlobeRearLowerDegrees);
+        for (Part cable : {Part::RearLeftCableFixed,Part::RearRightCableFixed})
+        {
+            const std::size_t i=idx(cable),j=i+1;
+            const Vector a=pivots[i],b=pivots[j];
+            const Vector full=fullGate.map(b),end=result[idx(Part::RearLower)].map(b);
+            const double total=std::hypot(full.y-a.y,full.z-a.z)+.004;
+            const Vector restMid=mapGlobeRearCableMidpoint(a,b,total);
+            const Vector mid=mapGlobeRearCableMidpoint(a,end,total);
+            result[i]=mapGlobeEntranceDelta(a,a,mapGlobeEntranceLinkAngle(a,restMid,a,mid));
+            result[j]=mapGlobeEntranceDelta(b,end,mapGlobeEntranceLinkAngle(b,restMid,end,mid));
+        }
     }
-    const Vector rear = pivots[idx(Part::Rear)];
-    // Blender +Z / glTF +Y becomes ENU +Z; swapping forward/up
-    // reverses the signed angle. The leaf swings behind the vehicle.
-    result[idx(Part::Rear)] = mapGlobeEntranceDelta(rear,rear,
-        -pose.rear_deg*std::numbers::pi/180.0,true);
     return result;
 }
 

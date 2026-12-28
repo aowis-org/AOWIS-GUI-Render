@@ -242,11 +242,15 @@ The host-provided closed GLB can optionally contain eight named front
 entrance parts: the upper windscreen, lower hatch, nested folding ladder
 and extension, and the two pairs of strut barrel/rod segments. A complete,
 planar rig is required; incomplete or ambiguous rigs render statically.
-The revised model also exposes an optional versioned `door_rear_entry`
-node with a vertical hinge and fixed rear steps. Older front-only GLBs
-retain their original behavior. The rear hinge rotates independently
-through 105 degrees outwards in 1.65 authored seconds. Both independent
-timelines drive the visible mesh and shadow silhouette.
+The revised model also exposes an optional complete split rear rig:
+`door_rear_upper` (+88 degrees), `door_rear_lower` (-90 degrees),
+`door_rear_ladder` (+100 degrees) and its nested extension (-180 degrees).
+Two pairs of strut parts and two pairs of cable segments follow the
+attachment points. All hinge angles are signed local glTF X rotations.
+The rear opening follows the authored phase boundaries 0, 0.65, 1.45,
+2.10 and 2.65 seconds, and closes in reverse order. Older front-only or
+single-rear-door GLBs retain front articulation and instant rear entry.
+Both independent timelines drive the visible mesh and shadow silhouette.
 The loader already retains accumulated rest transforms and flattened
 parent indices. GPU upload assigns each moving subtree a rig slot, just
 as for wheels. Rendering applies rigid rest-to-current deltas in
@@ -262,7 +266,8 @@ The per-placement reversible timeline opens the windscreen (-88 degrees,
 traverses the same trajectory backwards; an interrupted preview can
 reverse without a position jump. The same pose drives the visible model
 and silhouette mask, whose conservative bounds include deployed parts.
-Closed physics bounds and wheel/mudguard collision proxies are untouched.
+Physics continues to use closed GLB bounds and wheel/mudguard proxies;
+moving entrance articulation is visual only.
 
 During walking, the desktop GUI Tab menu offers key 2 to inspect the
 nearest stopped upright SHERP within 2 m of its approximate closed
@@ -295,15 +300,16 @@ interrupts entry. Missing terrain coverage pauses the path. Side entry
 retains its original immediate behavior.
 
 Enter from the rear approach sector of the revised model aligns the
-camera behind the swing of the cargo door, opens it, climbs the three
-fixed metal steps and crouches through the narrow central aisle. The
-rear door starts closing after the player is clear of its sweep and
-closes while the camera traverses the cabin. The final movement around
-the front of the driver seat ends at the same cockpit eye anchor.
-The sequence takes roughly five seconds at the existing 2x rate.
-The rear rig has its own timing; front entrance previews and closing
-animations do not drive the rear hinge. Compatibility assets without
-the versioned rear entrance retain instant rear entry.
+camera outside the rear hatch sweep, lifts the upper window, lowers the
+cable-supported gate and unfolds the ladder. The camera climbs the two
+rungs, ducks under the raised window, steps onto the higher cargo floor
+and crosses above the raised engine enclosure. The rear closes after the
+player is clear and while the camera traverses the cabin. The final
+movement around the front of the driver seat ends at the original cockpit
+eye anchor. The rear rig has its own timing at the existing 2x boarding
+rate; front previews and closing animations do not drive the rear hinges.
+Compatibility assets without a complete split rear rig retain instant
+rear entry.
 
 Enter while seated starts the front exit on a stopped SHERP with a
 complete entrance rig. The front staging terrain must be available

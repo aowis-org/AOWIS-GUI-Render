@@ -242,7 +242,7 @@ int main(int argc, char **argv)
         const MapGlobeVehicleBounds extended = mapGlobeVehicleEntranceBounds(*bounds,*rig,open);
         expect(extended.maximum.z > bounds->maximum.z,"deployed geometry enlarges shadow receiver bounds");
         const MapGlobeEntranceTransforms motion = mapGlobeEntranceTransforms(rig->pivots,open);
-        for (std::size_t i=0;i<mapGlobeEntranceIndex(MapGlobeEntrancePart::Rear);++i)
+        for (std::size_t i=0;i<mapGlobeEntranceIndex(MapGlobeEntrancePart::RearUpper);++i)
         {
             const auto &b = rig->enuBounds[i];
             for (double x : {b.minimum.x,b.maximum.x})
@@ -267,7 +267,7 @@ int main(int argc, char **argv)
         {
             expect(visible[0][0]==1 && visible[0][5]==1 && visible[0][10]==1
                 && visible[0][12]==0 && visible[0][13]==0 && visible[0][14]==0,"fixed hull matrix");
-            for (std::size_t i=0;i<mapGlobeEntranceIndex(MapGlobeEntrancePart::Rear);++i)
+            for (std::size_t i=0;i<mapGlobeEntranceIndex(MapGlobeEntrancePart::RearUpper);++i)
             {
                 const auto &m = visible[i+1];
                 const auto p = motion[i].map({.1,.2,.3});
@@ -294,34 +294,59 @@ int main(int argc, char **argv)
         for (const auto &m : bgfx::mock::captured_matrices)
             expect(m[0]==1 && m[5]==1 && m[10]==1 && m[12]==0 && m[13]==0 && m[14]==0,
                 "incomplete rig is entirely static");
-        // A new versioned rear node is independent of the front rig.
+        // A complete classic split rear rig; named subtrees include
+        // the nested ladder and four independent support cable segments.
         MapGlobeVehicleAsset rearModel = model;
-        MapGlobeVehicleNode rearNode;
-        rearNode.name = QStringLiteral("door_rear_entry");
-        rearNode.parent = 0;
-        rearNode.mesh = 0;
-        rearNode.transform.translate(-.635f,1.12f,-1.635f);
-        rearModel.nodes.append(rearNode);
+        const auto rearNode = [&](const char *name,int parent,QVector3D pivot) {
+            MapGlobeVehicleNode node;
+            node.name=QString::fromLatin1(name);
+            node.parent=parent;
+            node.mesh=0;
+            node.transform.translate(pivot);
+            rearModel.nodes.append(node);
+        };
+        rearNode("door_rear_upper",0,{0,2.273f,-1.625f});
+        rearNode("door_rear_lower",0,{0,1.300f,-1.635f});
+        rearNode("door_rear_ladder",11,{0,1.815f,-1.680f});
+        rearNode("door_rear_ladder_extension",12,{0,1.355f,-1.735f});
+        rearNode("door_rear_strut_left_body",0,{-.603f,1.86f,-1.52f});
+        rearNode("door_rear_strut_left_rod",0,{-.603f,2.11f,-1.585f});
+        rearNode("door_rear_strut_right_body",0,{.603f,1.86f,-1.52f});
+        rearNode("door_rear_strut_right_rod",0,{.603f,2.11f,-1.585f});
+        rearNode("door_rear_cable_left_fixed",0,{-.565f,1.805f,-1.53f});
+        rearNode("door_rear_cable_left_moving",0,{-.565f,1.805f,-1.57f});
+        rearNode("door_rear_cable_right_fixed",0,{.565f,1.805f,-1.53f});
+        rearNode("door_rear_cable_right_moving",0,{.565f,1.805f,-1.57f});
         const auto rearRig = mapGlobeVehicleEntranceRig(rearModel);
-        expect(rearRig && rearRig->rearAvailable,"new rear hinge detected");
-        if (!rearRig) return 1;
+        expect(rearRig && rearRig->rearAvailable,"split rear rig detected");
+        if (!rearRig || !rearRig->rearAvailable) return 1;
+        MapGlobeVehicleAsset partialRear = rearModel;
+        partialRear.nodes.back().name = QStringLiteral("missing_cable");
+        const auto partialRig = mapGlobeVehicleEntranceRig(partialRear);
+        expect(partialRig && !partialRig->rearAvailable,"partial rear rig stays static");
         const auto rearBounds = mapGlobeVehicleBounds(rearModel);
         if (!rearBounds) return 1;
         const auto rearPose = mapGlobeRearEntrancePose(MapGlobeRearEntranceSeconds);
         const auto rearMotion = mapGlobeEntranceTransforms(rearRig->pivots,rearPose);
+        const auto extendedRear = mapGlobeVehicleEntranceBounds(*rearBounds,*rearRig,rearPose);
+        expect(extendedRear.minimum.z < rearBounds->minimum.z,"deployed rear rig expands shadow bounds");
         expect(gpu.upload(rearModel),"rear rig GPU upload");
         bgfx::mock::captured_matrices.clear();
-        expect(gpu.draw(0,{1},{2},{3},QMatrix4x4{},nullptr,{4},QVector3D(0,0,1),BGFX_INVALID_HANDLE,rearPose)==10,
-            "rear door rendered separately");
+        constexpr std::size_t batches=1+MapGlobeEntrancePartCount;
+        expect(gpu.draw(0,{1},{2},{3},QMatrix4x4{},nullptr,{4},QVector3D(0,0,1),BGFX_INVALID_HANDLE,rearPose)==batches,
+            "all rear parts rendered separately");
         const auto rearMatrices = bgfx::mock::captured_matrices;
-        if (rearMatrices.size()!=10) return 1;
-        const auto &m = rearMatrices.back();
-        const auto p = rearMotion[mapGlobeEntranceIndex(MapGlobeEntrancePart::Rear)].map({.1,.2,.3});
-        expect(std::abs(m[0]*.1+m[4]*.2+m[8]*.3+m[12]-p.x)<1e-5
-            && std::abs(m[1]*.1+m[5]*.2+m[9]*.3+m[13]-p.y)<1e-5
-            && std::abs(m[2]*.1+m[6]*.2+m[10]*.3+m[14]-p.z)<1e-5,"vertical hinge GPU matrix");
+        if (rearMatrices.size()!=batches) return 1;
+        for (std::size_t i=0;i<MapGlobeEntrancePartCount;++i)
+        {
+            const auto &m=rearMatrices[i+1];
+            const auto p=rearMotion[i].map({.1,.2,.3});
+            expect(std::abs(m[0]*.1+m[4]*.2+m[8]*.3+m[12]-p.x)<1e-5
+                && std::abs(m[1]*.1+m[5]*.2+m[9]*.3+m[13]-p.y)<1e-5
+                && std::abs(m[2]*.1+m[6]*.2+m[10]*.3+m[14]-p.z)<1e-5,"split rig GPU matrix");
+        }
         bgfx::mock::captured_matrices.clear();
-        expect(gpu.draw(1,{1},{2},{3},QMatrix4x4{},nullptr,{4},QVector3D(0,0,1),{5},rearPose)==10,
+        expect(gpu.draw(1,{1},{2},{3},QMatrix4x4{},nullptr,{4},QVector3D(0,0,1),{5},rearPose)==batches,
             "rear shadow geometry submitted");
         expect(bgfx::mock::captured_matrices==rearMatrices,"rear visible and shadow transforms match");
         gpu.clear();

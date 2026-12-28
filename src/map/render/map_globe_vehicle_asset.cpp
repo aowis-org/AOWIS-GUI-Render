@@ -242,9 +242,15 @@ std::optional<MapGlobeVehicleEntranceRig> mapGlobeVehicleEntranceRig(const MapGl
         QStringLiteral("door_front_ladder"), QStringLiteral("door_front_ladder_extension"),
         QStringLiteral("door_front_strut_left_body"), QStringLiteral("door_front_strut_left_rod"),
         QStringLiteral("door_front_strut_right_body"), QStringLiteral("door_front_strut_right_rod"),
-        QStringLiteral("door_rear_entry")};
+        QStringLiteral("door_rear_upper"), QStringLiteral("door_rear_lower"),
+        QStringLiteral("door_rear_ladder"), QStringLiteral("door_rear_ladder_extension"),
+        QStringLiteral("door_rear_strut_left_body"), QStringLiteral("door_rear_strut_left_rod"),
+        QStringLiteral("door_rear_strut_right_body"), QStringLiteral("door_rear_strut_right_rod"),
+        QStringLiteral("door_rear_cable_left_fixed"), QStringLiteral("door_rear_cable_left_moving"),
+        QStringLiteral("door_rear_cable_right_fixed"), QStringLiteral("door_rear_cable_right_moving")};
     const std::array<int, MapGlobeEntrancePartCount> parentParts{
-        -1, -1, int(Part::Lower), int(Part::Ladder), -1, -1, -1, -1, -1};
+        -1, -1, int(Part::Lower), int(Part::Ladder), -1, -1, -1, -1,
+        -1, -1, int(Part::RearLower), int(Part::RearLadder), -1, -1, -1, -1, -1, -1, -1, -1};
     const auto finite = [](Vector p) {
         return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z);
     };
@@ -262,9 +268,8 @@ std::optional<MapGlobeVehicleEntranceRig> mapGlobeVehicleEntranceRig(const MapGl
             if (found[j] || part != parentParts[j]) return std::nullopt;
             found[j] = true;
             part = int(j);
-            const bool rear = j == mapGlobeEntranceIndex(Part::Rear);
-            const QVector3D axis = node.transform.mapVector(rear ? QVector3D(0,1,0) : QVector3D(1,0,0)).normalized();
-            if (!((rear ? axis.y() : axis.x()) > 0.999f)) return std::nullopt;
+            const QVector3D axis = node.transform.mapVector(QVector3D(1,0,0)).normalized();
+            if (!(axis.x() > 0.999f)) return std::nullopt;
             rig.pivots[j] = enu(node.transform.map(QVector3D{}));
             if (!finite(rig.pivots[j])) return std::nullopt;
         }
@@ -290,11 +295,17 @@ std::optional<MapGlobeVehicleEntranceRig> mapGlobeVehicleEntranceRig(const MapGl
                 }
             }
     }
-    const std::size_t rear = mapGlobeEntranceIndex(Part::Rear);
+    const std::size_t rear = mapGlobeEntranceIndex(Part::RearUpper);
     for (std::size_t i=0; i<rear; ++i)
         if (!found[i] || !hasGeometry[i]) return std::nullopt;
-    if (found[rear] != hasGeometry[rear]) return std::nullopt;
-    rig.rearAvailable = found[rear];
+    // Old assets have no split rear rig. A partial rear rig stays static
+    // so the front animation remains available and rear entry falls back.
+    rig.rearAvailable = true;
+    for (std::size_t i=rear; i<names.size(); ++i)
+        rig.rearAvailable = rig.rearAvailable && found[i] && hasGeometry[i];
+    if (!rig.rearAvailable)
+        for (int &part : rig.nodePart)
+            if (part >= int(rear)) part = -1;
     // The supplied telescoping mechanism is planar. An incompatible rig
     // must not rotate a strut out of its sockets or infer a new hinge.
     for (Part body : {Part::LeftBody, Part::RightBody})
@@ -303,6 +314,17 @@ std::optional<MapGlobeVehicleEntranceRig> mapGlobeVehicleEntranceRig(const MapGl
         const Vector a = rig.pivots[i], b = rig.pivots[i+1];
         if (std::abs(a.x-b.x) > 0.001 || std::hypot(b.y-a.y,b.z-a.z) < 0.001)
             return std::nullopt;
+    }
+    if (rig.rearAvailable)
+    {
+        for (Part link : {Part::RearLeftBody,Part::RearRightBody,
+            Part::RearLeftCableFixed,Part::RearRightCableFixed})
+        {
+            const std::size_t i=mapGlobeEntranceIndex(link);
+            const Vector a=rig.pivots[i],b=rig.pivots[i+1];
+            if (std::abs(a.x-b.x)>.001 || std::hypot(b.y-a.y,b.z-a.z)<.001)
+                return std::nullopt;
+        }
     }
     return rig;
 }
@@ -315,7 +337,7 @@ MapGlobeVehicleBounds mapGlobeVehicleEntranceBounds(const MapGlobeVehicleBounds 
     const MapGlobeEntranceTransforms transforms = mapGlobeEntranceTransforms(rig.pivots,pose);
     for (std::size_t i=0; i<transforms.size(); ++i)
     {
-        if (i == mapGlobeEntranceIndex(MapGlobeEntrancePart::Rear) && !rig.rearAvailable) continue;
+        if (i >= mapGlobeEntranceIndex(MapGlobeEntrancePart::RearUpper) && !rig.rearAvailable) continue;
         const MapGlobeVehicleBounds &b = rig.enuBounds[i];
         for (double x : {b.minimum.x,b.maximum.x})
             for (double y : {b.minimum.y,b.maximum.y})
