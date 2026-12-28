@@ -22,6 +22,23 @@ struct MapGlobeVehiclePlacement
     // The last simulated wheel pose in body space. Retained outside the world.
     std::optional<aowis::physics::VehicleWheelStates> wheel_states = std::nullopt;
     MapGlobeEntranceMotion entrance{};
+    MapGlobeEntranceMotion rear_entrance{MapGlobeEntranceSide::Rear};
+    MapGlobeEntranceMotion &entranceMotion(bool rear)
+    {
+        return rear ? this->rear_entrance : this->entrance;
+    }
+    const MapGlobeEntranceMotion &entranceMotion(bool rear) const
+    {
+        return rear ? this->rear_entrance : this->entrance;
+    }
+    MapGlobeEntrancePose entrancePose() const
+    {
+        auto pose = this->entrance.pose();
+        pose.rear_deg = this->rear_entrance.pose().rear_deg;
+        return pose;
+    }
+    bool entranceMoving() const { return this->entrance.moving() || this->rear_entrance.moving(); }
+    void resetEntrances() { this->entrance.reset(); this->rear_entrance.reset(); }
 };
 
 // Bounds in the transformed GLB asset's X/right, Y/up, Z/forward axes.

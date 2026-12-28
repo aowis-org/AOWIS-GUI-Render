@@ -132,9 +132,10 @@ unsigned MapBgfxGlobeVehicleGpu::draw(bgfx::ViewId view, bgfx::ProgramHandle pro
         for (std::size_t i=0; i<motion.size(); ++i)
         {
             const MapGlobeEntranceTransform &m = motion[i];
-            const QMatrix4x4 local(1,0,0,float(m.translation.x),
-                0,float(m.c),-float(m.s),float(m.translation.y),
-                0,float(m.s),float(m.c),float(m.translation.z),
+            const auto x = m.rotate({1,0,0}), y = m.rotate({0,1,0}), z = m.rotate({0,0,1});
+            const QMatrix4x4 local(float(x.x),float(y.x),float(z.x),float(m.translation.x),
+                float(x.y),float(y.y),float(z.y),float(m.translation.y),
+                float(x.z),float(y.z),float(z.z),float(m.translation.z),
                 0,0,0,1);
             entranceClip[i] = clipFromVehicle * local;
             entranceLight[i] = local.inverted().mapVector(lightLocal);

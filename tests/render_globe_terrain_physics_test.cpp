@@ -374,6 +374,55 @@ int main()
     physics.reset();
     CHECK(physics.bodyCount() == 0 && !physics.coverageReady() && physics.vehicleColliderCount() == 0);
 
+    // Spawn a fresh walker behind the retained stopped vehicle. The
+    // rear entrance must reserve the real ground character, open the
+    // rear leaf only, traverse the cabin, and arrive at the cockpit.
+    CHECK(vehicles[0].physical_state);
+    const auto rearFeet = MapGlobeBoarding::fromModel(*vehicles[0].physical_state,bounds,
+        {0,.05,MapGlobeBoarding::RearStagingForward});
+    double rear_lon=0.0,rear_lat=0.0,rear_height=0.0;
+    CHECK(GeoWgs84Ellipsoid::ecefToGeodetic(
+        GeoWgs84Ellipsoid::EcefPositionD{rearFeet.x,rearFeet.y,rearFeet.z},
+        &rear_lon,&rear_lat,&rear_height));
+    MapGlobeWalking rearWalker(rear_lon,rear_lat,rear_height,0);
+    eye = rearWalker.eyePose();
+    model.setGlobeEyePose(eye);
+    surface.prepareVisibleWindow(viewport);
+    CHECK(settle() && physics.coverageReady());
+    physics.syncVehicleColliders(surface,vehicles,bounds,eye);
+    for (int i=0;i<120;++i)
+    {
+        CHECK(physics.advanceWalking(surface,rearWalker,0,0,1.0/60.0,false) != Step::Waiting);
+        physics.captureVehicleStates(vehicles);
+    }
+    CHECK(physics.toggleDriving(surface,rearWalker,bounds,true,vehicles,true));
+    CHECK(rearWalker.boardingVehicle() && !rearWalker.drivingVehicle());
+    CHECK(physics.boardingSample() && physics.boardingSample()->rear);
+    // Cancel partway through the approach, then retry with a clear path.
+    for (int i=0;i<20;++i)
+        CHECK(physics.advanceWalking(surface,rearWalker,0,0,1.0/60.0,false) == Step::Moved);
+    CHECK(physics.toggleDriving(surface,rearWalker,bounds,true,vehicles,true));
+    CHECK(!rearWalker.boardingVehicle() && !physics.drivingVehicle());
+    CHECK(!physics.boardingSample());
+    CHECK(physics.toggleDriving(surface,rearWalker,bounds,true,vehicles,true));
+    bool traversed = false, rearOpened = false;
+    for (int i=0;i<360 && rearWalker.boardingVehicle();++i)
+    {
+        const auto sample = physics.boardingSample();
+        CHECK(sample && sample->rear);
+        rearOpened = rearOpened || sample->door_seconds >= MapGlobeRearEntranceSeconds-1e-6;
+        traversed = traversed || sample->stage == MapGlobeBoarding::Stage::Traverse;
+        CHECK(physics.advanceWalking(surface,rearWalker,0,0,1.0/60.0,false) == Step::Moved);
+        physics.captureVehicleStates(vehicles);
+    }
+    CHECK(rearOpened && traversed && !rearWalker.boardingVehicle()
+        && rearWalker.drivingVehicle() && physics.drivingVehicle() && rearWalker.cockpitCamera());
+    CHECK(!physics.takeBoardingInterrupted());
+    const auto rearEye = rearWalker.eyePose().eye;
+    const auto seatEye = MapGlobeBoarding::fromModel(*vehicles[0].physical_state,bounds,MapGlobeBoarding::DriverEye.eye);
+    CHECK(distance(rearEye,seatEye) < .02);
+    physics.reset();
+
     // A highly magnified, high-latitude view crossing the date line must
     // retain the whole footprint without overlapping ordinary leaves.
     constexpr double seam_lon = 179.9999, seam_lat = 80.0;

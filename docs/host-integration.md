@@ -236,12 +236,17 @@ Escape still returns directly to orbit. No driver state is persisted. Coverage i
 spawn HUD park all vehicles; recreated bodies also start parked. A
 rejected input is not queued for a later body.
 
-### SHERP articulated front entrance and boarding
+### SHERP articulated entrances and boarding
 
 The host-provided closed GLB can optionally contain eight named front
 entrance parts: the upper windscreen, lower hatch, nested folding ladder
 and extension, and the two pairs of strut barrel/rod segments. A complete,
 planar rig is required; incomplete or ambiguous rigs render statically.
+The revised model also exposes an optional versioned `door_rear_entry`
+node with a vertical hinge and fixed rear steps. Older front-only GLBs
+retain their original behavior. The rear hinge rotates independently
+through 105 degrees outwards in 1.65 authored seconds. Both independent
+timelines drive the visible mesh and shadow silhouette.
 The loader already retains accumulated rest transforms and flattened
 parent indices. GPU upload assigns each moving subtree a rig slot, just
 as for wheels. Rendering applies rigid rest-to-current deltas in
@@ -286,14 +291,27 @@ door preview retains its original timing. Input is
 locked except Enter to cancel (restoring the reserved ground camera),
 or Escape to leave walking. Terrain and other vehicles are checked with
 a swept head sphere; movement or excessive roll of the selected body
-interrupts entry. Missing terrain coverage pauses the path. Side/rear
-entry retains its original immediate behavior.
+interrupts entry. Missing terrain coverage pauses the path. Side entry
+retains its original immediate behavior.
+
+Enter from the rear approach sector of the revised model aligns the
+camera behind the swing of the cargo door, opens it, climbs the three
+fixed metal steps and crouches through the narrow central aisle. The
+rear door starts closing after the player is clear of its sweep and
+closes while the camera traverses the cabin. The final movement around
+the front of the driver seat ends at the same cockpit eye anchor.
+The sequence takes roughly five seconds at the existing 2x rate.
+The rear rig has its own timing; front entrance previews and closing
+animations do not drive the rear hinge. Compatibility assets without
+the versioned rear entrance retain instant rear entry.
 
 Enter while seated starts the front exit on a stopped SHERP with a
 complete entrance rig. The front staging terrain must be available
 and the entire walking capsule clear. Physics reserves a real
 character at that position, keeps the selected vehicle occupied
 and parked, and opens the entrance fully before leaving the seat.
+During opening, the camera turns immediately toward the offset front
+hatch instead of returning to a straight-ahead driving view.
 The eye travels down the same C2-continuous corridor in reverse,
 looking toward the doorway and down the treads, then turning smoothly
 to a horizontal heading diagonally toward the SHERP (135 degrees from
@@ -319,10 +337,11 @@ have articulated collision shapes. The standalone
 `aowis-render-globe-vehicle-boarding` test covers the front-sector
 classification, body-space transforms, camera continuity, door timing,
 preview handoff and endpoint, and the reversible exit corridor,
-opening/departure order, exact landing handoff and independent closure.
-The terrain physics integration regression exercises exit cancellation,
-retry, final heading and immediate walking after release of the grounded
-character.
+opening/departure order, hatch-facing exit, rear-sector selection,
+rear boarding and independent closure. The terrain physics integration
+regression exercises exit cancellation, retry, final heading and immediate
+walking after release of the grounded character, as well as rear boarding
+cancellation and cockpit handoff.
 
 ### SHERP terrain shadows
 

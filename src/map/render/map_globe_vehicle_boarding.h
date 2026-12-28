@@ -41,12 +41,22 @@ inline bool frontApproach(Vector feet,const MapGlobeVehicleBounds &bounds)
 {
     if (!finite(feet)) return false;
     // The front plane and a narrow front sector, not a compass heading
-    // or the direction the player happens to look. Side and rear access
-    // retain instant boarding. A player on top of a tire isn't in the sector.
+    // or the direction the player happens to look. Side access
+    // retains instant boarding. A player on top of a tire isn't in the sector.
     const double forward = feet.z-bounds.maximum.z;
     const double halfWidth = (bounds.maximum.x-bounds.minimum.x)*.5;
     return forward >= -.025 && forward <= 2.05
         && std::abs(feet.x-.05) <= std::min(halfWidth,.75+.35*std::max(0.0,forward))
+        && feet.y >= bounds.minimum.y-.45 && feet.y <= bounds.minimum.y+.45;
+}
+
+inline bool rearApproach(Vector feet,const MapGlobeVehicleBounds &bounds)
+{
+    if (!finite(feet)) return false;
+    const double behind = bounds.minimum.z-feet.z;
+    const double halfWidth = (bounds.maximum.x-bounds.minimum.x)*.5;
+    return behind >= -.025 && behind <= 2.05
+        && std::abs(feet.x) <= std::min(halfWidth,.75+.35*std::max(0.0,behind))
         && feet.y >= bounds.minimum.y-.45 && feet.y <= bounds.minimum.y+.45;
 }
 
@@ -140,7 +150,7 @@ inline constexpr double TurnStartSeconds = 2.34;
 // Shared endpoint/occupied cockpit eye. Match COCKPIT_EYE in the GUI
 // SHERP generator (Blender coordinates are X, -forward, up).
 inline constexpr Camera DriverEye{{-.36,1.87,.98},0.0,0.0};
-enum class Stage { Align, Open, Climb, Seat, Close, ExitOpen, LeaveSeat, Descend, Complete };
+enum class Stage { Align, Open, Climb, Traverse, Seat, Close, ExitOpen, LeaveSeat, Descend, Complete };
 inline bool isExitStage(Stage stage)
 {
     return stage == Stage::ExitOpen || stage == Stage::LeaveSeat ||
@@ -152,6 +162,7 @@ struct Sample
     Camera camera;
     double door_seconds = 0;
     Stage stage = Stage::Align;
+    bool rear = false;
 };
 
 // Share the proven head-clearance corridor in both directions. The
@@ -236,12 +247,83 @@ private:
     double initial_door;
     double align_seconds;
 };
+// Board via the rear cargo door: climb the fixed steps, crouch under
+// the header and traverse the central aisle. The final movement around
+// the seat's front edge shares the original cockpit eye anchor.
+inline constexpr double RearStagingForward = -3.10;
+inline constexpr double RearClearSeconds = 3.10;
+inline constexpr double RearSeatSeconds = 7.20;
+inline constexpr std::array<double,12> RearClimbTimes{0,.50,1.05,1.65,2.20,2.80,3.55,4.35,5.15,5.95,6.55,RearSeatSeconds};
+inline std::array<Vector,12> rearClimbEyes(Vector stagingEye)
+{
+    return {{stagingEye,{0,1.72,-2.62},{0,1.85,-2.10},{0,2.00,-1.80},
+        {0,2.02,-1.42},{0,2.05,-.90},{0,2.05,-.30},{0,2.02,.35},
+        {0,1.99,.84},{.05,1.94,1.22},{-.20,1.94,1.12},DriverEye.eye}};
+}
+inline Vector rearClimbEyeAt(Vector stagingEye,double seconds)
+{
+    if (seconds <= 0.0) return stagingEye;
+    if (seconds >= RearSeatSeconds) return DriverEye.eye;
+    const auto eyes = rearClimbEyes(stagingEye);
+    for (std::size_t i=1;i<RearClimbTimes.size();++i)
+        if (seconds < RearClimbTimes[i])
+        {
+            const double t = (seconds-RearClimbTimes[i-1])/(RearClimbTimes[i]-RearClimbTimes[i-1]);
+            const auto curve = [&](auto value) { return throughKeyframes(RearClimbTimes,value,i,t); };
+            return {curve([&](std::size_t k) { return eyes[k].x; }),
+                    curve([&](std::size_t k) { return eyes[k].y; }),
+                    curve([&](std::size_t k) { return eyes[k].z; })};
+        }
+    return DriverEye.eye;
+}
+
+class RearPath
+{
+public:
+    RearPath(Camera initial,double stagingEyeY,double initialDoorSeconds)
+        : initial(initial), staging{{0,stagingEyeY,RearStagingForward},0,-14},
+          initial_door(std::clamp(initialDoorSeconds,0.0,MapGlobeRearEntranceSeconds)),
+          align_seconds(std::clamp(.65+.45*length(subtract(initial.eye,this->staging.eye)),.65,1.60))
+    {}
+    double alignEnd() const { return this->align_seconds/PlaybackRate; }
+    double climbStart() const { return alignEnd()+(MapGlobeRearEntranceSeconds-this->initial_door)/PlaybackRate; }
+    double closingStart() const { return climbStart()+RearClearSeconds/PlaybackRate; }
+    double duration() const
+    {
+        return std::max(climbStart()+RearSeatSeconds/PlaybackRate,closingStart()+MapGlobeRearEntranceSeconds/PlaybackRate);
+    }
+    Sample sample(double seconds) const
+    {
+        if (!std::isfinite(seconds)) seconds = 0.0;
+        seconds = std::clamp(seconds,0.0,duration());
+        if (seconds >= duration()) return {DriverEye,0.0,Stage::Complete,true};
+        if (seconds < alignEnd())
+            return {blend(this->initial,this->staging,seconds/alignEnd()),this->initial_door,Stage::Align,true};
+        if (seconds < climbStart())
+            return {this->staging,this->initial_door+(seconds-alignEnd())*PlaybackRate,Stage::Open,true};
+        const double climb = (seconds-climbStart())*PlaybackRate;
+        // Look down briefly while climbing, then along the aisle. Turn
+        // left toward the driver seat and settle facing forward.
+        const double down = -14.0*(1.0-smooth(climb/2.5)) - 12.0*smooth(climb/.65)*(1.0-smooth((climb-.65)/1.8));
+        const double seatTurn = -65.0*smooth((climb-5.0)/1.0)*(1.0-smooth((climb-6.0)/(RearSeatSeconds-6.0)));
+        const double door = std::clamp(MapGlobeRearEntranceSeconds-
+            std::max(0.0,seconds-closingStart())*PlaybackRate,0.0,MapGlobeRearEntranceSeconds);
+        const Stage stage = climb < 2.20 ? Stage::Climb : climb < 5.0 ? Stage::Traverse : Stage::Seat;
+        return {{rearClimbEyeAt(this->staging.eye,climb),seatTurn,down},door,stage,true};
+    }
+private:
+    Camera initial;
+    Camera staging;
+    double initial_door;
+    double align_seconds;
+};
+
 // End diagonally looking back at the front of the vehicle rather
 // than straight ahead, with the player free to turn farther.
 inline constexpr double ExitLookBackDegrees = 135.0;
 
 // Exit from either driving camera. The exterior camera is switched to
-// the seat by the host; a cockpit look offset eases back to neutral while
+// the seat by the host; the view turns toward the hatch immediately as
 // the entrance deploys. The camera travels forward down the same corridor
 // and eases toward the vehicle at the reserved walking destination.
 // The player handoff finishes with the entrance still fully open;
@@ -265,8 +347,11 @@ public:
         if (!std::isfinite(seconds)) seconds = 0.0;
         seconds = std::clamp(seconds,0.0,duration());
         if (seconds >= duration()) return {this->landing,MapGlobeEntranceTimes.back(),Stage::Complete};
+        // Aim at the actual front access hatch (offset to the right of
+        // the driver), not the direction of travel.
+        const Camera hatch = cameraAt(DriverEye.eye,subtract({EntranceX,1.63,1.48},DriverEye.eye));
         if (seconds < descentStart())
-            return {blend(this->initial,DriverEye,seconds/descentStart()),
+            return {blend(this->initial,hatch,seconds/std::min(.50,descentStart())),
                 std::min(MapGlobeEntranceTimes.back(),this->initial_door+seconds*PlaybackRate),
                 Stage::ExitOpen};
         const double elapsed = (seconds-descentStart())*PlaybackRate;
@@ -274,13 +359,13 @@ public:
         // then down towards the treads. Begin the look back during
         // the latter part of the descent, easing to rest as the
         // actual grounded walking camera takes over.
-        const double turn = smooth(elapsed/.65)*(1.0-smooth((elapsed-.65)/1.15));
+        const double turn = 1.0-smooth(elapsed/1.80);
         const double lookBack = smooth((elapsed-2.20)/(SeatSeconds-2.20));
         const double level = smooth((elapsed-2.65)/(SeatSeconds-2.65));
-        const double down = smooth(elapsed/1.35)*(1.0-level);
+        const double down = std::lerp(hatch.pitch,-28.0,smooth(elapsed/1.35))*(1.0-level);
         const Camera camera{climbEyeAt(this->landing.eye,SeatSeconds-elapsed),
-            25.0*turn+std::remainder(this->landing.yaw,360.0)*lookBack,
-            -28.0*down+this->landing.pitch*level};
+            hatch.yaw*turn+std::remainder(this->landing.yaw,360.0)*lookBack,
+            down+this->landing.pitch*level};
         return {camera,MapGlobeEntranceTimes.back(),
             elapsed < SeatSeconds-ClearEntranceSeconds ? Stage::LeaveSeat : Stage::Descend};
     }

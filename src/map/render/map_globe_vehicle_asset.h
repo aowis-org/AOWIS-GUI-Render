@@ -50,14 +50,15 @@ struct MapGlobeVehicleWheelRig {
     aowis::physics::VehicleCollisionShape collisionShape;
 };
 std::optional<MapGlobeVehicleWheelRig> mapGlobeVehicleWheelRig(const MapGlobeVehicleAsset &asset);
-// A complete front entrance. Node slots include each named part's
+// A complete front entrance with an optional versioned rear door. Node slots include each named part's
 // descendants, not just its root mesh. Pivots and per-part rest bounds
 // are in the GPU's ENU convention; absent/ambiguous rigs stay static.
 struct MapGlobeVehicleEntranceRig
 {
     QVector<int> nodePart;
-    MapGlobeEntrancePivots pivots;
-    std::array<MapGlobeVehicleBounds, MapGlobeEntrancePartCount> enuBounds;
+    MapGlobeEntrancePivots pivots{};
+    std::array<MapGlobeVehicleBounds, MapGlobeEntrancePartCount> enuBounds{};
+    bool rearAvailable = false;
 };
 std::optional<MapGlobeVehicleEntranceRig> mapGlobeVehicleEntranceRig(const MapGlobeVehicleAsset &asset);
 // Conservative visual-only bounds (GLB axes) for the animated shadow.

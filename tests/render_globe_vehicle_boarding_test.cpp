@@ -30,6 +30,11 @@ int main()
     CHECK(!frontApproach({.05,1,2.75},bounds));
     CHECK(!frontApproach({.05,0,5},bounds));
     CHECK(!frontApproach({std::numeric_limits<double>::quiet_NaN(),0,3},bounds));
+    CHECK(rearApproach({0,0,-2.5},bounds));
+    CHECK(!rearApproach(front,bounds));
+    CHECK(!rearApproach({1.55,0,0},bounds));
+    CHECK(!rearApproach({0,1,-2.5},bounds));
+    CHECK(!rearApproach({0,0,-5},bounds));
     BodyState body{};
     body.center = {20,3,-50};
     body.axisX = {0,0,-1};
@@ -141,6 +146,42 @@ int main()
             previous = pose.camera;
         }
     }
+    const Camera rearInitial{{.25,1.70,-2.65},170,-5};
+    for (double initialDoor : {0.0,.8,MapGlobeRearEntranceSeconds})
+    {
+        const RearPath path(rearInitial,1.70,initialDoor);
+        const auto start = path.sample(0);
+        CHECK(start.rear && start.stage == Stage::Align);
+        CHECK(near(start.camera.eye,rearInitial.eye) && near(start.door_seconds,initialDoor));
+        CHECK(near(path.sample(path.climbStart()).door_seconds,MapGlobeRearEntranceSeconds));
+        CHECK(path.sample(path.climbStart()+1.3).stage == Stage::Traverse);
+        CHECK(near(path.sample(path.closingStart()).door_seconds,MapGlobeRearEntranceSeconds));
+        CHECK(path.sample(path.closingStart()+.2).door_seconds < MapGlobeRearEntranceSeconds);
+        CHECK(path.sample(path.duration()-.5).stage == Stage::Seat);
+        const auto end = path.sample(path.duration());
+        CHECK(end.rear && end.stage == Stage::Complete && end.door_seconds == 0);
+        CHECK(near(end.camera.eye,DriverEye.eye) && near(direction(end.camera),direction(DriverEye)));
+        auto prev = start;
+        for (double t=.01; t<=path.duration(); t+=.01)
+        {
+            const auto pose = path.sample(t);
+            CHECK(pose.rear && finite(pose.camera.eye));
+            CHECK(length(subtract(pose.camera.eye,prev.camera.eye)) < .08);
+            CHECK(std::abs(std::remainder(pose.camera.yaw-prev.camera.yaw,360.0)) < 10);
+            CHECK(pose.door_seconds >= 0 && pose.door_seconds <= MapGlobeRearEntranceSeconds);
+            prev = pose;
+        }
+        constexpr double h=.00001;
+        for (double knot : RearClimbTimes)
+        {
+            const double t=path.climbStart()+knot/PlaybackRate;
+            const auto left=path.sample(t-h).camera;
+            const auto mid=path.sample(t).camera;
+            const auto right=path.sample(t+h).camera;
+            CHECK(length(subtract(subtract(mid.eye,left.eye),subtract(right.eye,mid.eye)))/h < .001);
+        }
+    }
+
     const Camera seated{DriverEye.eye,65,-20};
     // Non-nominal landing orientation/height also ends exactly at the
     // real ground camera; the authored corridor itself is shared.
@@ -156,6 +197,11 @@ int main()
         CHECK(near(start.door_seconds,initialDoor));
         if (initialDoor == 0.0)
             CHECK(near(path.duration(),3.5));
+        // The view turns toward the actual central hatch while it opens.
+        const auto hatch = path.sample(path.descentStart()).camera;
+        const auto expected = cameraAt(DriverEye.eye,subtract({EntranceX,1.63,1.48},DriverEye.eye));
+        CHECK(near(direction(hatch),direction(expected)));
+        CHECK(hatch.yaw > 30 && hatch.pitch < -10);
         const auto departure = path.sample(path.descentStart()+.01);
         CHECK(departure.stage == Stage::LeaveSeat);
         CHECK(near(departure.door_seconds,MapGlobeEntranceTimes.back()));

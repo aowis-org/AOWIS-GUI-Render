@@ -223,6 +223,7 @@ int main(int argc, char **argv)
         const auto rig = mapGlobeVehicleEntranceRig(model);
         expect(bool(rig),"complete named entrance rig");
         if (!rig) return 1;
+        expect(!rig->rearAvailable,"older front-only rig stays compatible");
         expect(rig->nodePart[0]==-1 && rig->nodePart[3]==2 && rig->nodePart[4]==2
             && rig->nodePart[5]==3,"named subtree inherits the moving part");
         MapGlobeVehicleAsset incomplete = model;
@@ -241,7 +242,7 @@ int main(int argc, char **argv)
         const MapGlobeVehicleBounds extended = mapGlobeVehicleEntranceBounds(*bounds,*rig,open);
         expect(extended.maximum.z > bounds->maximum.z,"deployed geometry enlarges shadow receiver bounds");
         const MapGlobeEntranceTransforms motion = mapGlobeEntranceTransforms(rig->pivots,open);
-        for (std::size_t i=0;i<motion.size();++i)
+        for (std::size_t i=0;i<mapGlobeEntranceIndex(MapGlobeEntrancePart::Rear);++i)
         {
             const auto &b = rig->enuBounds[i];
             for (double x : {b.minimum.x,b.maximum.x})
@@ -266,7 +267,7 @@ int main(int argc, char **argv)
         {
             expect(visible[0][0]==1 && visible[0][5]==1 && visible[0][10]==1
                 && visible[0][12]==0 && visible[0][13]==0 && visible[0][14]==0,"fixed hull matrix");
-            for (std::size_t i=0;i<motion.size();++i)
+            for (std::size_t i=0;i<mapGlobeEntranceIndex(MapGlobeEntrancePart::Rear);++i)
             {
                 const auto &m = visible[i+1];
                 const auto p = motion[i].map({.1,.2,.3});
@@ -293,6 +294,36 @@ int main(int argc, char **argv)
         for (const auto &m : bgfx::mock::captured_matrices)
             expect(m[0]==1 && m[5]==1 && m[10]==1 && m[12]==0 && m[13]==0 && m[14]==0,
                 "incomplete rig is entirely static");
+        // A new versioned rear node is independent of the front rig.
+        MapGlobeVehicleAsset rearModel = model;
+        MapGlobeVehicleNode rearNode;
+        rearNode.name = QStringLiteral("door_rear_entry");
+        rearNode.parent = 0;
+        rearNode.mesh = 0;
+        rearNode.transform.translate(-.635f,1.12f,-1.635f);
+        rearModel.nodes.append(rearNode);
+        const auto rearRig = mapGlobeVehicleEntranceRig(rearModel);
+        expect(rearRig && rearRig->rearAvailable,"new rear hinge detected");
+        if (!rearRig) return 1;
+        const auto rearBounds = mapGlobeVehicleBounds(rearModel);
+        if (!rearBounds) return 1;
+        const auto rearPose = mapGlobeRearEntrancePose(MapGlobeRearEntranceSeconds);
+        const auto rearMotion = mapGlobeEntranceTransforms(rearRig->pivots,rearPose);
+        expect(gpu.upload(rearModel),"rear rig GPU upload");
+        bgfx::mock::captured_matrices.clear();
+        expect(gpu.draw(0,{1},{2},{3},QMatrix4x4{},nullptr,{4},QVector3D(0,0,1),BGFX_INVALID_HANDLE,rearPose)==10,
+            "rear door rendered separately");
+        const auto rearMatrices = bgfx::mock::captured_matrices;
+        if (rearMatrices.size()!=10) return 1;
+        const auto &m = rearMatrices.back();
+        const auto p = rearMotion[mapGlobeEntranceIndex(MapGlobeEntrancePart::Rear)].map({.1,.2,.3});
+        expect(std::abs(m[0]*.1+m[4]*.2+m[8]*.3+m[12]-p.x)<1e-5
+            && std::abs(m[1]*.1+m[5]*.2+m[9]*.3+m[13]-p.y)<1e-5
+            && std::abs(m[2]*.1+m[6]*.2+m[10]*.3+m[14]-p.z)<1e-5,"vertical hinge GPU matrix");
+        bgfx::mock::captured_matrices.clear();
+        expect(gpu.draw(1,{1},{2},{3},QMatrix4x4{},nullptr,{4},QVector3D(0,0,1),{5},rearPose)==10,
+            "rear shadow geometry submitted");
+        expect(bgfx::mock::captured_matrices==rearMatrices,"rear visible and shadow transforms match");
         gpu.clear();
         expect(!gpu.entranceRig(),"clear releases entrance rig");
         balanced();

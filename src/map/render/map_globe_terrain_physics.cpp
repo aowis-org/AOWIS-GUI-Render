@@ -95,14 +95,15 @@ std::optional<BoardingEye> boardingEye(const MapGlobePhysicsFrame &frame,
         std::atan2(up,std::hypot(east,north))*180.0/std::numbers::pi};
 }
 
-// Common front staging terrain sample. The visible terrain and the
+// Common front/rear staging terrain sample. The visible terrain and the
 // physical collision footprint must both be ready before invoking this.
 std::optional<GeoWgs84Ellipsoid::EcefPositionD> stagingGround(
     const MapGlobeSurfacePreparation &surface,const MapGlobePhysicsFrame &frame,
-    const aowis::physics::BodyState &body,const MapGlobeVehicleBounds &bounds)
+    const aowis::physics::BodyState &body,const MapGlobeVehicleBounds &bounds,bool rear = false)
 {
     using namespace MapGlobeBoarding;
-    const Vector staging = frame.toEcef(fromModel(body,bounds,{EntranceX,0,StagingForward}));
+    const Vector staging = frame.toEcef(fromModel(body,bounds,
+        {rear ? 0.0 : EntranceX,0,rear ? RearStagingForward : StagingForward}));
     CoordinateWGS84 coordinate;
     if (!GeoWgs84Ellipsoid::ecefToGeodetic(GeoWgs84Ellipsoid::EcefPositionD{staging.x,staging.y,staging.z},
         &coordinate.longitude_deg,&coordinate.latitude_deg)) return std::nullopt;
@@ -178,20 +179,21 @@ bool transferPathClear(const Path &path,const aowis::physics::World &world,
     return true;
 }
 
-std::optional<MapGlobeBoarding::Path> buildBoardingPath(
+template<typename BoardingPath>
+std::optional<BoardingPath> buildBoardingPath(
     const MapGlobeSurfacePreparation &surface,const MapGlobePhysicsFrame &frame,
     const aowis::physics::World &world,aowis::physics::World::Body ignored,
     const aowis::physics::BodyState &body,const MapGlobeVehicleBounds &bounds,
-    const MapGlobeWalking &walking,double initialDoor)
+    const MapGlobeWalking &walking,double initialDoor,bool rear)
 {
     using namespace MapGlobeBoarding;
-    const auto feet = stagingGround(surface,frame,body,bounds);
+    const auto feet = stagingGround(surface,frame,body,bounds,rear);
     if (!feet) return std::nullopt;
     const Vector localFeet = toModel(body,bounds,frame.toLocal({feet->x,feet->y,feet->z}));
     const Camera initial = modelCamera(frame,body,bounds,walking.eyePose());
     if (!finite(initial.eye) || !std::isfinite(initial.yaw) || !std::isfinite(initial.pitch))
         return std::nullopt;
-    const Path path(initial,localFeet.y+MapGlobeWalking::EyeHeightM,initialDoor);
+    const BoardingPath path(initial,localFeet.y+MapGlobeWalking::EyeHeightM,initialDoor);
     if (!transferPathClear(path,world,ignored,body,bounds))
         return std::nullopt;
     return path;
@@ -1066,7 +1068,7 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advanceBoarding(MapGlobeWalking &wal
 
 bool MapGlobeTerrainPhysics::toggleDriving(const MapGlobeSurfacePreparation &surface,
     MapGlobeWalking &walking, const MapGlobeVehicleBounds &bounds,
-    bool entranceAvailable,std::span<const MapGlobeVehiclePlacement> placements)
+    bool entranceAvailable,std::span<const MapGlobeVehiclePlacement> placements,bool rearEntranceAvailable)
 {
 #ifdef AOWIS_RENDER_HAS_PHYSICS
     using aowis::physics::BodyState;
@@ -1105,8 +1107,10 @@ bool MapGlobeTerrainPhysics::toggleDriving(const MapGlobeSurfacePreparation &sur
         }
         if (selected == 0)
             return false;
-        if (entranceAvailable && MapGlobeBoarding::frontApproach(
-                MapGlobeBoarding::toModel(selected_body,bounds,player),bounds))
+        const Vector playerModel = MapGlobeBoarding::toModel(selected_body,bounds,player);
+        const bool front = entranceAvailable && MapGlobeBoarding::frontApproach(playerModel,bounds);
+        const bool rear = rearEntranceAvailable && MapGlobeBoarding::rearApproach(playerModel,bounds);
+        if (front || rear)
         {
             aowis::physics::CharacterState character;
             if (!MapGlobeBoarding::stable(selected_body) || this->impl->character == 0
@@ -1117,17 +1121,26 @@ bool MapGlobeTerrainPhysics::toggleDriving(const MapGlobeSurfacePreparation &sur
             for (const MapGlobeVehiclePlacement &placement : placements)
                 if (placement.id == selected)
                 {
-                    initialDoor = placement.entrance.positionSeconds();
+                    initialDoor = placement.entranceMotion(rear).positionSeconds();
                     break;
                 }
-            const auto path = buildBoardingPath(surface,this->impl->frame,this->impl->world,
-                this->impl->vehicle_bodies.at(selected),selected_body,bounds,walking,initialDoor);
-            if (!path || !this->impl->world.setCharacterVelocity(this->impl->character,{}))
-                return false;
-            walking.takeJumpRequest();
-            walking.beginBoardingCamera();
-            this->boarding = BoardingSession{selected,bounds,*path,
-                mapGlobeVehicleBodyToEcef(this->impl->frame,selected_body),0.0};
+            const auto initialBody = mapGlobeVehicleBodyToEcef(this->impl->frame,selected_body);
+            const auto start = [&](const auto &path) {
+                if (!path || !this->impl->world.setCharacterVelocity(this->impl->character,{}))
+                    return false;
+                walking.takeJumpRequest();
+                walking.beginBoardingCamera();
+                this->boarding = BoardingSession{selected,bounds,*path,initialBody,0.0};
+                return true;
+            };
+            const auto bodyHandle = this->impl->vehicle_bodies.at(selected);
+            if (rear)
+            {
+                if (!start(buildBoardingPath<MapGlobeBoarding::RearPath>(surface,this->impl->frame,this->impl->world,
+                    bodyHandle,selected_body,bounds,walking,initialDoor,true))) return false;
+            }
+            else if (!start(buildBoardingPath<MapGlobeBoarding::Path>(surface,this->impl->frame,this->impl->world,
+                bodyHandle,selected_body,bounds,walking,initialDoor,false))) return false;
             this->boarding_interrupted = false;
             return true;
         }
@@ -1276,6 +1289,7 @@ bool MapGlobeTerrainPhysics::toggleDriving(const MapGlobeSurfacePreparation &sur
     (void)bounds;
     (void)entranceAvailable;
     (void)placements;
+    (void)rearEntranceAvailable;
     return false;
 #endif
 }

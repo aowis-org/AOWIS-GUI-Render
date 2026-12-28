@@ -919,10 +919,11 @@ MapGlobeWalkingStep MapBgfxMapView::advanceWalkingPhysics(
     }
     const bool camera_mode_changed = previous_cockpit != walking.cockpitCamera();
     const std::uint64_t boardingBefore = this->terrain_physics.boardingVehicleId();
+    const auto previousBoarding = this->terrain_physics.boardingSample();
     const bool drivingBefore = walking.drivingVehicle();
     if (drivingBefore && boardingBefore == 0)
         for (const MapGlobeVehiclePlacement &vehicle : this->vehicles)
-            if (vehicle.id == this->terrain_physics.occupiedVehicleId() && vehicle.entrance.moving())
+            if (vehicle.id == this->terrain_physics.occupiedVehicleId() && vehicle.entranceMoving())
             {
                 right = forward = 0.0;
                 break;
@@ -934,7 +935,7 @@ MapGlobeWalkingStep MapBgfxMapView::advanceWalkingPhysics(
     for (MapGlobeVehiclePlacement &vehicle : this->vehicles)
     {
         if (boarding && vehicle.id == this->terrain_physics.boardingVehicleId())
-            vehicle.entrance.synchronizeBoarding(boarding->door_seconds,now);
+            vehicle.entranceMotion(boarding->rear).synchronizeBoarding(boarding->door_seconds,now);
         else if (boardingBefore != 0 && vehicle.id == boardingBefore)
         {
             // An exit hands control back while the fully open entrance
@@ -946,9 +947,9 @@ MapGlobeWalkingStep MapBgfxMapView::advanceWalkingPhysics(
                 vehicle.entrance.setOpen(false,now,MapGlobeBoarding::PlaybackRate);
             }
             else if (!drivingBefore && walking.drivingVehicle())
-                vehicle.entrance.reset();
+                vehicle.entranceMotion(previousBoarding && previousBoarding->rear).reset();
             else
-                vehicle.entrance.setOpen(false,now);
+                vehicle.entranceMotion(previousBoarding && previousBoarding->rear).setOpen(false,now);
         }
     }
     if (this->terrain_physics.takeBoardingInterrupted())
@@ -2231,19 +2232,27 @@ void MapBgfxMapView::renderGlobe(const QSizeF &logical, bool camera_moving)
             for (MapGlobeVehiclePlacement &vehicle : this->vehicles)
             {
                 if (!walking)
-                    vehicle.entrance.reset();
-                else if (boarding && vehicle.id == this->terrain_physics.boardingVehicleId())
-                {
-                    vehicle.entrance.synchronizeBoarding(boarding->door_seconds,now);
-                    entranceAnimating = true;
-                }
+                    vehicle.resetEntrances();
                 else
                 {
-                    if (vehicle.entrance.targetOpen() && (this->terrain_physics.drivingVehicle()
-                        || !vehicle.physical_state || !mapGlobeVehicleAccessStopped(*vehicle.physical_state)))
-                        vehicle.entrance.setOpen(false,now);
-                    vehicle.entrance.advanceTo(now);
-                    entranceAnimating = entranceAnimating || vehicle.entrance.moving();
+                    const bool active = boarding && vehicle.id == this->terrain_physics.boardingVehicleId();
+                    for (bool rear : {false,true})
+                    {
+                        MapGlobeEntranceMotion &motion = vehicle.entranceMotion(rear);
+                        if (active && boarding->rear == rear)
+                        {
+                            motion.synchronizeBoarding(boarding->door_seconds,now);
+                            entranceAnimating = true;
+                        }
+                        else
+                        {
+                            if (motion.targetOpen() && (active || this->terrain_physics.drivingVehicle()
+                                || !vehicle.physical_state || !mapGlobeVehicleAccessStopped(*vehicle.physical_state)))
+                                motion.setOpen(false,now);
+                            motion.advanceTo(now);
+                            entranceAnimating = entranceAnimating || motion.moving();
+                        }
+                    }
                 }
                 GeoWgs84Ellipsoid::EcefPositionD origin;
                 QMatrix4x4 basis;
@@ -2277,7 +2286,7 @@ void MapBgfxMapView::renderGlobe(const QSizeF &logical, bool camera_moving)
                 const QVector3D enu = mapBgfxHillshadeLightEnu();
                 const QVector3D lightEcef = frame.east * enu.x() + frame.north * enu.y() + frame.up * enu.z();
                 vehicle_poses.push_back({origin,basis,lightEcef,frame.up,
-                    vehicle.wheel_states ? &*vehicle.wheel_states : nullptr,vehicle.entrance.pose()});
+                    vehicle.wheel_states ? &*vehicle.wheel_states : nullptr,vehicle.entrancePose()});
             }
         }
     }
@@ -2886,7 +2895,7 @@ void MapBgfxMapView::beginInitialization()
 void MapBgfxMapView::handleHostHidden()
 {
     for (MapGlobeVehiclePlacement &vehicle : this->vehicles)
-        vehicle.entrance.reset();
+        vehicle.resetEntrances();
     this->terrain_physics.reset();
     finishGlobeBenchmark(QStringLiteral("map hidden"));
     stopFrameLoop();
@@ -3488,7 +3497,7 @@ void MapBgfxMapView::renderFrameAt(double elapsed_seconds)
     {
         this->terrain_physics.reset();
         for (MapGlobeVehiclePlacement &vehicle : this->vehicles)
-            vehicle.entrance.reset();
+            vehicle.resetEntrances();
     }
     const bool minimap_active = globe_shown && !panoramaShown()
         && walking_pose && walking_pose->ground_walk;
@@ -4866,10 +4875,12 @@ bool MapBgfxMapView::toggleSherpDriving(MapGlobeWalking &walking)
         && this->map_model->globeEyePose() && this->map_model->globeEyePose()->ground_walk;
     this->vehicle_camera_toggle_pending = false;
     const std::uint64_t boardingBefore = this->terrain_physics.boardingVehicleId();
+    const auto previousBoarding = this->terrain_physics.boardingSample();
     const bool changed = ready && this->terrain_physics.toggleDriving(
         this->globe_surface->preparation(), walking, *this->vehicle_bounds,
         this->vehicle_gpu.entranceRig().has_value(),
-        std::span(this->vehicles.constData(),std::size_t(this->vehicles.size())));
+        std::span(this->vehicles.constData(),std::size_t(this->vehicles.size())),
+        this->vehicle_gpu.entranceRig() && this->vehicle_gpu.entranceRig()->rearAvailable);
     if (!changed)
         parkSherpVehicles();
     else
@@ -4879,11 +4890,11 @@ bool MapBgfxMapView::toggleSherpDriving(MapGlobeWalking &walking)
         for (MapGlobeVehiclePlacement &vehicle : this->vehicles)
         {
             if (boarding && vehicle.id == this->terrain_physics.boardingVehicleId())
-                vehicle.entrance.synchronizeBoarding(boarding->door_seconds,now);
+                vehicle.entranceMotion(boarding->rear).synchronizeBoarding(boarding->door_seconds,now);
             else if (boardingBefore != 0 && vehicle.id == boardingBefore)
-                vehicle.entrance.setOpen(false,now);
+                vehicle.entranceMotion(previousBoarding && previousBoarding->rear).setOpen(false,now);
             else if (!boarding && boardingBefore == 0)
-                vehicle.entrance.reset();
+                vehicle.resetEntrances();
         }
     }
     this->hud.setVehicleInteractionFailed(!changed);

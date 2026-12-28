@@ -70,7 +70,7 @@ int main()
     const MapGlobeEntrancePivots pivots{{
         {0,1.33976,2.104}, {0,1.674,1.100}, {.05,1.40045,1.505},
         {.05,1.43536,1.19650}, {-.626,1.42175,1.575}, {-.626,1.34435,1.915},
-        {.626,1.42175,1.575}, {.626,1.34435,1.915}
+        {.626,1.42175,1.575}, {.626,1.34435,1.915}, {-.635,-1.635,1.12}
     }};
     const MapGlobeEntranceTransforms rest = mapGlobeEntranceTransforms(pivots,{});
     const Vector probe{.25,1.5,1.3};
@@ -104,6 +104,24 @@ int main()
             CHECK(aligned.y*d.y+aligned.z*d.z > 0);
         }
     }
+    // The rear door rotates independently about the vertical hinge,
+    // with its free edge swinging outward, not into the cabin.
+    MapGlobeEntranceMotion rear(MapGlobeEntranceSide::Rear);
+    rear.setOpen(true,30);
+    rear.advanceTo(30+MapGlobeRearEntranceSeconds*.5);
+    CHECK(near(rear.pose().rear_deg,52.5));
+    rear.advanceTo(32);
+    CHECK(near(rear.pose().rear_deg,105.0) && !rear.moving());
+    const auto rearTransform = mapGlobeEntranceTransforms(pivots,rear.pose());
+    const Vector hinge = pivots[idx(Part::Rear)];
+    CHECK(near(rearTransform[idx(Part::Rear)].map(hinge),hinge));
+    const auto freeEdge = rearTransform[idx(Part::Rear)].map({hinge.x+1.24,hinge.y,1.8});
+    CHECK(freeEdge.y < hinge.y-1.0 && freeEdge.x < hinge.x && near(freeEdge.z,1.8));
+    for (std::size_t i=0;i<idx(Part::Rear);++i)
+        CHECK(near(rearTransform[i].map(probe),probe));
+    rear.setOpen(false,32,2.0);
+    rear.advanceTo(33);
+    CHECK(!rear.moving() && rear.pose().closed());
     const auto deployed = mapGlobeEntranceTransforms(pivots,opened);
     const Vector windowBottom = deployed[idx(Part::Upper)].map({0,1.5084,1.56});
     CHECK(windowBottom.y > 1.8 && windowBottom.z > 2.0);

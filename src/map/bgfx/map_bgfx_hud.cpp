@@ -627,6 +627,7 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
             case Stage::LeaveSeat: detail = tr("Leaving the driver's seat"); break;
             case Stage::Descend: detail = tr("Climbing down"); break;
             case Stage::Climb: detail = tr("Climbing into cabin"); break;
+            case Stage::Traverse: detail = tr("Walking through cabin"); break;
             case Stage::Seat: detail = tr("Taking the driver's seat"); break;
             case Stage::Close:
             case Stage::Complete: detail = tr("Closing entrance"); break;

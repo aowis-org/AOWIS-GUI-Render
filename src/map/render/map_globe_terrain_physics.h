@@ -53,7 +53,8 @@ public:
     bool toggleDriving(const MapGlobeSurfacePreparation &surface, MapGlobeWalking &walking,
                        const MapGlobeVehicleBounds &bounds,
                        bool entranceAvailable = false,
-                       std::span<const MapGlobeVehiclePlacement> placements = {});
+                       std::span<const MapGlobeVehiclePlacement> placements = {},
+                       bool rearEntranceAvailable = false);
     std::uint64_t boardingVehicleId() const { return this->boarding ? this->boarding->id : 0; }
     std::optional<MapGlobeBoarding::Sample> boardingSample() const
     {
@@ -82,7 +83,7 @@ private:
     {
         std::uint64_t id;
         MapGlobeVehicleBounds bounds;
-        std::variant<MapGlobeBoarding::Path, MapGlobeBoarding::ExitPath> path;
+        std::variant<MapGlobeBoarding::Path, MapGlobeBoarding::RearPath, MapGlobeBoarding::ExitPath> path;
         aowis::physics::BodyState initial_ecef;
         double elapsed = 0.0;
         aowis::physics::Vector reserved_feet_ecef{};

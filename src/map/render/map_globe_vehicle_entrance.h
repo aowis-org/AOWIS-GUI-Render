@@ -14,7 +14,7 @@
 // the hatch. Angles below are in glTF coordinates, before ENU conversion.
 enum class MapGlobeEntrancePart : std::size_t
 {
-    Upper, Lower, Ladder, Extension, LeftBody, LeftRod, RightBody, RightRod, Count
+    Upper, Lower, Ladder, Extension, LeftBody, LeftRod, RightBody, RightRod, Rear, Count
 };
 inline constexpr std::size_t MapGlobeEntrancePartCount =
     static_cast<std::size_t>(MapGlobeEntrancePart::Count);
@@ -25,15 +25,28 @@ inline constexpr std::size_t mapGlobeEntranceIndex(MapGlobeEntrancePart part)
 
 struct MapGlobeEntrancePose
 {
-    double upper_deg = 0, lower_deg = 0, ladder_deg = 0, extension_deg = 0;
+    double upper_deg = 0, lower_deg = 0, ladder_deg = 0, extension_deg = 0, rear_deg = 0;
     bool closed() const
     {
         return this->upper_deg == 0 && this->lower_deg == 0 &&
-            this->ladder_deg == 0 && this->extension_deg == 0;
+            this->ladder_deg == 0 && this->extension_deg == 0 && this->rear_deg == 0;
     }
 };
 
 inline constexpr std::array<double, 5> MapGlobeEntranceTimes{0.0, 0.75, 1.55, 2.45, 3.05};
+
+inline constexpr double MapGlobeRearEntranceSeconds = 1.65;
+inline constexpr double MapGlobeRearOpenDegrees = 105.0;
+enum class MapGlobeEntranceSide { Front, Rear };
+
+inline MapGlobeEntrancePose mapGlobeRearEntrancePose(double elapsed)
+{
+    if (!std::isfinite(elapsed)) return {};
+    const double t = std::clamp(elapsed/MapGlobeRearEntranceSeconds,0.0,1.0);
+    MapGlobeEntrancePose pose;
+    pose.rear_deg = MapGlobeRearOpenDegrees*t*t*(3.0-2.0*t);
+    return pose;
+}
 
 inline MapGlobeEntrancePose mapGlobeEntrancePose(double elapsed)
 {
@@ -53,20 +66,30 @@ inline MapGlobeEntrancePose mapGlobeEntrancePose(double elapsed)
 class MapGlobeEntranceMotion
 {
 public:
+    explicit MapGlobeEntranceMotion(MapGlobeEntranceSide side = MapGlobeEntranceSide::Front)
+        : side(side) {}
+    double duration() const
+    {
+        return this->side == MapGlobeEntranceSide::Rear ? MapGlobeRearEntranceSeconds : MapGlobeEntranceTimes.back();
+    }
     bool targetOpen() const { return this->target_open; }
     bool moving() const
     {
-        return this->target_open ? this->elapsed < MapGlobeEntranceTimes.back()
+        return this->target_open ? this->elapsed < duration()
                                  : this->elapsed > 0.0;
     }
-    MapGlobeEntrancePose pose() const { return mapGlobeEntrancePose(this->elapsed); }
+    MapGlobeEntrancePose pose() const
+    {
+        return this->side == MapGlobeEntranceSide::Rear
+            ? mapGlobeRearEntrancePose(this->elapsed) : mapGlobeEntrancePose(this->elapsed);
+    }
     double positionSeconds() const { return this->elapsed; }
     // Scripted boarding owns the timeline. On cancellation the normal
     // preview clock can close from exactly the last published pose.
     void synchronizeBoarding(double elapsedSeconds, double clockSeconds)
     {
         if (!std::isfinite(elapsedSeconds) || !std::isfinite(clockSeconds)) return;
-        this->elapsed = std::clamp(elapsedSeconds,0.0,MapGlobeEntranceTimes.back());
+        this->elapsed = std::clamp(elapsedSeconds,0.0,duration());
         this->last_time = clockSeconds;
         this->target_open = false;
         this->playback_rate = 1.0;
@@ -79,7 +102,7 @@ public:
         {
             const double dt = (seconds-this->last_time)*this->playback_rate;
             this->elapsed = std::clamp(this->elapsed + (this->target_open ? dt : -dt),
-                0.0, MapGlobeEntranceTimes.back());
+                0.0, duration());
         }
         this->last_time = seconds;
     }
@@ -100,6 +123,7 @@ public:
         this->playback_rate = 1.0;
     }
 private:
+    MapGlobeEntranceSide side;
     double elapsed = 0.0;
     double last_time = -1.0;
     bool target_open = false;
@@ -109,16 +133,19 @@ private:
 // Geometry is baked into ENU coordinates (right, forward, up) during
 // GPU upload. Rigid transforms below operate on those REST vertices.
 // Swapping glTF Y/Z reverses the signed X rotation; translations and
-// composition must therefore also use ENU. All eight rig parts are
+// composition must therefore also use ENU. All rig parts are
 // independent rigid pieces, including the two unscaled strut segments.
 using MapGlobeEntrancePivots = std::array<aowis::physics::Vector, MapGlobeEntrancePartCount>;
 
 struct MapGlobeEntranceTransform
 {
     double c = 1.0, s = 0.0;
-    aowis::physics::Vector translation;
+    aowis::physics::Vector translation{};
+    bool vertical = false;
     aowis::physics::Vector rotate(aowis::physics::Vector p) const
     {
+        if (this->vertical)
+            return {this->c*p.x-this->s*p.y,this->s*p.x+this->c*p.y,p.z};
         return {p.x,this->c*p.y-this->s*p.z,this->s*p.y+this->c*p.z};
     }
     aowis::physics::Vector map(aowis::physics::Vector p) const
@@ -129,9 +156,9 @@ struct MapGlobeEntranceTransform
 };
 
 inline MapGlobeEntranceTransform mapGlobeEntranceDelta(
-    aowis::physics::Vector rest, aowis::physics::Vector current, double radians)
+    aowis::physics::Vector rest, aowis::physics::Vector current, double radians, bool vertical = false)
 {
-    MapGlobeEntranceTransform result{std::cos(radians),std::sin(radians),{}};
+    MapGlobeEntranceTransform result{std::cos(radians),std::sin(radians),{},vertical};
     const aowis::physics::Vector rotated = result.rotate(rest);
     result.translation = {current.x-rotated.x,current.y-rotated.y,current.z-rotated.z};
     return result;
@@ -178,6 +205,11 @@ inline MapGlobeEntranceTransforms mapGlobeEntranceTransforms(
         result[i] = mapGlobeEntranceDelta(a,a,angle);
         result[j] = mapGlobeEntranceDelta(b,end,angle);
     }
+    const Vector rear = pivots[idx(Part::Rear)];
+    // Blender +Z / glTF +Y becomes ENU +Z; swapping forward/up
+    // reverses the signed angle. The leaf swings behind the vehicle.
+    result[idx(Part::Rear)] = mapGlobeEntranceDelta(rear,rear,
+        -pose.rear_deg*std::numbers::pi/180.0,true);
     return result;
 }
 
