@@ -1828,9 +1828,42 @@ bool MapGlobeSurfacePreparation::visibleTerrainRayIntersection(
     return true;
 }
 
-MapGlobeSurfacePreparation::DrawnSurfaceHeight MapGlobeSurfacePreparation::drawnSurfaceHeightAt(
-    const CoordinateWGS84 &coordinate, double start_height_m, double *height_m) const
+const MapGlobeTriangleGrid &MapGlobeSurfacePreparation::surfaceTriangles(const MapGlobeSurfaceTile &tile) const
 {
+    const auto found = this->surface_triangles.find(tile.adaptive_index_revision);
+    if (found != this->surface_triangles.end())
+        return found->second;
+    // Those of tiles that have left the window or changed since.
+    if (this->surface_triangles.size() > 2 * std::size_t(this->window_tiles.size()))
+    {
+        QSet<quint64> current;
+        for (const MapGlobeSurfaceTile &window_tile : this->window_tiles)
+            current.insert(window_tile.adaptive_index_revision);
+        std::erase_if(this->surface_triangles,
+                      [&current](const auto &entry) { return !current.contains(entry.first); });
+    }
+    MapGlobeTriangleGrid &grid = this->surface_triangles[tile.adaptive_index_revision];
+    grid.rebuild(std::size_t(tile.adaptive_surface_index_count), [this, &tile](std::size_t index)
+    {
+        return this->window_vertices.at(tile.first_vertex + tile.adaptive_indices.at(qsizetype(index)));
+    });
+    return grid;
+}
+
+bool MapGlobeSurfacePreparation::drawnTileUnchanged(const DrawnTile &tile) const
+{
+    const QHash<quint64, qsizetype>::const_iterator found =
+        this->window_tile_indices_by_position.constFind(tile.position_key);
+    return tile.collision_revision != 0 && found != this->window_tile_indices_by_position.cend()
+        && this->window_tiles.at(found.value()).collision_revision == tile.collision_revision;
+}
+
+MapGlobeSurfacePreparation::DrawnSurfaceHeight MapGlobeSurfacePreparation::drawnSurfaceHeightAt(
+    const CoordinateWGS84 &coordinate, double start_height_m, double *height_m,
+    DrawnTile *covering_tile) const
+{
+    if (covering_tile != nullptr)
+        *covering_tile = DrawnTile();
     // Normalised Web Mercator position (zoom 0); the tile at a zoom and the
     // position inside it follow by scaling.
     const double unit_x = GeoWebMercator::lonToTileX(
@@ -1854,6 +1887,8 @@ MapGlobeSurfacePreparation::DrawnSurfaceHeight MapGlobeSurfacePreparation::drawn
             continue;
 
         const MapGlobeSurfaceTile &tile = this->window_tiles.at(found.value());
+        if (covering_tile != nullptr)
+            *covering_tile = {found.key(), tile.collision_revision};
         if (!tile.terrain_mesh_has_relief)
             return DrawnSurfaceHeight::Flat;
         // The mesh is a row-major (cells + 1)^2 grid, uniform in the tile's
@@ -1883,26 +1918,31 @@ MapGlobeSurfacePreparation::DrawnSurfaceHeight MapGlobeSurfacePreparation::drawn
                 this->window_vertices.at(tile.first_vertex + vertex_row * grid_width + vertex_column);
             return QVector3D(entry.x, entry.y, entry.z);
         };
-        // Adaptive triangles are not arranged by regular grid cell. Test
-        // the retained surface indices (never skirts), not the hidden DEM
-        // grid. A spatial acceleration structure can optimize this later.
+        // Adaptive and native triangles are not arranged by regular grid cell:
+        // look up the retained surface triangles (never skirts) near the
+        // position, not the hidden DEM grid.
         if (!tile.adaptive_indices.isEmpty())
         {
-            double nearest = std::numeric_limits<double>::infinity();
-            for (int i = 0; i < tile.adaptive_surface_index_count; i += 3)
+            const MapGlobeTriangleGrid &triangles = surfaceTriangles(tile);
+            const MapGlobeSurfaceVertex *const vertices =
+                this->window_vertices.constData() + tile.first_vertex;
+            const quint16 *const indices = tile.adaptive_indices.constData();
+            const auto corner = [vertices, indices](std::uint32_t index)
             {
-                const int a = tile.adaptive_indices.at(i);
-                const int b = tile.adaptive_indices.at(i + 1);
-                const int c = tile.adaptive_indices.at(i + 2);
-                double hit = 0.0;
-                const auto indexed_vertex=[this,&tile](int index) {
-                    const auto &v=this->window_vertices.at(tile.first_vertex+index);
-                    return QVector3D(v.x,v.y,v.z);
-                };
-                if (mapGlobeRayTriangleIntersectionDistance(origin, down,
-                        indexed_vertex(a),indexed_vertex(b),indexed_vertex(c), &hit) && hit > 0.0)
-                    nearest = std::min(nearest, hit);
-            }
+                const MapGlobeSurfaceVertex &entry = vertices[indices[index]];
+                return QVector3D(entry.x, entry.y, entry.z);
+            };
+            double nearest = std::numeric_limits<double>::infinity();
+            // At an edge the ray can slip between the triangles: then also
+            // around it, as below.
+            for (int ring = 0; ring <= 1 && !std::isfinite(nearest); ++ring)
+                triangles.visitNear(u, v, ring, [&](std::uint32_t first)
+                {
+                    double hit = 0.0;
+                    if (mapGlobeRayTriangleIntersectionDistance(origin, down,
+                            corner(first), corner(first + 1), corner(first + 2), &hit) && hit > 0.0)
+                        nearest = std::min(nearest, hit);
+                });
             if (!std::isfinite(nearest))
                 return DrawnSurfaceHeight::Unknown;
             *height_m = start_height_m - nearest;

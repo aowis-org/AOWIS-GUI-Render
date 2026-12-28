@@ -8,6 +8,7 @@
 #include "map/bgfx/map_bgfx_globe_overlay_gpu.h"
 #include "map/render/map_globe_camera.h"
 #include "map/render/map_globe_heatmap_scene.h"
+#include "map/render/map_globe_raster_tiles.h"
 #include "map/render/map_globe_surface_preparation.h"
 #include "map/render/map_terrain_mesh_scheduler.h"
 
@@ -131,9 +132,10 @@ public:
     void setHeatmapOverlay(const QVector<MapGlobeHeatmapMarker> &markers, double radius_m,
                            double solid_fraction);
 
-    // North-up premultiplied RGBA tile, or a null image for no data.
-    // Called on the render/GUI thread. Revision identifies raster + palette.
-    using RasterTileProvider = std::function<QImage(int zoom, int x, int y)>;
+    // North-up premultiplied RGBA tile, or a null image for no data. Called on
+    // worker threads: it must own the data it reads, see MapGlobeRasterTiles.
+    // Revision identifies raster + palette.
+    using RasterTileProvider = MapGlobeRasterTiles::Provider;
     void setRasterHeatmapProvider(RasterTileProvider provider, quint64 revision);
 
     // One bake view per heatmap atlas page, owned by the parent map's
@@ -195,7 +197,7 @@ private:
     {
         bgfx::TextureHandle texture = BGFX_INVALID_HANDLE;
         float uniform[4] = {0.0f, 0.0f, 1.0f, 1.0f};
-        bgfx::TextureHandle raster_heatmap = BGFX_INVALID_HANDLE;
+        MapGlobeRasterTiles::Shown raster_heatmap;
         int heatmap_page = -1;
         float heatmap_uniform[4] = {0.0f, 0.0f, 1.0f, 1.0f};
     };
@@ -225,19 +227,7 @@ private:
     bool allocateHeatmapCell(HeatmapCell *cell);
     void releaseHeatmap();
     void resolveRasterHeatmap(double opacity, FrameResult *result);
-    void releaseRasterHeatmap();
-    struct RasterCell {
-        bgfx::TextureHandle texture = BGFX_INVALID_HANDLE;
-        quint64 last_used = 0;
-        // Of an earlier revision: shown until its replacement is baked, so
-        // that updated content does not make the heatmap blink.
-        bool stale = false;
-    };
-    RasterTileProvider raster_provider;
-    quint64 raster_revision = 0;
-    bool raster_dirty = false;
-    quint64 raster_frame = 0;
-    QHash<quint64, RasterCell> raster_cells;
+    MapGlobeRasterTiles raster_tiles;
     // The sky triangle (see above); before everything else in the view.
     void drawSky(bgfx::ViewId view, const MapGlobeCameraBasis &basis,
                  const GeoWgs84Ellipsoid::EcefPositionD &render_origin, const QSize &logical_viewport);

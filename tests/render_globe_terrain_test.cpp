@@ -482,7 +482,11 @@ void testNativeSurfaceReplacement(bool reduced_normalized=false)
         expectTrue(preparation.drawnSurfaceHeightAt(point,500,&h)==
                    MapGlobeSurfacePreparation::DrawnSurfaceHeight::Relief && std::abs(h-25)<.2,
                    "native retained triangles used for height queries");
+        MapGlobeSurfacePreparation::DrawnTile covering;
+        preparation.drawnSurfaceHeightAt(point,500,&h,&covering);
+        expectTrue(preparation.drawnTileUnchanged(covering),"heights stay valid while their tile does");
         preparation.restoreRegularTopology(&tile);
+        expectTrue(!preparation.drawnTileUnchanged(covering),"and end with its mesh");
         preparation.refreshWireframeTopology();
         expectTrue(!tile.native_dem && tile.vertex_count==mapGlobeTileVertexCount(tile.grid_cell_count),
                    "native GPU allocation fallback restores regular vertex layout");

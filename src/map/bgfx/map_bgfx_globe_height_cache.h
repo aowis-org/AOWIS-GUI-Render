@@ -9,8 +9,9 @@
 #include <functional>
 #include <unordered_map>
 
-// Retain drawn-surface heights across camera frames, not across terrain
-// revisions. Many icons have no drawn terrain below them: retrying those
+// Retain drawn-surface heights across camera frames, and across terrain
+// revisions where the tile below did not change: while the camera moves,
+// nearly every frame replaces a few tiles, never all. Many icons have no drawn terrain below them: retrying those
 // mesh/DEM queries on every frame was more expensive than the cache hits.
 // Retry unavailable samples after a few overlay frames (or immediately after
 // a surface revision), and bound the cache when selection lattices or camera
@@ -21,15 +22,22 @@ public:
     static constexpr std::size_t MaxEntries = 262144;
     static constexpr std::uint64_t UnavailableRetryFrames = 8;
 
+    // The drawn tile a height was taken from. A revision of zero: unknown, the
+    // height ends with the terrain revision.
+    struct Source
+    {
+        std::uint64_t tile = 0;
+        std::uint64_t revision = 0;
+    };
+
     void synchronize(std::uint64_t surface_revision, double vertical_exaggeration)
     {
         // Called once per globe overlay frame, independent of camera position.
         ++this->frame_sequence;
-        if (!this->source_valid || this->surface_revision != surface_revision
-            || this->vertical_exaggeration != vertical_exaggeration)
+        this->surface_revision = surface_revision;
+        if (!this->source_valid || this->vertical_exaggeration != vertical_exaggeration)
         {
             clearEntries();
-            this->surface_revision = surface_revision;
             this->vertical_exaggeration = vertical_exaggeration;
             this->source_valid = true;
         }
@@ -49,13 +57,27 @@ public:
     bool height(double longitude_deg, double latitude_deg, double *height_m,
                 const Sampler &sample)
     {
+        return height(longitude_deg, latitude_deg, height_m,
+                      [&sample](double *sampled, Source *) { return sample(sampled); },
+                      [](const Source &) { return false; });
+    }
+
+    // sample(height, source) also tells the tile; unchanged(source) whether
+    // that tile is still drawn as it was then.
+    template <typename Sampler, typename Unchanged>
+    bool height(double longitude_deg, double latitude_deg, double *height_m,
+                const Sampler &sample, const Unchanged &unchanged)
+    {
         if (height_m == nullptr || !std::isfinite(longitude_deg)
             || !std::isfinite(latitude_deg))
             return false;
         const Key key{bits(longitude_deg), bits(latitude_deg)};
         const std::unordered_map<Key, Entry, Hash>::iterator found =
             this->heights.find(key);
-        if (found != this->heights.end())
+        if (found != this->heights.end() && found->second.surface_revision != this->surface_revision
+            && found->second.source.revision != 0 && unchanged(found->second.source))
+            found->second.surface_revision = this->surface_revision;
+        if (found != this->heights.end() && found->second.surface_revision == this->surface_revision)
         {
             if (found->second.known)
             {
@@ -71,10 +93,12 @@ public:
         }
 
         double sampled_height_m = 0.0;
+        Source source;
         ++this->terrain_samples;
-        const bool known = sample(&sampled_height_m) && std::isfinite(sampled_height_m);
+        const bool known = sample(&sampled_height_m, &source) && std::isfinite(sampled_height_m);
         const Entry entry{known ? sampled_height_m : 0.0,
-                          this->frame_sequence + UnavailableRetryFrames, known};
+                          this->frame_sequence + UnavailableRetryFrames, known,
+                          this->surface_revision, source};
         if (found != this->heights.end())
             found->second = entry;
         else
@@ -117,6 +141,9 @@ private:
         double height_m = 0.0;
         std::uint64_t retry_after_frame = 0;
         bool known = false;
+        // Checked against this terrain revision.
+        std::uint64_t surface_revision = 0;
+        Source source;
     };
 
     struct Hash

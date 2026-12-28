@@ -723,6 +723,24 @@ draws; `MapBgfxGlobeBufferPool` owns the GPU streams;
   `vs/fs_globe_surface_heatmap` (the imagery, then the heatmap with the
   symbology opacity: rgb * (1 - a * opacity) + heat * opacity).
 
+### Globe raster overlay
+
+* `MapBgfxMapView::setGlobeRasterOverlay()` takes a function that makes the
+  256 x 256 image of a map tile. `MapGlobeRasterTiles` calls it on up to four
+  worker threads (WebAssembly: a few tiles per frame on the drawing thread), so
+  it must own everything it reads. It may still run after a newer one was set.
+* Until its image is there, a tile shows its part of a coarser one, or its
+  image of the former revision. The next coarser images are made in advance.
+
+### Globe overlays
+
+* What hosts drape on the terrain through the projector gets its heights from
+  `MapBgfxGlobeHeightCache`. A height stays valid until the tile it was taken
+  from changes; `MapGlobeTriangleGrid` finds the triangle in native and
+  adaptive tiles.
+* Overlays with many points should skip those that cannot be seen:
+  `MapBgfxGlobeIconIndex::Frustum::beyond()` needs no terrain height.
+
 ### Globe picking
 
 `MapBgfxGlobeNetwork::hitTest()`, used by `MapBgfxMapView::hitTest()` in

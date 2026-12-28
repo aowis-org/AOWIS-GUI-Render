@@ -91,6 +91,24 @@ int main()
     index.query(absent, &visible);
     require(visible.size() == points.size(), "invalid frustum preserves all icons");
 
+    // Overlays skip pieces whose points share an edge of the screen they are
+    // beyond, at every height the terrain can have there.
+    MapBgfxGlobeIconIndex::Frustum screen = frustum(500.0, 0.0);
+    screen.screen_sides[0] = {1.0, 0.0, 0.0, 500.0};
+    screen.screen_sides[1] = {-1.0, 0.0, 0.0, 500.0};
+    // Leans over the scene: high ground is seen earlier.
+    screen.screen_sides[2] = {0.0, 0.6, 0.8, 500.0};
+    screen.screen_sides[3] = {0.0, -1.0, 0.0, 500.0};
+    screen.lowest_m = -100.0;
+    screen.highest_m = 1000.0;
+    const MapBgfxGlobeIconIndex::Position up{0.0, 0.0, 1.0};
+    require(screen.beyond({0.0, 0.0, 0.0}, up) == 0 && screen.beyond({-501.0, 0.0, 0.0}, up) == 1
+                && screen.beyond({501.0, 501.0, 0.0}, up) == (2u | 8u), "edges a point is beyond");
+    require(screen.beyond({0.0, -2100.0, 0.0}, up) == 0 && screen.beyond({0.0, -2200.0, 0.0}, up) == 4,
+            "a point that high terrain could bring into view counts as visible");
+    screen.valid = false;
+    require(screen.beyond({9000.0, 0.0, 0.0}, up) == 0, "without a frustum everything can be visible");
+
     // Same-size geometry edits must explicitly rebuild when the revision
     // changes; the index itself never keeps pointers into an old snapshot.
     points.front().x = 10.0;

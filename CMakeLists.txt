@@ -677,6 +677,9 @@ if(AOWIS_RENDER_BUILD_GLOBE_TERRAIN)
         src/map/render/map_globe_chase_diagnostics.h
         src/map/render/map_globe_terrain_physics.h
         src/map/render/map_globe_terrain_physics.cpp
+        src/map/render/map_globe_raster_tiles.h
+        src/map/render/map_globe_raster_tiles.cpp
+        src/map/render/map_globe_triangle_grid.h
         src/map/render/map_globe_surface_preparation.h
         src/map/render/map_globe_surface_preparation.cpp
         src/map/render/map_terrain_mesh_scheduler.h
@@ -718,6 +721,10 @@ if(AOWIS_RENDER_BUILD_GLOBE_TERRAIN)
         target_link_libraries(aowis-render-globe-native-dem-tests PRIVATE AOWIS::RenderGlobeTerrain)
         add_test(NAME aowis-render-globe-native-dem COMMAND aowis-render-globe-native-dem-tests)
         set_tests_properties(aowis-render-globe-native-dem PROPERTIES LABELS "aowis;integration")
+        add_executable(aowis-render-globe-raster-tiles-tests tests/render_globe_raster_tiles_test.cpp)
+        target_link_libraries(aowis-render-globe-raster-tiles-tests PRIVATE AOWIS::RenderGlobeTerrain)
+        add_test(NAME aowis-render-globe-raster-tiles COMMAND aowis-render-globe-raster-tiles-tests)
+        set_tests_properties(aowis-render-globe-raster-tiles PROPERTIES LABELS "aowis;integration" TIMEOUT 60)
         add_executable(aowis-render-globe-terrain-tests tests/render_globe_terrain_test.cpp)
         target_link_libraries(aowis-render-globe-terrain-tests PRIVATE AOWIS::RenderGlobeTerrain)
         add_test(NAME aowis-render-globe-terrain COMMAND aowis-render-globe-terrain-tests)

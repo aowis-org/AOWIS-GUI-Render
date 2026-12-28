@@ -2438,10 +2438,15 @@ void MapBgfxMapView::renderGlobeOverlay(const QSizeF &logical)
         const bool height_known = this->globe_overlay_height_cache.height(
             longitude_deg, latitude_deg, &height_m,
             [&preparation, &navigation, &coordinate, ray_start_height_m,
-             vertical_exaggeration](double *sampled_height_m) -> bool
+             vertical_exaggeration](double *sampled_height_m,
+                                    MapBgfxGlobeHeightCache::Source *source) -> bool
         {
-            if (preparation.drawnSurfaceHeightAt(coordinate, ray_start_height_m,
-                                                  sampled_height_m)
+            MapGlobeSurfacePreparation::DrawnTile tile;
+            const MapGlobeSurfacePreparation::DrawnSurfaceHeight drawn =
+                preparation.drawnSurfaceHeightAt(coordinate, ray_start_height_m,
+                                                 sampled_height_m, &tile);
+            *source = {tile.position_key, tile.collision_revision};
+            if (drawn
                     == MapGlobeSurfacePreparation::DrawnSurfaceHeight::Relief
                 && std::isfinite(*sampled_height_m))
                 return true;
@@ -2457,6 +2462,9 @@ void MapBgfxMapView::renderGlobeOverlay(const QSizeF &logical)
                 return false;
             *sampled_height_m = elevation_m * vertical_exaggeration;
             return std::isfinite(*sampled_height_m);
+        }, [&preparation](const MapBgfxGlobeHeightCache::Source &source)
+        {
+            return preparation.drawnTileUnchanged({source.tile, source.revision});
         });
         return height_known ? height_m : 0.0; // ellipsoid without relief
     };
@@ -2503,8 +2511,6 @@ void MapBgfxMapView::renderGlobeOverlay(const QSizeF &logical)
     // Vulkan/GL/WebGL, whereas these four side inequalities are universal.
     // The same margin used by the Editor pixel cull keeps edge sprites.
     const double logical_margin = 2.0 * 240.0 + 24.0; // maximum editor icon width (40 px * 600%)
-    const double x_extension = 1.0 + 2.0 * logical_margin / double(viewport.width());
-    const double y_extension = 1.0 + 2.0 * logical_margin / double(viewport.height());
     MapBgfxGlobeIconIndex::Frustum frustum;
     frustum.valid = true;
     // The ray's start uses the *maximum possible* exaggeration, but the
@@ -2512,14 +2518,17 @@ void MapBgfxMapView::renderGlobeOverlay(const QSizeF &logical)
     // A conservative 9000 m DEM elevation cap plus 1000 m covers negative
     // elevations and leaves headroom for displaced terrain.
     frustum.relief_allowance_m = 9000.0 * vertical_exaggeration + 1000.0;
+    frustum.lowest_m = -1000.0 * vertical_exaggeration;
+    frustum.highest_m = 9000.0 * vertical_exaggeration;
     const int side_axis[4] = {0, 0, 1, 1};
     const double side_sign[4] = {1.0, -1.0, 1.0, -1.0};
-    for (int side = 0; side < 4; ++side)
+    const auto side_plane = [&](int side, double margin) -> MapBgfxGlobeIconIndex::Plane
     {
         const int row = side_axis[side];
         const double sign = side_sign[side];
-        const double expansion = row == 0 ? x_extension : y_extension;
-        MapBgfxGlobeIconIndex::Plane &plane = frustum.sides[std::size_t(side)];
+        const double extent = row == 0 ? viewport.width() : viewport.height();
+        const double expansion = 1.0 + 2.0 * margin / extent;
+        MapBgfxGlobeIconIndex::Plane plane;
         plane.x = expansion * double(view_projection(3, 0))
                   + sign * double(view_projection(row, 0));
         plane.y = expansion * double(view_projection(3, 1))
@@ -2529,6 +2538,13 @@ void MapBgfxMapView::renderGlobeOverlay(const QSizeF &logical)
         plane.offset = expansion * double(view_projection(3, 3))
                      + sign * double(view_projection(row, 3))
                      - plane.x * origin.x - plane.y * origin.y - plane.z * origin.z;
+        return plane;
+    };
+    for (int side = 0; side < 4; ++side)
+    {
+        frustum.sides[std::size_t(side)] = side_plane(side, logical_margin);
+        frustum.screen_sides[std::size_t(side)] =
+            side_plane(side, MapBgfxGlobeIconIndex::Frustum::ScreenMarginPixels);
     }
     const std::uint64_t cache_hits_before = this->globe_overlay_height_cache.hits();
     const std::uint64_t terrain_samples_before = this->globe_overlay_height_cache.samples();

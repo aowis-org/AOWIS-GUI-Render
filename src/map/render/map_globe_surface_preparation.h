@@ -6,6 +6,7 @@
 #include "map/render/map_globe_collision_mesh.h"
 #include "map/render/map_globe_surface_scene.h"
 #include "map/render/map_globe_terrain_levels.h"
+#include "map/render/map_globe_triangle_grid.h"
 
 #include <aowis/model/gis.h>
 
@@ -19,6 +20,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <unordered_map>
 
 class MapModel;
 class MapTerrainTileSource;
@@ -207,8 +209,18 @@ public:
         Flat,
         Unknown
     };
+    // A window tile and its geometry. A revision of zero: no tile.
+    struct DrawnTile
+    {
+        quint64 position_key = 0;
+        quint64 collision_revision = 0;
+    };
+    // tile: optionally, the one covering the coordinate. As long as it is
+    // unchanged, so is the height.
     DrawnSurfaceHeight drawnSurfaceHeightAt(
-        const CoordinateWGS84 &coordinate, double start_height_m, double *height_m) const;
+        const CoordinateWGS84 &coordinate, double start_height_m, double *height_m,
+        DrawnTile *covering_tile = nullptr) const;
+    bool drawnTileUnchanged(const DrawnTile &tile) const;
     bool visibleTerrainSamplingAtCoordinate(
         const CoordinateWGS84 &coordinate,
         int *terrain_zoom,
@@ -266,6 +278,8 @@ private:
     // without finishing the tile: its own DEM's mesh replaces it.
     void scheduleAncestorTerrainStandIns();
     void rebuildWireframeVertices();
+    // Of a tile with adaptive_indices; built when first asked for.
+    const MapGlobeTriangleGrid &surfaceTriangles(const MapGlobeSurfaceTile &tile) const;
 
     MapModel *map_model = nullptr;
     MapTerrainTileSource *terrain_repository = nullptr;
@@ -286,6 +300,8 @@ private:
     QVector<MapGlobeSurfaceTile> window_tiles;
     QSet<quint64> window_position_keys;
     QHash<quint64, qsizetype> window_tile_indices_by_position;
+    // By adaptive_index_revision.
+    mutable std::unordered_map<quint64, MapGlobeTriangleGrid> surface_triangles;
     bool window_dirty = true;
     MapGlobeSurfaceScene surface_scene;
     std::optional<double> benchmark_adaptive_cap;

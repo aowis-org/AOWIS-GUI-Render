@@ -40,6 +40,33 @@ public:
         // vertical exaggeration and negative elevation.
         double relief_allowance_m = 0.0;
         bool valid = false;
+
+        // The same planes close around the screen, for overlays that drape
+        // many small pieces: ScreenMarginPixels beyond each edge.
+        static constexpr double ScreenMarginPixels = 128.0;
+        std::array<Plane, 4> screen_sides;
+        // Heights the drawn terrain can have, vertical exaggeration included.
+        double lowest_m = 0.0;
+        double highest_m = 0.0;
+
+        // One bit for each edge of the screen that a point on the terrain is
+        // beyond, however high the terrain is there. A line between two points
+        // with a common bit cannot be seen, so neither needs its height.
+        // ground: at ellipsoid height zero; up: the unit normal there.
+        unsigned beyond(const Position &ground, const Position &up) const
+        {
+            unsigned edges = 0;
+            for (std::size_t side = 0; this->valid && side < this->screen_sides.size(); ++side)
+            {
+                const Plane &plane = this->screen_sides[side];
+                const double at_ground = plane.x * ground.x + plane.y * ground.y + plane.z * ground.z
+                    + plane.offset;
+                const double per_metre = plane.x * up.x + plane.y * up.y + plane.z * up.z;
+                if (at_ground + std::max(per_metre * this->lowest_m, per_metre * this->highest_m) < 0.0)
+                    edges |= 1u << side;
+            }
+            return edges;
+        }
     };
 
     struct QueryStats
