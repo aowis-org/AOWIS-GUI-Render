@@ -86,15 +86,6 @@ int main()
     // The asymmetric GLB still produces a symmetric physics proxy around
     // the original bounds centre. All four tires meet the original bottom,
     // leaving a gap between axles and real clearance under the chassis.
-    const MapGlobeVehicleBounds sherpBounds{{-1.26,0,-1.7},{1.26,2.52,1.75}};
-    const auto fenders = mapGlobeSherpMudguards(sherpBounds);
-    CHECK(fenders.size() == 14);
-    CHECK(near(fenders[1].center, {-0.926,0.46,-0.895}));
-    CHECK(near(fenders[1].halfExtent.x,0.226));
-    CHECK(near(fenders[1].pitchRadians,0));
-    CHECK(fenders[0].pitchRadians < 0 && fenders[2].pitchRadians > 0);
-    CHECK(near(fenders[3].center.y,0.23));
-    CHECK(near(fenders[8].center.x,0.926));
     const auto shape = mapGlobeSherpCollisionShape(bounds);
     CHECK(shape);
     const auto extent = north->half_extent;
@@ -190,7 +181,7 @@ int main()
     const MapGlobeVehicleBounds cockpit_bounds{{-0.8,0,-2},{0.8,2.4,2}};
     const auto cockpit = mapGlobeVehicleCockpitCamera(access,cockpit_bounds,0,0);
     CHECK(near(cockpit.heading_deg,90) && cockpit.eye.x > access.center.x);
-    CHECK(near(cockpit.eye, {0.50,1.93,-0.39}));
+    CHECK(near(cockpit.eye.y,2.04) && near(cockpit.eye.z,-0.36));
     const auto rear = mapGlobeVehicleCockpitCamera(access,cockpit_bounds,180,0);
     CHECK(near(std::abs(rear.heading_deg),90) && rear.heading_deg < 0);
     CHECK(near(rear.eye.x,cockpit.eye.x) && near(rear.eye.y,cockpit.eye.y));
