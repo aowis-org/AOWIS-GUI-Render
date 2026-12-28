@@ -190,7 +190,7 @@ int main()
     const MapGlobeVehicleBounds cockpit_bounds{{-0.8,0,-2},{0.8,2.4,2}};
     const auto cockpit = mapGlobeVehicleCockpitCamera(access,cockpit_bounds,0,0);
     CHECK(near(cockpit.heading_deg,90) && cockpit.eye.x > access.center.x);
-    CHECK(near(cockpit.eye, {0.46,1.98,-0.36}));
+    CHECK(near(cockpit.eye, {0.71,2.03,-0.36}));
     const auto rear = mapGlobeVehicleCockpitCamera(access,cockpit_bounds,180,0);
     CHECK(near(std::abs(rear.heading_deg),90) && rear.heading_deg < 0);
     CHECK(near(rear.eye.x,cockpit.eye.x) && near(rear.eye.y,cockpit.eye.y));
