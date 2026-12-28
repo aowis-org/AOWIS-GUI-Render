@@ -232,3 +232,94 @@ std::optional<MapGlobeVehicleWheelRig> mapGlobeVehicleWheelRig(const MapGlobeVeh
         rig.collisionShape.characterBoxes = mapGlobeSherpMudguards(*bounds);
     return rig;
 }
+
+std::optional<MapGlobeVehicleEntranceRig> mapGlobeVehicleEntranceRig(const MapGlobeVehicleAsset &asset)
+{
+    using Part = MapGlobeEntrancePart;
+    using aowis::physics::Vector;
+    const std::array<QString, MapGlobeEntrancePartCount> names{
+        QStringLiteral("door_front_upper"), QStringLiteral("door_front_lower"),
+        QStringLiteral("door_front_ladder"), QStringLiteral("door_front_ladder_extension"),
+        QStringLiteral("door_front_strut_left_body"), QStringLiteral("door_front_strut_left_rod"),
+        QStringLiteral("door_front_strut_right_body"), QStringLiteral("door_front_strut_right_rod")};
+    const std::array<int, MapGlobeEntrancePartCount> parentParts{
+        -1, -1, int(Part::Lower), int(Part::Ladder), -1, -1, -1, -1};
+    const auto finite = [](Vector p) {
+        return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z);
+    };
+    const auto enu = [](QVector3D p) -> Vector { return {p.x(),p.z(),p.y()}; };
+    MapGlobeVehicleEntranceRig rig;
+    std::array<bool, MapGlobeEntrancePartCount> found{}, hasGeometry{};
+    for (qsizetype i = 0; i < asset.nodes.size(); ++i)
+    {
+        const MapGlobeVehicleNode &node = asset.nodes.at(i);
+        if (node.parent < -1 || node.parent >= i) return std::nullopt;
+        int part = node.parent < 0 ? -1 : rig.nodePart.at(node.parent);
+        for (std::size_t j=0; j<names.size(); ++j)
+        {
+            if (node.name != names[j]) continue;
+            if (found[j] || part != parentParts[j]) return std::nullopt;
+            found[j] = true;
+            part = int(j);
+            const QVector3D axis = node.transform.mapVector(QVector3D(1,0,0)).normalized();
+            if (!(axis.x() > 0.999f)) return std::nullopt;
+            rig.pivots[j] = enu(node.transform.map(QVector3D{}));
+            if (!finite(rig.pivots[j])) return std::nullopt;
+        }
+        rig.nodePart.append(part);
+        if (part < 0 || node.mesh < 0) continue;
+        if (node.mesh >= asset.meshes.size()) return std::nullopt;
+        MapGlobeVehicleBounds &bounds = rig.enuBounds[std::size_t(part)];
+        for (const MapGlobeVehiclePrimitive &primitive : asset.meshes.at(node.mesh))
+            for (quint32 index : primitive.indices)
+            {
+                if (index >= quint64(primitive.vertices.size())) return std::nullopt;
+                const Vector p = enu(node.transform.map(primitive.vertices.at(qsizetype(index)).position));
+                if (!finite(p)) return std::nullopt;
+                if (!hasGeometry[std::size_t(part)])
+                {
+                    bounds = {p,p};
+                    hasGeometry[std::size_t(part)] = true;
+                }
+                else
+                {
+                    bounds.minimum = {std::min(bounds.minimum.x,p.x),std::min(bounds.minimum.y,p.y),std::min(bounds.minimum.z,p.z)};
+                    bounds.maximum = {std::max(bounds.maximum.x,p.x),std::max(bounds.maximum.y,p.y),std::max(bounds.maximum.z,p.z)};
+                }
+            }
+    }
+    for (std::size_t i=0; i<names.size(); ++i)
+        if (!found[i] || !hasGeometry[i]) return std::nullopt;
+    // The supplied telescoping mechanism is planar. An incompatible rig
+    // must not rotate a strut out of its sockets or infer a new hinge.
+    for (Part body : {Part::LeftBody, Part::RightBody})
+    {
+        const std::size_t i = mapGlobeEntranceIndex(body);
+        const Vector a = rig.pivots[i], b = rig.pivots[i+1];
+        if (std::abs(a.x-b.x) > 0.001 || std::hypot(b.y-a.y,b.z-a.z) < 0.001)
+            return std::nullopt;
+    }
+    return rig;
+}
+
+MapGlobeVehicleBounds mapGlobeVehicleEntranceBounds(const MapGlobeVehicleBounds &closed,
+    const MapGlobeVehicleEntranceRig &rig, const MapGlobeEntrancePose &pose)
+{
+    if (pose.closed()) return closed;
+    MapGlobeVehicleBounds result = closed;
+    const MapGlobeEntranceTransforms transforms = mapGlobeEntranceTransforms(rig.pivots,pose);
+    for (std::size_t i=0; i<transforms.size(); ++i)
+    {
+        const MapGlobeVehicleBounds &b = rig.enuBounds[i];
+        for (double x : {b.minimum.x,b.maximum.x})
+            for (double y : {b.minimum.y,b.maximum.y})
+                for (double z : {b.minimum.z,b.maximum.z})
+                {
+                    const aowis::physics::Vector p = transforms[i].map({x,y,z});
+                    // Bounds consumed by the shadow path are GLB X/up/forward.
+                    result.minimum = {std::min(result.minimum.x,p.x),std::min(result.minimum.y,p.z),std::min(result.minimum.z,p.y)};
+                    result.maximum = {std::max(result.maximum.x,p.x),std::max(result.maximum.y,p.z),std::max(result.maximum.z,p.y)};
+                }
+    }
+    return result;
+}

@@ -49,11 +49,13 @@ void MapBgfxGlobeVehicleGpu::clear()
     }
     this->batches.clear();
     this->wheel_rig.reset();
+    this->entrance_rig.reset();
 }
 bool MapBgfxGlobeVehicleGpu::upload(const MapGlobeVehicleAsset &asset)
 {
     clear();
     this->wheel_rig = mapGlobeVehicleWheelRig(asset);
+    this->entrance_rig = mapGlobeVehicleEntranceRig(asset);
     bgfx::VertexLayout layout;
     layout.begin().add(bgfx::Attrib::Position,3,bgfx::AttribType::Float)
         .add(bgfx::Attrib::Normal,3,bgfx::AttribType::Float)
@@ -85,6 +87,7 @@ bool MapBgfxGlobeVehicleGpu::upload(const MapGlobeVehicleAsset &asset)
             this->batches.emplace_back();
             Batch &batch = this->batches.back();
             if (this->wheel_rig) batch.wheel = this->wheel_rig->nodeWheel.at(i);
+            if (this->entrance_rig) batch.entrance_part = this->entrance_rig->nodePart.at(i);
             batch.blend = material.alphaMode == QStringLiteral("BLEND");
             batch.vertices = bgfx::createVertexBuffer(bgfx::copy(vertices.data(),static_cast<uint32_t>(vertices.size()*sizeof(Vertex))),layout);
             batch.texture = bgfx::createTexture2D(static_cast<uint16_t>(image.width()),static_cast<uint16_t>(image.height()),false,1,bgfx::TextureFormat::RGBA8,0,bgfx::copy(image.constBits(),static_cast<uint32_t>(image.sizeInBytes())));
@@ -96,7 +99,7 @@ bool MapBgfxGlobeVehicleGpu::upload(const MapGlobeVehicleAsset &asset)
 unsigned MapBgfxGlobeVehicleGpu::draw(bgfx::ViewId view, bgfx::ProgramHandle program,
     bgfx::UniformHandle viewProjection, bgfx::UniformHandle sampler, const QMatrix4x4 &clipFromVehicle,
     const aowis::physics::VehicleWheelStates *wheels, bgfx::UniformHandle modelLight, const QVector3D &lightLocal,
-    bgfx::TextureHandle shadowMask) const
+    bgfx::TextureHandle shadowMask, const MapGlobeEntrancePose &entrance) const
 {
     if (!bgfx::isValid(program) || !bgfx::isValid(viewProjection) || !bgfx::isValid(sampler)) return 0;
     const bool mask = bgfx::isValid(shadowMask);
@@ -118,19 +121,42 @@ unsigned MapBgfxGlobeVehicleGpu::draw(bgfx::ViewId view, bgfx::ProgramHandle pro
             wheelClip[i] = clipFromVehicle * local;
             wheelLight[i] = local.inverted().mapVector(lightLocal);
         }
+    // Geometry was uploaded in its closed world-space pose. Apply only
+    // the rigid rest-to-current deltas; no buffer reuploads or scaling.
+    const bool animateEntrance = this->entrance_rig && !entrance.closed();
+    std::array<QMatrix4x4, MapGlobeEntrancePartCount> entranceClip;
+    std::array<QVector3D, MapGlobeEntrancePartCount> entranceLight;
+    if (animateEntrance)
+    {
+        const MapGlobeEntranceTransforms motion = mapGlobeEntranceTransforms(this->entrance_rig->pivots,entrance);
+        for (std::size_t i=0; i<motion.size(); ++i)
+        {
+            const MapGlobeEntranceTransform &m = motion[i];
+            const QMatrix4x4 local(1,0,0,float(m.translation.x),
+                0,float(m.c),-float(m.s),float(m.translation.y),
+                0,float(m.s),float(m.c),float(m.translation.z),
+                0,0,0,1);
+            entranceClip[i] = clipFromVehicle * local;
+            entranceLight[i] = local.inverted().mapVector(lightLocal);
+        }
+    }
     unsigned count=0;
     for (bool blend : {false,true}) {
         if (mask && blend) continue; // Glass is not an opaque caster.
         for (const Batch &batch : this->batches) {
             if (batch.blend != blend) continue;
             bgfx::setVertexBuffer(0,batch.vertices);
-            const QMatrix4x4 &clip = wheels && this->wheel_rig && batch.wheel >= 0
-                ? wheelClip[std::size_t(batch.wheel)] : clipFromVehicle;
+            const bool articulatedEntrance = animateEntrance && batch.entrance_part >= 0;
+            const bool articulatedWheel = wheels && this->wheel_rig && batch.wheel >= 0;
+            const QMatrix4x4 &clip = articulatedEntrance
+                ? entranceClip[std::size_t(batch.entrance_part)]
+                : articulatedWheel ? wheelClip[std::size_t(batch.wheel)] : clipFromVehicle;
             bgfx::setUniform(viewProjection,clip.constData());
             if (bgfx::isValid(modelLight))
             {
-                const QVector3D direction = wheels && this->wheel_rig && batch.wheel >= 0
-                    ? wheelLight[std::size_t(batch.wheel)] : lightLocal;
+                const QVector3D direction = articulatedEntrance
+                    ? entranceLight[std::size_t(batch.entrance_part)]
+                    : articulatedWheel ? wheelLight[std::size_t(batch.wheel)] : lightLocal;
                 const float light[4] = {direction.x(), direction.y(), direction.z(), mask ? 2.0f : 1.0f};
                 bgfx::setUniform(modelLight, light);
             }

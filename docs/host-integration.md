@@ -236,11 +236,45 @@ Escape still returns directly to orbit. No driver state is persisted. Coverage i
 spawn HUD park all vehicles; recreated bodies also start parked. A
 rejected input is not queued for a later body.
 
+### SHERP articulated front entrance (visual inspection)
+
+The host-provided closed GLB can optionally contain eight named front
+entrance parts: the upper windscreen, lower hatch, nested folding ladder
+and extension, and the two pairs of strut barrel/rod segments. A complete,
+planar rig is required; incomplete or ambiguous rigs render statically.
+The loader already retains accumulated rest transforms and flattened
+parent indices. GPU upload assigns each moving subtree a rig slot, just
+as for wheels. Rendering applies rigid rest-to-current deltas in
+right/forward/up metres; the sign of the glTF local X hinge angle reverses
+when swapping Y and Z. Nested ladder transforms include all parent hinge
+motions; strut barrel and rod keep their geometry and follow the two
+attachment points without scaling. No animated vertex buffer reupload
+or new shader is required.
+
+The per-placement reversible timeline opens the windscreen (-88 degrees,
+0.75 s), hatch (+145 degrees, 0.80 s), primary ladder (+215 degrees,
+0.90 s), and extension (+180 degrees, 0.60 s), in that order. Closing
+traverses the same trajectory backwards; an interrupted preview can
+reverse without a position jump. The same pose drives the visible model
+and silhouette mask, whose conservative bounds include deployed parts.
+Closed physics bounds and wheel/mudguard collision proxies are untouched.
+
+During walking, the desktop GUI Tab menu offers key 2 to inspect the
+nearest stopped upright SHERP within 2 m of its approximate closed
+bounds. The menu closes on success; repeat to close or reverse. This is
+a visual-only preview; no entrance collision, player climb, actor
+animation, or boarding/exit changes are active yet. Existing instant
+boarding closes the preview; leaving walking resets it. A moving vehicle
+will close its preview. The new `aowis-render-globe-vehicle-entrance`
+geometry test exercises the signed sweep, timeline, nested pivots and
+struts, and the vehicle GPU mock tests cover submission of the
+articulated pose and its shadow.
+
 ### SHERP terrain shadows
 
 In globe mode, nearby SHERP vehicles cast a translucent silhouette onto the
 rendered terrain using the same northwest, 45-degree light direction as
-hillshade and vehicle lighting. The opaque chassis and articulated wheel
+hillshade and vehicle lighting. The opaque chassis, articulated entrance and wheel
 meshes are rasterized into an optional 4096 × 2048 silhouette atlas
 (1024 × 1024 per vehicle, 32 MiB RGBA8). Mobile and WebAssembly prefer
 512 × 512 per vehicle; lower texture limits or resource allocation failures

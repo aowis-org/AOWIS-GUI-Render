@@ -28,6 +28,7 @@ target_sources(aowis-render-geometry INTERFACE
     "${CMAKE_CURRENT_SOURCE_DIR}/src/map/render/map_globe_adaptive_policy.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/map/render/map_globe_walking_motion.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/map/render/map_globe_vehicle_shadow.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/map/render/map_globe_vehicle_entrance.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/map/render/map_globe_vehicle_color.h")
 
 option(AOWIS_RENDER_BUILD_DEVICE "Build the bgfx-dependent renderer device" ON)
@@ -75,6 +76,10 @@ if(AOWIS_RENDER_BUILD_GEOMETRY_TESTS)
     target_link_libraries(aowis-render-globe-vehicle-collision-tests PRIVATE AOWIS::RenderGeometry)
     add_test(NAME aowis-render-globe-vehicle-collision COMMAND aowis-render-globe-vehicle-collision-tests)
     set_tests_properties(aowis-render-globe-vehicle-collision PROPERTIES LABELS "aowis;geometry")
+    add_executable(aowis-render-globe-vehicle-entrance-tests tests/render_globe_vehicle_entrance_test.cpp)
+    target_link_libraries(aowis-render-globe-vehicle-entrance-tests PRIVATE AOWIS::RenderGeometry)
+    add_test(NAME aowis-render-globe-vehicle-entrance COMMAND aowis-render-globe-vehicle-entrance-tests)
+    set_tests_properties(aowis-render-globe-vehicle-entrance PROPERTIES LABELS "aowis;geometry")
     add_executable(aowis-render-globe-vehicle-shadow-tests tests/render_globe_vehicle_shadow_test.cpp)
     target_link_libraries(aowis-render-globe-vehicle-shadow-tests PRIVATE AOWIS::RenderGeometry)
     add_test(NAME aowis-render-globe-vehicle-shadow COMMAND aowis-render-globe-vehicle-shadow-tests)

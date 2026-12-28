@@ -18,6 +18,7 @@ struct MapBgfxGlobeVehicleDrawPose
     QVector3D light_ecef;
     QVector3D vertical;
     const aowis::physics::VehicleWheelStates *wheels = nullptr;
+    MapGlobeEntrancePose entrance{};
 };
 
 // Information shared with the main terrain pass. Regions are just a

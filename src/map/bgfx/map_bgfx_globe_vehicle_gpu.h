@@ -17,6 +17,7 @@ public:
     bool upload(const MapGlobeVehicleAsset &asset);
     void clear();
     const std::optional<MapGlobeVehicleWheelRig> &wheelRig() const { return this->wheel_rig; }
+    const std::optional<MapGlobeVehicleEntranceRig> &entranceRig() const { return this->entrance_rig; }
     // Matrix maps vehicle-local east/north/up metres to clip space.
     // With a valid shadowMask, submit opaque geometry into a silhouette
     // target without lighting, blending or depth writes. Wheel motion
@@ -27,15 +28,18 @@ public:
                   const aowis::physics::VehicleWheelStates *wheels = nullptr,
                   bgfx::UniformHandle modelLight = BGFX_INVALID_HANDLE,
                   const QVector3D &lightLocal = QVector3D(0, 0, 1),
-                  bgfx::TextureHandle shadowMask = BGFX_INVALID_HANDLE) const;
+                  bgfx::TextureHandle shadowMask = BGFX_INVALID_HANDLE,
+                  const MapGlobeEntrancePose &entrance = {}) const;
 private:
     struct Batch {
         bgfx::VertexBufferHandle vertices = BGFX_INVALID_HANDLE;
         bgfx::TextureHandle texture = BGFX_INVALID_HANDLE;
         bool blend = false;
         int wheel = -1;
+        int entrance_part = -1;
     };
     std::vector<Batch> batches;
     std::optional<MapGlobeVehicleWheelRig> wheel_rig;
+    std::optional<MapGlobeVehicleEntranceRig> entrance_rig;
 };
 #endif

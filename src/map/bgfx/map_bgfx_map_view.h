@@ -207,6 +207,9 @@ public:
     void parkSherpVehicles();
     // Enter/exit from the same host walking state and physics session.
     bool toggleSherpDriving(MapGlobeWalking &walking);
+    // Temporary geometry inspection in walk mode. Does not board the
+    // vehicle or change physics / the character's collision shape.
+    bool toggleSherpEntrancePreview(const MapGlobeWalking &walking);
     void setVehicleMenu(bool open, bool failed)
     {
         if (open)

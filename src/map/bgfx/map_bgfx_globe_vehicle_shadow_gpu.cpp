@@ -161,8 +161,6 @@ MapBgfxGlobeVehicleShadowFrame MapBgfxGlobeVehicleShadowGpu::bake(
     if (!bgfx::isValid(program) || !bgfx::isValid(resources.uniforms.view_projection) ||
         !bgfx::isValid(resources.uniforms.model_light) || !bgfx::isValid(resources.albedo_sampler))
         return result;
-    const double radius = maskRadius(bounds,vehicle.wheelRig());
-    if (!std::isfinite(radius) || radius <= 0.0 || radius > 20.0) return result;
     MapGlobeCameraBasis cameraBasis;
     camera.viewProjectionMatrix(&cameraBasis);
     const GeoWgs84Ellipsoid::EcefPositionD origin = camera.renderOriginEcef();
@@ -201,11 +199,15 @@ MapBgfxGlobeVehicleShadowFrame MapBgfxGlobeVehicleShadowGpu::bake(
         if (!frame) continue;
         double lon=0,lat=0;
         if (!GeoWgs84Ellipsoid::ecefToGeodetic(pose.origin,&lon,&lat)) continue;
-        const double nearSun = nearestCasterDepth(bounds,pose,*frame);
+        const MapGlobeVehicleBounds casterBounds = vehicle.entranceRig()
+            ? mapGlobeVehicleEntranceBounds(bounds,*vehicle.entranceRig(),pose.entrance) : bounds;
+        const double radius = maskRadius(casterBounds,vehicle.wheelRig());
+        if (!std::isfinite(radius) || radius <= 0.0 || radius > 20.0) continue;
+        const double nearSun = nearestCasterDepth(casterBounds,pose,*frame);
         if (!std::isfinite(nearSun) || nearSun<=-DownSunReachM) continue;
         const unsigned casterDraws = vehicle.draw(maskView,program,resources.uniforms.view_projection,
             resources.albedo_sampler,maskMatrix(*frame,radius,slot,bottomLeft)*pose.basis,pose.wheels,
-            resources.uniforms.model_light,QVector3D(0,0,1),this->caster_pixel);
+            resources.uniforms.model_light,QVector3D(0,0,1),this->caster_pixel,pose.entrance);
         if (casterDraws==0) continue;
         if (slot==0)
         {

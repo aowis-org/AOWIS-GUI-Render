@@ -280,7 +280,8 @@ public:
     // The 2D/3D switch (default shown). The map editor has none.
     void setViewSwitchVisible(bool visible) { this->view_switch_visible = visible; }
     void setWalkingAvailable(bool available) { this->walking_available = available; }
-    void setVehicleMenu(bool open, bool failed) { this->vehicle_menu_open = open; this->vehicle_spawn_failed = failed; this->vehicle_interaction_failed = false; }
+    void setVehicleMenu(bool open, bool failed) { this->vehicle_menu_open = open; this->vehicle_spawn_failed = failed; this->vehicle_interaction_failed = false; this->vehicle_entrance_preview_failed = false; }
+    void setVehicleEntrancePreviewFailed(bool failed) { this->vehicle_entrance_preview_failed = failed; }
     void setWalkingActive(bool active)
     {
         this->walking_active = active;
@@ -623,6 +624,7 @@ private:
     bool walking_available = false;
     bool vehicle_menu_open = false;
     bool vehicle_spawn_failed = false;
+    bool vehicle_entrance_preview_failed = false;
     bool walking_active = false;
     bool driving_active = false;
     bool vehicle_interaction_failed = false;

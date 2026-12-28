@@ -50,6 +50,20 @@ struct MapGlobeVehicleWheelRig {
     aowis::physics::VehicleCollisionShape collisionShape;
 };
 std::optional<MapGlobeVehicleWheelRig> mapGlobeVehicleWheelRig(const MapGlobeVehicleAsset &asset);
+// A complete front entrance. Node slots include each named part's
+// descendants, not just its root mesh. Pivots and per-part rest bounds
+// are in the GPU's ENU convention; absent/ambiguous rigs stay static.
+struct MapGlobeVehicleEntranceRig
+{
+    QVector<int> nodePart;
+    MapGlobeEntrancePivots pivots;
+    std::array<MapGlobeVehicleBounds, MapGlobeEntrancePartCount> enuBounds;
+};
+std::optional<MapGlobeVehicleEntranceRig> mapGlobeVehicleEntranceRig(const MapGlobeVehicleAsset &asset);
+// Conservative visual-only bounds (GLB axes) for the animated shadow.
+// Physics must continue to use the original closed asset bounds.
+MapGlobeVehicleBounds mapGlobeVehicleEntranceBounds(const MapGlobeVehicleBounds &closed,
+    const MapGlobeVehicleEntranceRig &rig, const MapGlobeEntrancePose &pose);
 // Loads embedded, uncompressed GLB 2.0 triangle meshes. Node transforms are
 // accumulated in asset space; mesh data is shared between node instances.
 bool mapGlobeLoadVehicleAsset(const QString &path, MapGlobeVehicleAsset &asset, QString &error);

@@ -61,6 +61,32 @@ MapGlobeVehicleAsset wheelFixture()
     }
     return asset;
 }
+// One opaque static body and eight moving subtrees. The ladder's mesh
+// is deliberately a descendant rather than geometry on its named root.
+MapGlobeVehicleAsset entranceFixture()
+{
+    MapGlobeVehicleAsset asset = fixture();
+    asset.meshes[0].removeFirst();
+    asset.nodes.resize(1);
+    const auto node = [&](const char *name,int parent,QVector3D p,bool mesh) {
+        MapGlobeVehicleNode n;
+        n.name = QString::fromLatin1(name);
+        n.parent = parent;
+        n.mesh = mesh ? 0 : -1;
+        n.transform.translate(p);
+        asset.nodes.append(n);
+    };
+    node("door_front_upper",0,{0,2.104f,1.33976f},true);  // 1
+    node("door_front_lower",0,{0,1.1f,1.674f},true);      // 2
+    node("door_front_ladder",2,{.05f,1.505f,1.40045f},false); // 3
+    node("ladder_mesh",3,{.05f,1.505f,1.40045f},true);    // 4
+    node("door_front_ladder_extension",3,{.05f,1.1965f,1.43536f},true); // 5
+    node("door_front_strut_left_body",0,{-.626f,1.575f,1.42175f},true); // 6
+    node("door_front_strut_left_rod",0,{-.626f,1.915f,1.34435f},true);  // 7
+    node("door_front_strut_right_body",0,{.626f,1.575f,1.42175f},true);  // 8
+    node("door_front_strut_right_rod",0,{.626f,1.915f,1.34435f},true);   // 9
+    return asset;
+}
 void balanced()
 {
     expect(bgfx::mock::created_static_vertex_buffers == bgfx::mock::destroyed_static_vertex_buffers, "vertex ownership balanced");
@@ -189,6 +215,86 @@ int main(int argc, char **argv)
                bgfx::mock::captured_matrices.back()[13]==0,"no wheel state means rest pose");
         gpu.clear();
         expect(!gpu.wheelRig(),"clear removes rig");
+        balanced();
+    }
+    bgfx::mock::reset();
+    {
+        const MapGlobeVehicleAsset model = entranceFixture();
+        const auto rig = mapGlobeVehicleEntranceRig(model);
+        expect(bool(rig),"complete named entrance rig");
+        if (!rig) return 1;
+        expect(rig->nodePart[0]==-1 && rig->nodePart[3]==2 && rig->nodePart[4]==2
+            && rig->nodePart[5]==3,"named subtree inherits the moving part");
+        MapGlobeVehicleAsset incomplete = model;
+        incomplete.nodes[9].name = QStringLiteral("missing");
+        expect(!mapGlobeVehicleEntranceRig(incomplete),"missing strut disables whole entrance");
+        MapGlobeVehicleAsset misplaced = model;
+        misplaced.nodes[5].parent = 0;
+        expect(!mapGlobeVehicleEntranceRig(misplaced),"extension must descend from ladder");
+        MapGlobeVehicleAsset nonplanar = model;
+        nonplanar.nodes[7].transform.translate(.1f,0,0);
+        expect(!mapGlobeVehicleEntranceRig(nonplanar),"incompatible strut plane rejected");
+        const auto bounds = mapGlobeVehicleBounds(model);
+        expect(bool(bounds),"rest bounds exist");
+        if (!bounds) return 1;
+        const MapGlobeEntrancePose open = mapGlobeEntrancePose(MapGlobeEntranceTimes.back());
+        const MapGlobeVehicleBounds extended = mapGlobeVehicleEntranceBounds(*bounds,*rig,open);
+        expect(extended.maximum.z > bounds->maximum.z,"deployed geometry enlarges shadow receiver bounds");
+        const MapGlobeEntranceTransforms motion = mapGlobeEntranceTransforms(rig->pivots,open);
+        for (std::size_t i=0;i<motion.size();++i)
+        {
+            const auto &b = rig->enuBounds[i];
+            for (double x : {b.minimum.x,b.maximum.x})
+                for (double y : {b.minimum.y,b.maximum.y})
+                    for (double z : {b.minimum.z,b.maximum.z})
+                    {
+                        const auto v = motion[i].map({x,y,z});
+                        expect(v.x >= extended.minimum.x-1e-6 && v.x <= extended.maximum.x+1e-6
+                            && v.z >= extended.minimum.y-1e-6 && v.z <= extended.maximum.y+1e-6
+                            && v.y >= extended.minimum.z-1e-6 && v.y <= extended.maximum.z+1e-6,
+                            "shadow bounds contain transformed entrance corner");
+                    }
+        }
+        MapBgfxGlobeVehicleGpu gpu;
+        expect(gpu.upload(model) && gpu.entranceRig().has_value(),"entrance GPU upload");
+        bgfx::mock::capture_matrix_uniform = 2;
+        expect(gpu.draw(0,{1},{2},{3},QMatrix4x4{},nullptr,{4},QVector3D(0,0,1),BGFX_INVALID_HANDLE,open)==9,
+            "static hull and eight articulated mesh batches");
+        const auto visible = bgfx::mock::captured_matrices;
+        expect(visible.size()==9,"one matrix per batch");
+        if (visible.size()==9)
+        {
+            expect(visible[0][0]==1 && visible[0][5]==1 && visible[0][10]==1
+                && visible[0][12]==0 && visible[0][13]==0 && visible[0][14]==0,"fixed hull matrix");
+            for (std::size_t i=0;i<motion.size();++i)
+            {
+                const auto &m = visible[i+1];
+                const auto p = motion[i].map({.1,.2,.3});
+                expect(std::abs(m[0]*.1+m[4]*.2+m[8]*.3+m[12]-p.x)<1e-5
+                    && std::abs(m[1]*.1+m[5]*.2+m[9]*.3+m[13]-p.y)<1e-5
+                    && std::abs(m[2]*.1+m[6]*.2+m[10]*.3+m[14]-p.z)<1e-5,
+                    "GPU matrix maps rest vertex with the correct articulated transform");
+            }
+        }
+        bgfx::mock::captured_matrices.clear();
+        expect(gpu.draw(1,{1},{2},{3},QMatrix4x4{},nullptr,{4},QVector3D(0,0,1),{5},open)==9,
+            "animated silhouette");
+        expect(bgfx::mock::captured_matrices==visible,"visible and shadow entrance poses match");
+        bgfx::mock::captured_matrices.clear();
+        expect(draw(gpu)==9,"different instance in rest pose");
+        for (const auto &m : bgfx::mock::captured_matrices)
+            expect(m[0]==1 && m[5]==1 && m[10]==1 && m[12]==0 && m[13]==0 && m[14]==0,
+                "closed instance does not inherit animated matrices");
+        expect(bgfx::mock::created_static_vertex_buffers==9,"motion did not reupload geometry");
+        expect(gpu.upload(incomplete) && !gpu.entranceRig(),"partial rig uploads statically");
+        bgfx::mock::captured_matrices.clear();
+        expect(gpu.draw(0,{1},{2},{3},QMatrix4x4{},nullptr,{4},QVector3D(0,0,1),BGFX_INVALID_HANDLE,open)==9,
+            "partial rig still renders");
+        for (const auto &m : bgfx::mock::captured_matrices)
+            expect(m[0]==1 && m[5]==1 && m[10]==1 && m[12]==0 && m[13]==0 && m[14]==0,
+                "incomplete rig is entirely static");
+        gpu.clear();
+        expect(!gpu.entranceRig(),"clear releases entrance rig");
         balanced();
     }
     return failures == 0 ? 0 : 1;

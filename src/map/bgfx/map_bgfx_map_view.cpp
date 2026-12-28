@@ -16,6 +16,7 @@
 #include "map/bgfx/map_bgfx_layer_visibility.h"
 #include "map/render/map_globe_vertical_transform.h"
 #include "map/render/map_globe_vehicle_spawn.h"
+#include "map/render/map_globe_vehicle_access.h"
 #include "map/render/map_globe_vehicle_shadow.h"
 #include "map/render/map_terrain_mesh_scheduler.h"
 #include "map/render/map_render_diagnostics.h"
@@ -2150,6 +2151,7 @@ void MapBgfxMapView::renderGlobe(const QSizeF &logical, bool camera_moving)
     inputs.raster_heatmap_opacity = this->distribution_network_visible ? 0.0 : this->globe_raster_opacity;
     std::vector<MapBgfxGlobeVehicleDrawPose> vehicle_poses;
     MapBgfxGlobeGpu::Input vehicle_resources;
+    bool entranceAnimating = false;
     if (!this->vehicles.isEmpty() && this->globe_network_ready)
     {
         if (!this->vehicle_upload_attempted)
@@ -2168,6 +2170,8 @@ void MapBgfxMapView::renderGlobe(const QSizeF &logical, bool camera_moving)
                 {
                     if (!this->vehicle_gpu.wheelRig())
                         qWarning() << "SHERP has no valid four-wheel rig; using rigid visual and approximate wheels";
+                    if (!this->vehicle_gpu.entranceRig())
+                        qWarning() << "SHERP has no valid front entrance rig; keeping doors static";
                     this->vehicle_bounds = mapGlobeVehicleBounds(asset);
                     if (!this->vehicle_bounds || !mapGlobeVehicleHalfExtent(*this->vehicle_bounds))
                     {
@@ -2181,8 +2185,21 @@ void MapBgfxMapView::renderGlobe(const QSizeF &logical, bool camera_moving)
         {
             vehicle_resources = this->globe_network.vehicleDrawResources();
             vehicle_poses.reserve(std::size_t(this->vehicles.size()));
-            for (const MapGlobeVehiclePlacement &vehicle : this->vehicles)
+            const double now = double(this->hud_clock.elapsed()) / 1000.0;
+            const bool walking = this->map_model->globeEyePose() && this->map_model->globeEyePose()->ground_walk
+                && !this->terrain_physics.drivingVehicle();
+            for (MapGlobeVehiclePlacement &vehicle : this->vehicles)
             {
+                if (!walking)
+                    vehicle.entrance.reset();
+                else
+                {
+                    if (vehicle.entrance.targetOpen() && (!vehicle.physical_state
+                        || !mapGlobeVehicleAccessStopped(*vehicle.physical_state)))
+                        vehicle.entrance.setOpen(false,now);
+                    vehicle.entrance.advanceTo(now);
+                    entranceAnimating = entranceAnimating || vehicle.entrance.moving();
+                }
                 GeoWgs84Ellipsoid::EcefPositionD origin;
                 QMatrix4x4 basis;
                 if (vehicle.physical_state && this->vehicle_bounds)
@@ -2215,7 +2232,7 @@ void MapBgfxMapView::renderGlobe(const QSizeF &logical, bool camera_moving)
                 const QVector3D enu = mapBgfxHillshadeLightEnu();
                 const QVector3D lightEcef = frame.east * enu.x() + frame.north * enu.y() + frame.up * enu.z();
                 vehicle_poses.push_back({origin,basis,lightEcef,frame.up,
-                    vehicle.wheel_states ? &*vehicle.wheel_states : nullptr});
+                    vehicle.wheel_states ? &*vehicle.wheel_states : nullptr,vehicle.entrance.pose()});
             }
         }
     }
@@ -2234,7 +2251,9 @@ void MapBgfxMapView::renderGlobe(const QSizeF &logical, bool camera_moving)
         this->globe_surface->render(this->map_view_id, this->globe_camera, &this->imagery_gpu, inputs);
     // The atlas' frame (LRU, budget trim) advances in either mode.
     this->imagery_gpu.endFrame();
-    this->globe_pending = result.pending;
+    this->globe_pending = result.pending || entranceAnimating;
+    if (entranceAnimating)
+        this->frame_animating = true;
     // The surface has resolved its final CPU topology (including fallback).
     // Only walking sessions retain collision terrain. The next navigation
     // tick can advance the character once this coverage is complete.
@@ -2288,7 +2307,7 @@ void MapBgfxMapView::renderGlobe(const QSizeF &logical, bool camera_moving)
         this->network_frame_stats.draw_calls += this->vehicle_gpu.draw(this->map_view_id,
             vehicle_resources.programs[static_cast<std::size_t>(MapBgfxGlobeProgram::Model)],
             vehicle_resources.uniforms.view_projection,vehicle_resources.albedo_sampler,clip,
-            pose.wheels,vehicle_resources.uniforms.model_light,lightLocal);
+            pose.wheels,vehicle_resources.uniforms.model_light,lightLocal,BGFX_INVALID_HANDLE,pose.entrance);
     }
 }
 
@@ -2762,6 +2781,8 @@ void MapBgfxMapView::beginInitialization()
 
 void MapBgfxMapView::handleHostHidden()
 {
+    for (MapGlobeVehiclePlacement &vehicle : this->vehicles)
+        vehicle.entrance.reset();
     this->terrain_physics.reset();
     finishGlobeBenchmark(QStringLiteral("map hidden"));
     stopFrameLoop();
@@ -3357,7 +3378,11 @@ void MapBgfxMapView::renderFrameAt(double elapsed_seconds)
     const bool globe_shown = this->globe_ready && this->camera_state.mode == MapViewMode::Globe;
     const std::optional<MapGlobeEyePose> &walking_pose = this->map_model->globeEyePose();
     if (!globe_shown || panoramaShown() || !walking_pose || !walking_pose->ground_walk)
+    {
         this->terrain_physics.reset();
+        for (MapGlobeVehiclePlacement &vehicle : this->vehicles)
+            vehicle.entrance.reset();
+    }
     const bool minimap_active = globe_shown && !panoramaShown()
         && walking_pose && walking_pose->ground_walk;
     if (!minimap_active)
@@ -4737,9 +4762,58 @@ bool MapBgfxMapView::toggleSherpDriving(MapGlobeWalking &walking)
         this->globe_surface->preparation(), walking, *this->vehicle_bounds);
     if (!changed)
         parkSherpVehicles();
+    else
+        for (MapGlobeVehiclePlacement &vehicle : this->vehicles)
+            vehicle.entrance.reset();
     this->hud.setVehicleInteractionFailed(!changed);
     requestRedraw();
     return changed;
+}
+
+bool MapBgfxMapView::toggleSherpEntrancePreview(const MapGlobeWalking &walking)
+{
+    const auto fail = [this]() {
+        this->hud.setVehicleEntrancePreviewFailed(true);
+        requestRedraw();
+        return false;
+    };
+    if (!this->initialized || !this->globe_ready || !this->vehicle_ready || !this->vehicle_bounds
+        || !this->vehicle_gpu.entranceRig() || !this->host->mapViewVisible() || panoramaShown()
+        || this->map_model->viewMode() != MapViewMode::Globe
+        || !this->map_model->globeEyePose() || !this->map_model->globeEyePose()->ground_walk
+        || walking.drivingVehicle() || this->terrain_physics.drivingVehicle())
+        return fail();
+    const auto extent = mapGlobeVehicleHalfExtent(*this->vehicle_bounds);
+    if (!extent) return fail();
+    const auto feet = walking.feetPosition();
+    const aowis::physics::Vector player{feet.x,feet.y,feet.z};
+    MapGlobeVehiclePlacement *selected = nullptr;
+    double nearest = 2.0;
+    for (MapGlobeVehiclePlacement &vehicle : this->vehicles)
+    {
+        if (!vehicle.physical_state || !mapGlobeVehicleAccessStopped(*vehicle.physical_state))
+            continue;
+        const aowis::physics::BodyState &state = *vehicle.physical_state;
+        // ECEF up at this metre-scale location is well approximated by
+        // the normalized Earth-centre vector for this coarse tilt guard.
+        const double radius = std::hypot(state.center.x,state.center.y,state.center.z);
+        const double upright = (state.axisY.x*state.center.x + state.axisY.y*state.center.y
+            + state.axisY.z*state.center.z)/radius;
+        if (!std::isfinite(upright) || upright < 0.6)
+            continue;
+        const double distance = mapGlobeVehicleAccessDistance(player,state,*extent);
+        if (distance < nearest || (distance == nearest && selected && vehicle.id < selected->id))
+        {
+            nearest = distance;
+            selected = &vehicle;
+        }
+    }
+    if (selected == nullptr) return fail();
+    parkSherpVehicles();
+    selected->entrance.setOpen(!selected->entrance.targetOpen(),double(this->hud_clock.elapsed())/1000.0);
+    this->hud.setVehicleEntrancePreviewFailed(false);
+    requestRedraw();
+    return true;
 }
 
 void MapBgfxMapView::clearVehicles()

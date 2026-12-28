@@ -617,9 +617,11 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
                 ? tr("Exit unavailable — stop and try Enter again")
                 : tr("%1: drive · Mouse: look · Release keys: brake").arg(keys);
         else if (this->vehicle_menu_open)
-            detail = this->vehicle_spawn_failed
-                ? tr("Spawn failed — Enter: retry · Tab / Esc: close")
-                : tr("Enter: spawn SHERP · Tab / Esc: close");
+            detail = this->vehicle_entrance_preview_failed
+                ? tr("Entrance test unavailable — approach a stopped SHERP · Tab / Esc: close")
+                : this->vehicle_spawn_failed
+                    ? tr("Spawn failed — Enter: retry · 2: test entrance · Tab / Esc: close")
+                    : tr("Enter: spawn SHERP · 2: test entrance · Tab / Esc: close");
         else if (this->vehicle_interaction_failed)
             detail = tr("Cannot board — approach a stopped SHERP and try Enter");
         const int available = std::max(1, int(viewport_width - 2.0 * MarginPx - 2.0 * FramePaddingPx));

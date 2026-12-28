@@ -2,6 +2,7 @@
 #define MAP_GLOBE_VEHICLE_COLLISION_H
 
 #include "map/render/map_globe_collision_mesh.h"
+#include "map/render/map_globe_vehicle_entrance.h"
 
 #include <algorithm>
 #include <cmath>
@@ -20,6 +21,7 @@ struct MapGlobeVehiclePlacement
     std::optional<aowis::physics::BodyState> physical_state = std::nullopt;
     // The last simulated wheel pose in body space. Retained outside the world.
     std::optional<aowis::physics::VehicleWheelStates> wheel_states = std::nullopt;
+    MapGlobeEntranceMotion entrance{};
 };
 
 // Bounds in the transformed GLB asset's X/right, Y/up, Z/forward axes.
