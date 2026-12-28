@@ -9,6 +9,8 @@
 #include <Jolt/Math/Mat44.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/Collision/Shape/CylinderShape.h>
+#include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/Collision/ShapeCast.h>
 #include <Jolt/Physics/Collision/CastResult.h>
@@ -29,6 +31,7 @@
 #include <mutex>
 #include <stdexcept>
 #include <unordered_map>
+#include <utility>
 
 namespace aowis::physics {
 namespace {
@@ -55,21 +58,24 @@ public:
         }
     }
 };
+constexpr JPH::ObjectLayer CharacterObstacleLayer = 2;
 class Layers final : public JPH::BroadPhaseLayerInterface {
 public:
-    JPH::uint GetNumBroadPhaseLayers() const override { return 2; }
+    JPH::uint GetNumBroadPhaseLayers() const override { return 3; }
     JPH::BroadPhaseLayer GetBroadPhaseLayer(JPH::ObjectLayer layer) const override { return JPH::BroadPhaseLayer(static_cast<JPH::uint8>(layer)); }
 #if defined(JPH_EXTERNAL_PROFILE) || defined(JPH_PROFILE_ENABLED)
-    const char *GetBroadPhaseLayerName(JPH::BroadPhaseLayer layer) const override { return layer == JPH::BroadPhaseLayer(0) ? "Static" : "Dynamic"; }
+    const char *GetBroadPhaseLayerName(JPH::BroadPhaseLayer layer) const override { return layer == JPH::BroadPhaseLayer(0) ? "Static" :
+        (layer == JPH::BroadPhaseLayer(1) ? "Dynamic" : "Character only"); }
 #endif
 };
 class Broad final : public JPH::ObjectVsBroadPhaseLayerFilter {
 public:
-    bool ShouldCollide(JPH::ObjectLayer a, JPH::BroadPhaseLayer b) const override { return a != 0 || b != JPH::BroadPhaseLayer(0); }
+    bool ShouldCollide(JPH::ObjectLayer a, JPH::BroadPhaseLayer b) const override { return a != CharacterObstacleLayer && b != JPH::BroadPhaseLayer(CharacterObstacleLayer)
+            && (a != 0 || b != JPH::BroadPhaseLayer(0)); }
 };
 class Pair final : public JPH::ObjectLayerPairFilter {
 public:
-    bool ShouldCollide(JPH::ObjectLayer a, JPH::ObjectLayer b) const override { return a != 0 || b != 0; }
+    bool ShouldCollide(JPH::ObjectLayer a, JPH::ObjectLayer b) const override { return a != CharacterObstacleLayer && b != CharacterObstacleLayer && (a != 0 || b != 0); }
 };
 bool valid(Vector v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z) && std::abs(v.x) < 1e6 && std::abs(v.y) < 1e6 && std::abs(v.z) < 1e6; }
 }
@@ -87,14 +93,52 @@ struct World::Impl {
     struct VehicleRecord {
         JPH::Ref<JPH::VehicleConstraint> constraint;
         VehicleTrackedDrive requested;
+        std::array<WheelCollisionShape, 4> wheels;
+        std::array<JPH::BodyID, 4> wheelProxies;
+        JPH::BodyID fenderProxy;
     };
     std::unordered_map<Body, VehicleRecord> vehicles;
     bool vehicleContactsDirty = false;
+    static JPH::Vec3 vector(Vector v) {
+        return JPH::Vec3(static_cast<float>(v.x), static_cast<float>(v.y), static_cast<float>(v.z));
+    }
+    void syncVehicleProxies(Body handle, VehicleRecord &vehicle, bool nominal = false) {
+        JPH::BodyInterface &interface = this->system.GetBodyInterface();
+        JPH::RVec3 origin;
+        JPH::Quat rotation;
+        interface.GetPositionAndRotation(this->bodies.at(handle), origin, rotation);
+        // Jolt cylinders use the Y axis; the tires' axle is along body X.
+        const JPH::Quat axle = rotation * JPH::Quat::sRotation(JPH::Vec3::sAxisZ(), -1.57079632679f);
+        for (std::size_t i = 0; i < vehicle.wheels.size(); ++i) {
+            const auto &wheel = vehicle.wheels[i];
+            Vector center = wheel.center;
+            if (!nominal) {
+                const auto suspension = vehicleWheelSuspension(wheel.radius);
+                const double length = vehicle.constraint->GetWheel(static_cast<JPH::uint>(i))->GetSuspensionLength();
+                if (std::isfinite(length))
+                    center.y += suspension.nominalLength - std::clamp(length, suspension.minLength, suspension.maxLength);
+            }
+            interface.SetPositionAndRotation(vehicle.wheelProxies[i], origin + rotation * vector(center),
+                                             axle, JPH::EActivation::DontActivate);
+        }
+        if (!vehicle.fenderProxy.IsInvalid())
+            interface.SetPositionAndRotation(vehicle.fenderProxy, origin, rotation, JPH::EActivation::DontActivate);
+    }
     void detachVehicle(Body handle) {
         const auto it = this->vehicles.find(handle);
         if (it == this->vehicles.end()) return;
         this->system.RemoveStepListener(it->second.constraint.GetPtr());
         this->system.RemoveConstraint(it->second.constraint.GetPtr());
+        JPH::BodyInterface &interface = this->system.GetBodyInterface();
+        for (const JPH::BodyID &proxy : it->second.wheelProxies) {
+            if (proxy.IsInvalid()) continue;
+            interface.RemoveBody(proxy);
+            interface.DestroyBody(proxy);
+        }
+        if (!it->second.fenderProxy.IsInvalid()) {
+            interface.RemoveBody(it->second.fenderProxy);
+            interface.DestroyBody(it->second.fenderProxy);
+        }
         this->vehicles.erase(it);
     }
     void wakeVehiclesAfterGeometryChange() {
@@ -155,8 +199,8 @@ struct World::Impl {
         this->system.SetGravity(JPH::Vec3(0, -9.81f, 0));
     }
     void refreshCharacterContacts() {
-        this->character->RefreshContacts(this->system.GetDefaultBroadPhaseLayerFilter(1),
-                                         this->system.GetDefaultLayerFilter(1),
+        this->character->RefreshContacts(JPH::BroadPhaseLayerFilter(),
+                                         JPH::ObjectLayerFilter(),
                                          JPH::BodyFilter(), JPH::ShapeFilter(), this->allocator);
         this->characterContactsDirty = false;
     }
@@ -181,8 +225,8 @@ struct World::Impl {
         const JPH::RVec3 previous = this->character->GetPosition();
         const JPH::CharacterVirtual::ExtendedUpdateSettings settings;
         this->character->ExtendedUpdate(seconds, gravity, settings,
-                                        this->system.GetDefaultBroadPhaseLayerFilter(1),
-                                        this->system.GetDefaultLayerFilter(1),
+                                        JPH::BroadPhaseLayerFilter(),
+                                        JPH::ObjectLayerFilter(),
                                         JPH::BodyFilter(), JPH::ShapeFilter(), this->allocator);
         const JPH::RVec3 currentPosition = this->character->GetPosition();
         this->characterActualVelocity = {(currentPosition.GetX() - previous.GetX()) / seconds,
@@ -284,6 +328,10 @@ World::Body World::addDynamicVehicleBody(const VehicleCollisionShape &shape, con
     for (const WheelCollisionShape &wheel : shape.wheels) {
         if (!validOffset(wheel.center) || !validPart({wheel.halfWidth, wheel.radius, wheel.radius})) return 0;
     }
+    if (shape.characterBoxes.size() > 32) return 0;
+    for (const VehicleCharacterBox &part : shape.characterBoxes)
+        if (!validOffset(part.center) || !validPart(part.halfExtent) ||
+            !std::isfinite(part.pitchRadians)) return 0;
     const auto vec3 = [](Vector v) {
         return JPH::Vec3(static_cast<float>(v.x), static_cast<float>(v.y), static_cast<float>(v.z));
     };
@@ -410,9 +458,65 @@ World::Body World::addDynamicVehicleBody(const VehicleCollisionShape &shape, con
         lateral = vehicleCombinedGrip(vehicleLateralGrip(controller->GetLeftRatio(),
             controller->GetRightRatio(), sideSpeed, yawRate, scrubGrip), surfaceGrip);
     });
-    this->impl->vehicles.emplace(handle, Impl::VehicleRecord{constraint,{}});
+    // The rigid chassis still owns the only simulated mass. Separate
+    // kinematic query bodies are visible to CharacterVirtual, but not to
+    // rigid-body broad/narrow phase pairs, wheel casts or chase-camera casts.
+    Impl::VehicleRecord record{constraint, {}, shape.wheels, {}, {}};
+    JPH::BodyInterface &interface = this->impl->system.GetBodyInterface();
+    const auto addProxy = [&](const JPH::Shape *proxyShape) {
+        const JPH::BodyCreationSettings proxy(proxyShape,
+            JPH::RVec3(initial.center.x, initial.center.y, initial.center.z),
+            JPH::Quat::sIdentity(), JPH::EMotionType::Kinematic, CharacterObstacleLayer);
+        return interface.CreateAndAddBody(proxy, JPH::EActivation::DontActivate);
+    };
+    const auto rollbackProxies = [&]() {
+        for (const JPH::BodyID &id : record.wheelProxies) {
+            if (id.IsInvalid()) continue;
+            interface.RemoveBody(id);
+            interface.DestroyBody(id);
+        }
+        if (!record.fenderProxy.IsInvalid()) {
+            interface.RemoveBody(record.fenderProxy);
+            interface.DestroyBody(record.fenderProxy);
+        }
+        remove(handle);
+    };
+    for (std::size_t i = 0; i < shape.wheels.size(); ++i) {
+        const WheelCollisionShape &wheel = shape.wheels[i];
+        const float radius = static_cast<float>(wheel.radius);
+        const float width = static_cast<float>(wheel.halfWidth);
+        const JPH::RefConst<JPH::Shape> cylinder = new JPH::CylinderShape(width, radius,
+            std::min({0.025f, radius * 0.25f, width * 0.25f}));
+        record.wheelProxies[i] = addProxy(cylinder.GetPtr());
+        if (record.wheelProxies[i].IsInvalid()) {
+            rollbackProxies();
+            return 0;
+        }
+    }
+    if (!shape.characterBoxes.empty()) {
+        JPH::StaticCompoundShapeSettings compound;
+        for (const VehicleCharacterBox &part : shape.characterBoxes) {
+            const JPH::Vec3 half = vec3(part.halfExtent);
+            const JPH::RefConst<JPH::Shape> box = new JPH::BoxShape(half,
+                std::min({0.005f, half.GetX()*0.5f, half.GetY()*0.5f, half.GetZ()*0.5f}));
+            compound.AddShape(vec3(part.center), JPH::Quat::sRotation(JPH::Vec3::sAxisX(),
+                static_cast<float>(part.pitchRadians)), box.GetPtr());
+        }
+        const JPH::ShapeSettings::ShapeResult fenders = compound.Create();
+        if (fenders.HasError()) {
+            rollbackProxies();
+            return 0;
+        }
+        record.fenderProxy = addProxy(fenders.Get().GetPtr());
+        if (record.fenderProxy.IsInvalid()) {
+            rollbackProxies();
+            return 0;
+        }
+    }
+    this->impl->vehicles.emplace(handle, std::move(record));
     this->impl->system.AddConstraint(constraint.GetPtr());
     this->impl->system.AddStepListener(constraint.GetPtr());
+    this->impl->syncVehicleProxies(handle, this->impl->vehicles.at(handle), true);
     return handle;
 }
 
@@ -549,7 +653,9 @@ double World::cameraCastFraction(Vector start, Vector end, double radius, Body i
     JPH::ClosestHitCollisionCollector<JPH::CastShapeCollector> collector;
     const auto it = this->impl->bodies.find(ignored);
     const JPH::IgnoreSingleBodyFilter filter(it == this->impl->bodies.end() ? JPH::BodyID() : it->second);
-    this->impl->system.GetNarrowPhaseQuery().CastShape(cast, settings, origin, collector, {}, {}, filter);
+    this->impl->system.GetNarrowPhaseQuery().CastShape(cast, settings, origin, collector,
+        this->impl->system.GetDefaultBroadPhaseLayerFilter(1),
+        this->impl->system.GetDefaultLayerFilter(1), filter);
     return collector.HadHit() ? std::clamp(static_cast<double>(collector.mHit.mFraction), 0.0, 1.0) : 1.0;
 }
 
@@ -634,6 +740,8 @@ bool World::advance(double seconds) {
         this->impl->advanceVehicleDrivers();
         this->impl->advanceCharacter(static_cast<float>(step));
         if (this->impl->system.Update(static_cast<float>(step), 1, &this->impl->allocator, &this->impl->jobs) != JPH::EPhysicsUpdateError::None) return false;
+        for (auto &entry : this->impl->vehicles)
+            this->impl->syncVehicleProxies(entry.first, entry.second);
     }
     return true;
 }

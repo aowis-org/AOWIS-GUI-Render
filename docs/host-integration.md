@@ -190,8 +190,17 @@ This is a provisional contact approximation, not a measured pneumatic
 tire model or dedicated wet-clutch controller.
 Terrain changes wake parked vehicles so support is recomputed, and removal
 detaches both constraint and step listener.
-Wheel casts handle tire/terrain and tire/body support, but are not solid
-wheel colliders for walking characters or arbitrary side impacts.
+Wheel casts still handle tire/terrain and tire/body support. Each simulated
+vehicle also owns four character-only cylinder proxies based on its GLB
+wheel rig, plus a compound of the SHERP's 14 formed mudguard sections.
+Cylinders follow the same clamped suspension length as the rendered wheels;
+all query bodies follow the completed chassis transform and are destroyed
+with the vehicle during despawn, streaming or world recreation. These
+kinematic proxies participate in virtual walking-capsule queries only,
+not rigid contacts, suspension casts or chase-camera sweeps. This preserves
+the existing driving dynamics. They are conservative geometric volumes,
+not exact tread or sheet metal contacts, and are not intended to impart
+vehicle motion to a passenger standing on a moving mudguard.
 The four GLB wheel nodes (`wheel_FL`, `wheel_FR`, `wheel_RL`, `wheel_RR`)
 and their descendants follow the matching Jolt wheel's rotation and
 suspension travel. Their accumulated axle pivots include parent transforms;

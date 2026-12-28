@@ -126,5 +126,66 @@ int main() {
     const World::Character replacement = world.addCharacter({20,6,0});
     require(replacement != 0 && replacement != character, "Character handle reused or recreation failed");
     require(state(world, replacement).velocity.x == 0.0, "New character inherited old velocity");
+    // A parked vehicle has a narrow rigid hull, with its suspension-cast
+    // wheels and mudguards exposed as character-only obstacle geometry.
+    World vehicleWorld;
+    require(vehicleWorld.addBox({0,-0.5,0},{10,0.5,10},false) != 0, "Vehicle floor missing");
+    aowis::physics::VehicleCollisionShape vehicleShape;
+    vehicleShape.chassisCenter = {0,0.25,0};
+    vehicleShape.chassisHalfExtent = {0.6,0.75,1.8};
+    vehicleShape.wheels = {{{{-0.9,-0.3,-1.3},0.7,0.35},
+                            {{0.9,-0.3,-1.3},0.7,0.35},
+                            {{-0.9,-0.3,1.3},0.7,0.35},
+                            {{0.9,-0.3,1.3},0.7,0.35}}};
+    vehicleShape.characterBoxes = {{{0.95,0.5,0},{0.24,0.025,0.34},0},
+                                   {{-0.95,0.5,0},{0.24,0.025,0.34},0}};
+    aowis::physics::BodyState initial;
+    initial.center = {0,2,0};
+    const auto vehicle = vehicleWorld.addDynamicVehicleBody(vehicleShape,initial,1500);
+    require(vehicle != 0, "Vehicle with character proxies failed to spawn");
+    advanceSteps(vehicleWorld,300);
+    aowis::physics::BodyState parked;
+    require(vehicleWorld.bodyState(vehicle,parked), "Missing parked vehicle pose");
+    aowis::physics::VehicleWheelStates wheelStates;
+    require(vehicleWorld.vehicleWheelStates(vehicle,wheelStates), "Wheel state missing");
+    for (const auto &wheel : wheelStates)
+        require(wheel.grounded, "Character-only proxy interfered with suspension contacts");
+    require(std::abs(parked.center.y - 1.0) < 0.12, "Character proxies changed ride height");
+
+    // Capsule must stop at the outboard wheel, well outside the narrow
+    // hull. Camera casts intentionally ignore these extra character proxies.
+    const auto walker = vehicleWorld.addCharacter({3,0,-1.3});
+    require(walker != 0, "Vehicle test walker creation failed");
+    require(vehicleWorld.setCharacterVelocity(walker,{-2,0,0}), "Vehicle approach rejected");
+    advanceSteps(vehicleWorld,100);
+    const auto tireBlocked = state(vehicleWorld,walker);
+    require(tireBlocked.feet.x > 1.43 && tireBlocked.feet.x < 1.87,
+            "Capsule did not stop at tire sidewall");
+    require(vehicleWorld.cameraCastFraction({3,0.8,-1.3},{0.85,0.8,-1.3},0.1,vehicle) > 0.99,
+            "Character-only proxy obstructed a chase camera cast");
+    require(vehicleWorld.removeCharacter(walker), "Vehicle test walker removal failed");
+
+    // The mudguard in the gap between the wheels must support a capsule
+    // even outside the chassis and outside both tire envelopes.
+    const auto onFender = vehicleWorld.addCharacter({0.96,3,0},0.20,1.8);
+    require(onFender != 0, "Mudguard test walker creation failed");
+    advanceSteps(vehicleWorld,150);
+    const auto supported = state(vehicleWorld,onFender);
+    require(supported.ground == CharacterGroundState::OnGround &&
+            std::abs(supported.feet.y-(parked.center.y+0.525)) < 0.15,
+            "Mudguard did not support the capsule");
+
+    // Despawning a chassis must remove its invisible proxies too.
+    require(vehicleWorld.remove(vehicle), "Vehicle despawn failed");
+    advanceSteps(vehicleWorld,120);
+    const auto afterRemoval = state(vehicleWorld,onFender);
+    require(std::abs(afterRemoval.feet.y) < 0.12 && afterRemoval.ground == CharacterGroundState::OnGround,
+            "Removed vehicle left a floating mudguard collider");
+    require(vehicleWorld.removeCharacter(onFender), "Mudguard walker removal failed");
+    const auto clear = vehicleWorld.addCharacter({3,0,-1.3});
+    require(clear != 0 && vehicleWorld.setCharacterVelocity(clear,{-2,0,0}), "Clear path test setup failed");
+    advanceSteps(vehicleWorld,100);
+    require(state(vehicleWorld,clear).feet.x < 0, "Removed wheel still obstructed the capsule");
+
     return EXIT_SUCCESS;
 }

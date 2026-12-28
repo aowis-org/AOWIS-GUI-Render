@@ -223,5 +223,12 @@ std::optional<MapGlobeVehicleWheelRig> mapGlobeVehicleWheelRig(const MapGlobeVeh
             return std::nullopt;
         rig.collisionShape.wheels[i] = {wheel, radius[i], halfWidth[i]};
     }
+    // The shipped classic SHERP uses a metre-scale formed plate profile.
+    // Avoid attaching this fixed profile to arbitrary differently scaled
+    // GLBs which merely happen to use the same wheel node names.
+    if (std::abs(radius[0]-0.80) < 0.06 && std::abs(halfWidth[0]-0.31) < 0.04
+        && std::abs(rig.pivots[0].x()+0.95f) < 0.08 && std::abs(rig.pivots[0].y()-0.80f) < 0.08
+        && std::abs(rig.pivots[0].z()-0.90f) < 0.08)
+        rig.collisionShape.characterBoxes = mapGlobeSherpMudguards(*bounds);
     return rig;
 }

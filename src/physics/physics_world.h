@@ -36,12 +36,19 @@ inline WheelSuspensionGeometry vehicleWheelSuspension(double radius) {
     const double maxLength = 0.32 * radius;
     return {minLength, maxLength, maxLength - 0.22 * (maxLength - minLength)};
 }
+// Chassis-fixed, character-only box. Pitch is about the local +X axis.
+struct VehicleCharacterBox {
+    Vector center;
+    Vector halfExtent;
+    double pitchRadians = 0;
+};
 struct VehicleCollisionShape {
     Vector chassisCenter;
     Vector chassisHalfExtent;
     // Front-left, front-right, rear-left, rear-right. Each side is driven
     // together by the skid-steer transmission.
     std::array<WheelCollisionShape, 4> wheels{};
+    std::vector<VehicleCharacterBox> characterBoxes;
 };
 // Read-only state of the most recent vehicle simulation step. Lengths
 // measure from each wheel's suspension attachment point to its centre.
@@ -80,7 +87,8 @@ public:
     Body addDynamicBox(Vector halfExtent, const BodyState &initial, double massKg);
     // A solid chassis with four independently cast wheel/suspension
     // constraints, parked with brakes applied. Preserves the supplied
-    // shape origin. Wheels are not solid bodies for character collisions.
+    // shape origin. Character-only wheel and fender proxies follow the
+    // simulated pose without participating in rigid contacts or suspension casts.
     // Optional previous wheel snapshots restore spin phase only, not contact
     // state, angular velocity or the drive command.
     Body addDynamicVehicleBody(const VehicleCollisionShape &shape, const BodyState &initial, double massKg,

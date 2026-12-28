@@ -144,7 +144,7 @@ inline MapGlobeVehicleChase mapGlobeVehicleCockpitCamera(
     double yaw, double pitch)
 {
     const auto origin = mapGlobeVehicleModelOrigin(state, bounds);
-    constexpr double right = -0.36, up = 2.04, front = 0.43;
+    constexpr double right = -0.39, up = 1.93, front = 0.50;
     const double y = yaw * std::numbers::pi / 180.0;
     const double p = pitch * std::numbers::pi / 180.0;
     const double x = std::sin(y) * std::cos(p);

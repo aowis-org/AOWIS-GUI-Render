@@ -50,6 +50,35 @@ inline std::optional<aowis::physics::Vector> mapGlobeVehicleHalfExtent(
     return extent;
 }
 
+// The procedural SHERP's formed mudguards: the original asset's seven
+// flat/sloping sections on each side, including the recessed boarding step.
+// The local physics origin is the full transformed asset bounds centre.
+inline std::vector<aowis::physics::VehicleCharacterBox> mapGlobeSherpMudguards(
+    const MapGlobeVehicleBounds &bounds)
+{
+    using Box = aowis::physics::VehicleCharacterBox;
+    std::vector<Box> result;
+    if (!mapGlobeVehicleHalfExtent(bounds)) return result;
+    const double cx = (bounds.minimum.x + bounds.maximum.x)*0.5;
+    const double cy = (bounds.minimum.y + bounds.maximum.y)*0.5;
+    const double cz = (bounds.minimum.z + bounds.maximum.z)*0.5;
+    // Blender longitudinal coordinate is physics +Z (backwards).
+    constexpr std::array<std::array<double,2>,8> profile{{
+        {{-1.65,1.58}}, {{-1.42,1.72}}, {{-0.42,1.72}}, {{-0.25,1.49}},
+        {{0.23,1.49}}, {{0.41,1.72}}, {{1.42,1.72}}, {{1.65,1.59}}
+    }};
+    for (double side : {-1.0,1.0}) {
+        for (std::size_t i=1; i<profile.size(); ++i) {
+            const auto &a = profile[i-1];
+            const auto &b = profile[i];
+            const double dz = b[0]-a[0], dy = b[1]-a[1];
+            result.push_back({{side*0.926-cx, (a[1]+b[1])*0.5-cy, (a[0]+b[0])*0.5+cz},
+                {0.226,0.024,std::hypot(dy,dz)*0.5+0.008}, -std::atan2(dy,dz)});
+        }
+    }
+    return result;
+}
+
 // Provisional SHERP proportions inferred from its transformed mesh bounds.
 // Keep the body origin at the full bounds centre, as in the visual pose.
 // No assumptions about mesh names or GLB node hierarchy are needed.
