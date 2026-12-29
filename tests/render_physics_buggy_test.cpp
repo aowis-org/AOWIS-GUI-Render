@@ -48,12 +48,12 @@ int main()
 
     VehicleCollisionShape desert;
     desert.buggy = true;
-    desert.chassisCenter = {0,-.298,.069};
-    desert.chassisHalfExtent = {.61,.34,1.15};
-    desert.wheels = {{{{-.90,-.618,-1.441},.385,.124},{{.90,-.618,-1.441},.385,.124},
-        {{-.90,-.578,1.279},.425,.159},{{.90,-.578,1.279},.425,.159}}};
-    desert.characterBoxes = {{{0,.852,.074},{.53,.05,.36},0},
-        {{0,-.338,-1.981},{.36,.20,.06},0}};
+    desert.chassisCenter = {0,-0.278,-0.078};
+    desert.chassisHalfExtent = {.61,.28,1.15};
+    desert.wheels = {{{{-.90,-0.538,-1.598},.385,.124},{{.90,-0.538,-1.598},.385,.124},
+        {{-.90,-0.498,1.242},.425,.159},{{.90,-0.498,1.242},.425,.159}}};
+    desert.characterBoxes = {{{0,0.542,0.112},{.53,.04,.44},0},
+        {{0,-0.258,-1.978},{.48,.18,.06},0}};
     CHECK(drive(desert) == EXIT_SUCCESS);
     return EXIT_SUCCESS;
 }

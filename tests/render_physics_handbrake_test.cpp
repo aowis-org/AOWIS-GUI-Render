@@ -38,10 +38,10 @@ VehicleCollisionShape desertBuggyShape()
 {
     VehicleCollisionShape shape;
     shape.buggy = true;
-    shape.chassisCenter = {0, -.30, 0};
-    shape.chassisHalfExtent = {.61, .40, 1.48};
-    shape.wheels = {{{{-.90, -.63, -1.36}, .38, .12}, {{.90, -.63, -1.36}, .38, .12},
-                     {{-.90, -.58, 1.36}, .42, .155}, {{.90, -.58, 1.36}, .42, .155}}};
+    shape.chassisCenter = {0, -0.278, -0.078};
+    shape.chassisHalfExtent = {.61, .28, 1.15};
+    shape.wheels = {{{{-.90, -0.538, -1.598}, .385, .124}, {{.90, -0.538, -1.598}, .385, .124},
+                     {{-.90, -0.498, 1.242}, .425, .159}, {{.90, -0.498, 1.242}, .425, .159}}};
     return shape;
 }
 

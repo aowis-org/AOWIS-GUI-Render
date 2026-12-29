@@ -245,7 +245,7 @@ std::optional<MapGlobeVehicleWheelRig> mapGlobeBuggyWheelRig(const MapGlobeVehic
         return std::abs(p[0].x()+front_x)<=.02f && std::abs(p[0].z()-z)<=.02f
             && std::abs(p[2].x()+rear_x)<=.02f && std::abs(p[2].z()+z)<=.02f;
     };
-    const bool desert = axles(.90f,.90f,1.36f);
+    const bool desert = axles(.90f,.90f,1.42f);
     if (!desert && !axles(.915f,.97f,1.30f))
         return std::nullopt;
     const std::function<aowis::physics::Vector(double, double, double)> relative = [&](double x,double y,double z) {
@@ -256,21 +256,21 @@ std::optional<MapGlobeVehicleWheelRig> mapGlobeBuggyWheelRig(const MapGlobeVehic
     if (desert)
     {
         // The tub between the axles is the main hull; compound boxes cover the
-        // cage, nose, engine, rack and the jerrycan baskets behind the seats,
-        // leaving room to step in over the low side.
-        rig->collisionShape.chassisCenter = relative(0,.70,-.15);
-        rig->collisionShape.chassisHalfExtent = {.61,.34,1.15};
+        // low cage, long nose, bumper, engine, rack with the spare wheel, and
+        // the cargo trays with the jerrycans between the wheels.
+        rig->collisionShape.chassisCenter = relative(0,.64,-.10);
+        rig->collisionShape.chassisHalfExtent = {.61,.28,1.15};
         rig->collisionShape.characterBoxes = {
-            {relative(0,1.85,-.155),{.53,.05,.36},0},
-            {relative(0,1.42,-.55),{.62,.42,.07},0},
-            {relative(0,.66,1.90),{.36,.20,.06},0},
-            {relative(0,.64,1.40),{.36,.20,.42},0},
-            {relative(0,.66,-1.72),{.44,.30,.40},0},
-            {relative(0,1.20,-1.42),{.48,.22,.40},0}};
+            {relative(0,1.46,-.29),{.53,.04,.44},0},
+            {relative(0,1.20,-.75),{.62,.28,.06},0},
+            {relative(0,.66,1.80),{.48,.18,.06},0},
+            {relative(0,.60,1.40),{.41,.15,.34},0},
+            {relative(0,.66,-1.78),{.44,.30,.40},0},
+            {relative(0,1.22,-1.50),{.48,.16,.40},0}};
         for (double side : {-1.0,1.0}) {
-            rig->collisionShape.characterBoxes.push_back({relative(side*.56,1.42,.455),{.04,.45,.05},-.63});
-            rig->collisionShape.characterBoxes.push_back({relative(side*.65,.55,0),{.05,.17,.55},0});
-            rig->collisionShape.characterBoxes.push_back({relative(side*.84,.83,-.725),{.18,.25,.19},0});
+            rig->collisionShape.characterBoxes.push_back({relative(side*.56,1.16,.32),{.04,.32,.04},-.60});
+            rig->collisionShape.characterBoxes.push_back({relative(side*.85,.45,-.12),{.17,.09,.82},0});
+            rig->collisionShape.characterBoxes.push_back({relative(side*.86,.66,-.735),{.17,.15,.18},0});
         }
     }
     else

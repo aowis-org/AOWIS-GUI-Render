@@ -272,12 +272,12 @@ int main()
     const auto buggyBody = mapGlobeVehicleInitialBodyState(*buggyBox);
     const auto buggyEye = mapGlobeVehicleCockpitCamera(buggyBody,buggyBounds,0,0,MapGlobeVehicleKind::Buggy);
     CHECK(near(buggyEye.eye, {-.34,1.52,.12}) && near(buggyEye.heading_deg,0));
-    const MapGlobeVehicleBounds desertBounds{{-1.059,-.005,-2.145},{1.059,2.001,1.983}};
+    const MapGlobeVehicleBounds desertBounds{{-1.059,-0.005,-2.205},{1.059,1.841,1.849}};
     const std::optional<MapGlobeVehicleCollisionBox> desertBox = mapGlobeVehicleCollisionBox(*frame,origin,0,0,0,desertBounds);
     CHECK(desertBox);
     const MapGlobeVehicleChase desertEye = mapGlobeVehicleCockpitCamera(mapGlobeVehicleInitialBodyState(*desertBox),
         desertBounds,0,0,MapGlobeVehicleKind::DesertBuggy);
-    CHECK(near(desertEye.eye, {-.31,1.415,.105}) && near(desertEye.heading_deg,0));
+    CHECK(near(desertEye.eye, {-.31,1.29,.325}) && near(desertEye.heading_deg,0));
     CHECK(mapGlobeBuggyApproach({-1.15,.05,-.10}));
     CHECK(mapGlobeBuggyApproach({1.15,.05,.10}));
     CHECK(!mapGlobeBuggyApproach({1.15,.05,1.30}));

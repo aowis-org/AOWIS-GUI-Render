@@ -589,14 +589,14 @@ int main()
     double other_lon=lon,other_lat=lat;
     CHECK(GeoWgs84Ellipsoid::offsetGeodetic(lon,lat,-1.28,-.12,&side_lon,&side_lat));
     CHECK(GeoWgs84Ellipsoid::offsetGeodetic(lon,lat,-9.0,0,&other_lon,&other_lat));
-    const MapGlobeVehicleBounds desertBounds{{-1.059,-.005,-2.145},{1.059,2.001,1.983}};
+    const MapGlobeVehicleBounds desertBounds{{-1.059,-0.005,-2.205},{1.059,1.841,1.849}};
     aowis::physics::VehicleCollisionShape desert;
     desert.buggy = true;
-    desert.chassisCenter = {0,-.298,.069};
-    desert.chassisHalfExtent = {.61,.34,1.15};
-    desert.wheels = {{{{-.90,-.618,-1.441},.385,.124},{{.90,-.618,-1.441},.385,.124},
-        {{-.90,-.578,1.279},.425,.159},{{.90,-.578,1.279},.425,.159}}};
-    desert.characterBoxes = {{{0,.852,.074},{.53,.05,.36},0}};
+    desert.chassisCenter = {0,-0.278,-0.078};
+    desert.chassisHalfExtent = {.61,.28,1.15};
+    desert.wheels = {{{{-.90,-0.538,-1.598},.385,.124},{{.90,-0.538,-1.598},.385,.124},
+        {{-.90,-0.498,1.242},.425,.159},{{.90,-0.498,1.242},.425,.159}}};
+    desert.characterBoxes = {{{0,0.542,0.112},{.53,.04,.44},0}};
     for (const MapGlobeVehicleKind kind : {MapGlobeVehicleKind::Buggy,MapGlobeVehicleKind::DesertBuggy})
     {
         const MapGlobeVehicleBounds &kindBounds = kind==MapGlobeVehicleKind::Buggy ? buggyBounds : desertBounds;
