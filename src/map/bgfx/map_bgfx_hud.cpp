@@ -661,7 +661,7 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
         else if (this->driving_active && this->motorcycle_active)
             detail = this->vehicle_interaction_failed
                 ? tr("Dismount unavailable — stop and clear space on either side")
-                : tr("%1: ride · Forward: throttle · Backward: brake · Shift: faster").arg(keys);
+                : tr("%1: ride · Forward: throttle · Backward: brake, then walk back · Shift: faster").arg(keys);
         else if (this->driving_active)
             detail = this->vehicle_interaction_failed
                 ? tr("Exit unavailable — clear space at the front or rear and try Enter")

@@ -1,5 +1,6 @@
 #include "physics/physics_world.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
@@ -9,8 +10,165 @@ using namespace aowis::physics;
     std::cerr << "Motorcycle physics failed at line " << __LINE__ << ": " << #condition << '\n'; \
     return EXIT_FAILURE; } } while (false)
 
+namespace {
+constexpr double dt = 1.0/60.0;
+constexpr double degrees = 57.29577951308232;
+double dot(const Vector &a, const Vector &b) { return a.x*b.x + a.y*b.y + a.z*b.z; }
+
+VehicleCollisionShape bikeShape()
+{
+    VehicleCollisionShape bike;
+    bike.motorcycle = true;
+    bike.chassisCenter = {0,.025,.053};
+    bike.chassisHalfExtent = {.30,.37,.62};
+    bike.wheels[0] = {{0,-.391,-.792},.363,.09};
+    bike.wheels[1] = {{0,-.407,.808},.347,.125};
+    return bike;
+}
+
+// Speed, lean (against true vertical) and yaw rate; right is positive.
+struct Ride {
+    double speed = 0, side = 0, lean = 0, yaw = 0;
+    VehicleWheelStates wheels;
+    BodyState body;
+};
+
+struct Track {
+    World world;
+    World::Body bike = 0;
+    bool ok = true;
+
+    // Ahead (-Z) is uphill by slope, the right-hand side by sideSlope.
+    explicit Track(double slope = 0, double sideSlope = 0)
+    {
+        constexpr double size = 1000;
+        const double z = size*std::tan(slope/degrees), x = size*std::tan(sideSlope/degrees);
+        this->ok = this->world.addTerrainMesh({},
+            {{-size,z-x,-size},{-size,-z-x,size},{size,-z+x,size},{size,z+x,-size}},{0,1,2,0,2,3}) != 0;
+        BodyState initial;
+        initial.center = {0,1,0};
+        this->bike = this->world.addDynamicVehicleBody(bikeShape(),initial,320);
+        this->ok = this->ok && this->bike != 0;
+        for (int i=0;i<240;++i) this->ok = this->world.advance(dt) && this->ok;
+    }
+    Ride step(const VehicleDriverInput &input)
+    {
+        Ride ride;
+        this->ok = this->world.setVehicleDriveInput(this->bike,input) && this->world.advance(dt)
+            && this->world.bodyState(this->bike,ride.body)
+            && this->world.vehicleWheelStates(this->bike,ride.wheels) && this->ok;
+        ride.speed = -dot(ride.body.linearVelocity,ride.body.axisZ);
+        ride.side = dot(ride.body.linearVelocity,ride.body.axisX);
+        ride.lean = std::atan2(-ride.body.axisX.y,ride.body.axisY.y);
+        ride.yaw = -ride.body.angularVelocity.y;
+        return ride;
+    }
+    Ride ride(const VehicleDriverInput &input, double seconds)
+    {
+        Ride result;
+        for (int i=0;i<int(std::lround(seconds/dt));++i) result = step(input);
+        return result;
+    }
+};
+
+int ridingTests()
+{
+    // Straight ahead: no weaving, reaches its governed speed.
+    {
+        Track track;
+        CHECK(track.ok);
+        double peakLean = 0, leftmost = 1, rightmost = -1;
+        Ride now;
+        for (int i=0;i<600;++i) {
+            now = track.step({1,0});
+            peakLean = std::max(peakLean,std::abs(now.lean));
+            if (i < 420) continue;
+            leftmost = std::min(leftmost,now.lean);
+            rightmost = std::max(rightmost,now.lean);
+        }
+        std::cerr << "Straight: lean varies by " << (rightmost-leftmost)*degrees << " deg\n";
+        CHECK(now.speed > 15 && now.speed < 18);
+        CHECK(peakLean*degrees < 1.5 && (rightmost-leftmost)*degrees < 0.8 && std::abs(now.body.center.x) < 4);
+        now = track.ride({1,0,true},9);
+        CHECK(now.speed > 24 && now.speed < 28);
+        // Releasing everything slows down and holds.
+        now = track.ride({},1);
+        CHECK(now.speed > 18);
+        now = track.ride({},18);
+        CHECK(std::abs(now.speed) < .05 && track.ok);
+    }
+    // Leans into a turn, by as much as the turn needs. It used to stay
+    // upright (1 to 2 degrees) while cornering at 1 g.
+    for (const double turn : {1.0,-1.0})
+        for (const bool boost : {false,true}) {
+            Track track;
+            Ride now = track.ride({1,0,boost},10);
+            now = track.ride({1,turn,boost},1.0/6);
+            CHECK(now.lean*turn*degrees < 10); // builds up, does not snap
+            now = track.ride({1,turn,boost},1.0);
+            CHECK(now.lean*turn*degrees > 25);
+            now = track.ride({1,turn,boost},2);
+            const double needed = std::atan(now.speed*now.yaw/9.81);
+            std::cerr << (boost ? "Boosted" : "Normal") << " turn: " << now.speed*3.6 << " km/h, leans "
+                      << now.lean*degrees << " deg, needs " << needed*degrees << " deg\n";
+            CHECK(now.lean*turn*degrees > 28 && now.lean*turn*degrees < 38);
+            CHECK(std::abs(now.lean-needed)*degrees < 4 && std::abs(now.side) < .5);
+            now = track.ride({1,0,boost},1.2);
+            std::cerr << "Released after 1.2 s: leans " << now.lean*degrees << " deg, turns "
+                      << now.yaw*degrees << " deg/s\n";
+            // The heading twitches a little with every pulse of the engine.
+            CHECK(std::abs(now.lean)*degrees < 3 && std::abs(now.yaw)*degrees < 5);
+            // Quick changes of direction do not topple or spin it.
+            for (int i=0;i<240;++i) {
+                now = track.step({1,(i/45)%2 == 0 ? turn : -turn,boost});
+                CHECK(std::abs(now.lean)*degrees < 42 && std::abs(now.yaw) < .8 && std::abs(now.side) < 1.5);
+            }
+            CHECK(track.ok);
+        }
+    // Braking, straight and in a turn: stops soon, never swaps sides.
+    for (const double turn : {0.0,1.0,-1.0}) {
+        Track track;
+        track.ride({1,0},10);
+        Ride now;
+        int steps = 0;
+        double lowest = 0;
+        do {
+            now = track.step({-1,turn});
+            if (now.speed > 1.5) lowest = std::min(lowest,now.yaw*turn);
+            CHECK(std::abs(now.lean)*degrees < 30 && std::abs(now.side) < 1.5);
+        } while (now.speed > .3 && ++steps < 300);
+        std::cerr << "Stops in " << steps*dt << " s\n";
+        CHECK(steps < 200 && lowest > -.05);
+        // Held on, the rider walks the bike backwards; W rides off again.
+        now = track.ride({-1,0},2.5);
+        CHECK(now.speed < -.7 && now.speed > -1.3 && std::abs(now.lean)*degrees < 2);
+        now = track.ride({1,0},2);
+        CHECK(now.speed > 3 && track.ok);
+    }
+    // Slopes: climbs, holds, and stands vertically across a hill.
+    {
+        Track climb(25);
+        Ride now = climb.ride({1,0},7);
+        CHECK(now.speed > 4 && std::abs(now.body.axisZ.x) < .08);
+        now = climb.ride({},8);
+        const BodyState held = now.body;
+        now = climb.ride({},4);
+        CHECK(std::hypot(now.body.center.x-held.center.x,now.body.center.z-held.center.z) < .2 && climb.ok);
+        Track descent(-15);
+        descent.ride({1,0},1);
+        now = descent.ride({},12);
+        CHECK(std::abs(now.speed) < .05 && descent.ok);
+        Track across(0,15);
+        now = across.ride({1,0},6);
+        CHECK(std::abs(now.lean)*degrees < 3 && std::abs(now.body.axisZ.x) < .1 && across.ok);
+    }
+    return EXIT_SUCCESS;
+}
+}
+
 int main()
 {
+    if (ridingTests() != EXIT_SUCCESS) return EXIT_FAILURE;
     World world;
     CHECK(world.addBox({0,-.5,0},{80,.5,80},false));
     VehicleCollisionShape bike;

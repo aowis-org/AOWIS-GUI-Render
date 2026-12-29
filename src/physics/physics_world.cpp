@@ -1,6 +1,7 @@
 #include "physics_world.h"
 #include "vehicle_tire_grip.h"
 #include "skid_steer_controller.h"
+#include "motorbike_rider.h"
 #include <Jolt/Jolt.h>
 #include <Jolt/RegisterTypes.h>
 #include <Jolt/Core/Factory.h>
@@ -97,7 +98,9 @@ struct World::Impl {
         VehicleDriver driver;
         double trackWidthM = 0;
         bool motorcycle = false;
-        bool motorcycleParked = true;
+        MotorbikeRider rider;
+        double wheelbaseM = 1.6;
+        double massCentreHeightM = 0.7; // above the ground, standing upright
         std::size_t wheelCount() const { return this->motorcycle ? 2 : 4; }
         std::array<WheelCollisionShape, 4> wheels;
         std::array<JPH::BodyID, 4> wheelProxies{};
@@ -162,31 +165,78 @@ struct World::Impl {
     static SkidSteerController &controllerOf(const VehicleRecord &vehicle) {
         return *static_cast<SkidSteerController *>(vehicle.constraint->GetController());
     }
+    static JPH::MotorcycleController &motorcycleOf(const VehicleRecord &vehicle) {
+        return *static_cast<JPH::MotorcycleController *>(vehicle.constraint->GetController());
+    }
+    // One fixed step of the virtual rider: controls plus his balancing.
+    void advanceMotorbikeRider(Body handle, VehicleRecord &vehicle, double seconds) {
+        const JPH::BodyID id = this->bodies.at(handle);
+        JPH::BodyInterface &interface = this->system.GetBodyInterface();
+        // A sleeping parked bike stays exactly where it stands.
+        if (vehicle.rider.parked() && vehicleDriverIdle(vehicle.requested) && !interface.IsActive(id)) return;
+        JPH::RVec3 position;
+        JPH::Quat rotation;
+        JPH::Vec3 linear, angular;
+        interface.GetPositionAndRotation(id, position, rotation);
+        interface.GetLinearAndAngularVelocity(id, linear, angular);
+        const JPH::Vec3 right = rotation * JPH::Vec3::sAxisX();
+        const JPH::Vec3 up = rotation * JPH::Vec3::sAxisY();
+        const JPH::Vec3 forward = -(rotation * JPH::Vec3::sAxisZ());
+        const JPH::Wheel &front = *vehicle.constraint->GetWheel(0);
+        const JPH::Wheel &rear = *vehicle.constraint->GetWheel(1);
+        MotorbikeMotion motion;
+        motion.forwardMps = linear.Dot(forward);
+        motion.leanRad = std::atan2(-right.GetY(), up.GetY());
+        motion.leanRateRadPerSec = angular.Dot(forward);
+        motion.yawRightRadPerSec = -angular.GetY();
+        motion.rearTreadMps = rear.GetAngularVelocity() * rear.GetSettings()->mRadius;
+        motion.wheelbaseM = vehicle.wheelbaseM;
+        motion.casterCos = front.GetSettings()->mSteeringAxis.GetY();
+        motion.grounded = front.HasContact() || rear.HasContact();
+        const MotorbikeControls controls = vehicle.rider.advance(vehicle.requested, motion, seconds);
+
+        JPH::MotorcycleController &controller = motorcycleOf(vehicle);
+        controller.SetDriverInput(static_cast<float>(controls.throttle),
+            static_cast<float>(controls.steerAngle / MotorbikeMaxSteerAngle),
+            static_cast<float>(controls.brake), static_cast<float>(controls.hold));
+        if (!vehicle.rider.parked()) interface.ActivateBody(id);
+
+        double mass = 0.0, inertia = 0.0;
+        {
+            const JPH::BodyLockRead lock(this->system.GetBodyLockInterface(), id);
+            if (!lock.Succeeded()) return;
+            const JPH::Body &body = lock.GetBody();
+            mass = 1.0 / body.GetMotionProperties()->GetInverseMass();
+            inertia = 1.0 / std::max(1.0e-6f, forward.Dot(body.GetInverseInertia().Multiply3x3(forward)));
+        }
+        if (!motion.grounded) {
+            // Nothing to balance against in the air; only calm the tumbling.
+            interface.AddTorque(id, forward * static_cast<float>(-2.0 * inertia * motion.leanRateRadPerSec),
+                JPH::EActivation::DontActivate);
+            return;
+        }
+        // Lean about the tires' contact line, not the centre of mass: the
+        // torque turns the body while the matching force carries its mass
+        // sideways, so that the tires feel no extra side force. On top, make
+        // up for whatever cornering and gravity leave unbalanced.
+        const double height = vehicle.massCentreHeightM;
+        const double cornering = std::clamp(motion.forwardMps * motion.yawRightRadPerSec, -12.0, 12.0);
+        const double toppling = mass * height * (MotorbikeGravity * std::sin(motion.leanRad) -
+            cornering * std::cos(motion.leanRad)) / (inertia + mass * height * height);
+        const double accel = std::clamp(controls.leanAccel - toppling, -40.0, 40.0);
+        JPH::Vec3 force = right * static_cast<float>(mass * height * accel);
+        if (controls.pushing) {
+            // Feet on the ground: firm enough for a moderate slope.
+            const double push = std::clamp(8.0 * mass * (controls.pushForwards - motion.forwardMps), -900.0, 900.0);
+            force += forward * static_cast<float>(push);
+        }
+        interface.AddForceAndTorque(id, force, forward * static_cast<float>(inertia * accel),
+            JPH::EActivation::DontActivate);
+    }
     // One fixed step of the virtual driver: feel the motion, move the levers.
     void advanceVehicleDriver(Body handle, VehicleRecord &vehicle, double seconds) {
-        if (vehicle.motorcycle)
-        {
-            JPH::MotorcycleController &controller = *static_cast<JPH::MotorcycleController *>(vehicle.constraint->GetController());
-            // S is brake, not a motorcycle reverse gear. Releasing throttle
-            // applies a gentle automatic brake; park holds both brakes.
-            const JPH::BodyID id = this->bodies.at(handle);
-            JPH::BodyInterface &interface = this->system.GetBodyInterface();
-            JPH::Vec3 linear, angular;
-            interface.GetLinearAndAngularVelocity(id,linear,angular);
-            const float speed = linear.Length();
-            // The map's local terrain footprint bounds the useful speed.
-            // Boost selects a higher governor, but never changes vehicle mass.
-            const float limit = vehicle.requested.boost ? 27.0f : 17.0f;
-            const float throttle = static_cast<float>(std::max(0.0,vehicle.requested.forward))
-                * std::clamp((limit-speed)*0.5f,0.0f,1.0f);
-            const float steer = static_cast<float>(vehicle.requested.turnRight);
-            const float brake = vehicle.motorcycleParked ? 1.0f
-                : vehicle.requested.forward < 0.0 ? static_cast<float>(-vehicle.requested.forward)
-                : vehicle.requested.forward == 0.0 ? (speed<.35f ? 1.0f : .12f)
-                : speed>limit+1.0f ? .25f : 0.0f;
-            controller.SetDriverInput(throttle,steer,brake,0.0f);
-            if (!vehicle.motorcycleParked)
-                interface.ActivateBody(id);
+        if (vehicle.motorcycle) {
+            advanceMotorbikeRider(handle, vehicle, seconds);
             return;
         }
         // Leave parked vehicles alone, so they can sleep.
@@ -220,11 +270,10 @@ struct World::Impl {
     void parkVehicle(Body handle, VehicleRecord &vehicle) {
         if (vehicle.motorcycle)
         {
-            const bool wasParked = vehicle.motorcycleParked;
+            const bool wasParked = vehicle.rider.parked();
             vehicle.requested = {};
-            vehicle.motorcycleParked = true;
-            JPH::MotorcycleController &controller = *static_cast<JPH::MotorcycleController *>(vehicle.constraint->GetController());
-            controller.SetDriverInput(0,0,1,0);
+            vehicle.rider.park();
+            motorcycleOf(vehicle).SetDriverInput(0,0,1,1);
             if (!wasParked) this->system.GetBodyInterface().ActivateBody(this->bodies.at(handle));
             return;
         }
@@ -429,8 +478,8 @@ World::Body World::addDynamicVehicleBody(const VehicleCollisionShape &shape, con
         controller->mDifferentials[0].mLeftRightSplit = 0.0f;
         controller->mDifferentials[0].mDifferentialRatio = 3.2f;
         settings.mController = controller.GetPtr();
-        // Keep the lean controller active at rest. Limit pitch/roll to
-        // prevent an unattended, recoverable parked bike from falling flat.
+        // MotorbikeRider keeps the bike upright, also at rest. This is only
+        // a last limit against falling flat.
         settings.mMaxPitchRollAngle = 1.02f;
     }
     else
@@ -444,8 +493,10 @@ World::Body World::addDynamicVehicleBody(const VehicleCollisionShape &shape, con
         {
             JPH::Ref<JPH::WheelSettingsWV> motorcycleWheel = new JPH::WheelSettingsWV();
             motorcycleWheel->mMaxSteerAngle = i == 0 ? 0.55f : 0.0f;
-            motorcycleWheel->mMaxBrakeTorque = i == 0 ? 1200.0f : 850.0f;
-            motorcycleWheel->mMaxHandBrakeTorque = 0.0f;
+            motorcycleWheel->mMaxBrakeTorque = i == 0 ? 1000.0f : 280.0f;
+            // Holds a stopped bike on a slope; the service brakes above are
+            // matched to the grip, with most of it at the front.
+            motorcycleWheel->mMaxHandBrakeTorque = 900.0f;
             motorcycleWheel->mInertia = i == 0 ? 0.85f : 1.2f;
             wheel = motorcycleWheel.GetPtr();
         }
@@ -491,7 +542,11 @@ World::Body World::addDynamicVehicleBody(const VehicleCollisionShape &shape, con
         }
     // Cast the actual cylinder width and radius along each suspension, not
     // merely a vertical ray. Jolt excludes the owning body from the cast.
-    constraint->SetVehicleCollisionTester(new JPH::VehicleCollisionTesterCastCylinder(1));
+    // Motorcycle tires are round across their width and roll over to the side
+    // while leaning; a square edge would push the bike upright again.
+    constraint->SetVehicleCollisionTester(shape.motorcycle
+        ? new JPH::VehicleCollisionTesterCastCylinder(1, 1.0f)
+        : new JPH::VehicleCollisionTesterCastCylinder(1));
     constraint->SetNumStepsBetweenCollisionTestActive(1);
     constraint->SetNumStepsBetweenCollisionTestInactive(1);
     // The rigid chassis still owns the only simulated mass. Separate
@@ -502,7 +557,15 @@ World::Body World::addDynamicVehicleBody(const VehicleCollisionShape &shape, con
     record.trackWidthM = trackWidth;
     record.motorcycle = shape.motorcycle;
     if (shape.motorcycle)
-        static_cast<JPH::MotorcycleController *>(constraint->GetController())->SetDriverInput(0,0,1,0);
+    {
+        JPH::MotorcycleController &controller = Impl::motorcycleOf(record);
+        controller.EnableLeanController(false);
+        controller.EnableLeanSteeringLimit(false);
+        controller.SetDriverInput(0,0,1,1);
+        record.wheelbaseM = std::abs(shape.wheels[1].center.z - shape.wheels[0].center.z);
+        record.massCentreHeightM = -lowerBy - 0.5 * (shape.wheels[0].center.y - shape.wheels[0].radius +
+                                                    shape.wheels[1].center.y - shape.wheels[1].radius);
+    }
     record.wheels = shape.wheels;
     JPH::BodyInterface &interface = this->impl->system.GetBodyInterface();
     const auto addProxy = [&](const JPH::Shape *proxyShape) {
@@ -611,8 +674,6 @@ bool World::setVehicleDriveInput(Body body, VehicleDriverInput input) {
     const std::unordered_map<Body, Impl::VehicleRecord>::iterator it = this->impl->vehicles.find(body);
     if (!validVehicleDriverInput(input) || it == this->impl->vehicles.end()) return false;
     it->second.requested = input;
-    if (it->second.motorcycle && !vehicleDriverIdle(input))
-        it->second.motorcycleParked = false;
     return true;
 }
 

@@ -362,9 +362,20 @@ The same walk-mode vehicle menu spawns the motorcycle. Stable placement IDs,
 terrain coverage and Earth-fixed body snapshots are shared with the SHERP, but
 the motorcycle uses Jolt's MotorcycleController rather than the virtual
 skid-steer driver. Its two GLB axle pivots determine wheel positions and tire
-dimensions; the bike is held upright by Jolt's lean controller, including
-while parked. Forward accelerates, backward brakes, left/right steer and
-Shift raises the speed governor. A stopped bike can be mounted with Enter
+dimensions. Its tire casts are fully rounded across their width; square edges
+would push a leaning bike upright.
+
+`MotorbikeRider` turns the keys into gradual movements on the fixed step and
+replaces Jolt's lean spring and lean steering limit. It chooses a lean of up
+to 35 degrees (20 while braking), moves the bike there within about a second
+by balancing it over the tire contact line, and lets the front wheel follow
+the real lean, so cornering and gravity stay in equilibrium. This balancing is
+an external torque and side force, like Jolt's own lean controller. At walking
+pace the handlebar follows the keys directly. Forward accelerates, limiting
+sustained wheelspin; backward brakes (less while leaning) and, held at
+standstill, walks the bike backwards at 1 m/s. Releasing everything slows down
+gently, also downhill, and holds. Without a steering key the rider keeps his
+line. Shift raises the speed governor. A stopped bike can be mounted with Enter
 from either side. Dismount reserves a clear standing position on either side;
 there is no SHERP door animation. Both chassis and tire proxy shapes block
 the walking capsule.
