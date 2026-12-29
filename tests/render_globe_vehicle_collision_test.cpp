@@ -259,7 +259,7 @@ int main()
     const auto bikeBox = mapGlobeVehicleCollisionBox(*frame,origin,0,0,0,bikeBounds);
     CHECK(bikeBox);
     const auto bikeBody = mapGlobeVehicleInitialBodyState(*bikeBox);
-    const auto riderEye = mapGlobeVehicleCockpitCamera(bikeBody,bikeBounds,0,0,true);
+    const auto riderEye = mapGlobeVehicleCockpitCamera(bikeBody,bikeBounds,0,0,MapGlobeVehicleKind::Motorbike);
     CHECK(near(riderEye.eye,{0,1.64,.145}) && near(riderEye.heading_deg,0));
     CHECK(mapGlobeMotorbikeApproach({.85,.05,-.4}));
     CHECK(mapGlobeMotorbikeApproach({-.85,.05,-.4}));
@@ -270,8 +270,14 @@ int main()
     const auto buggyBox = mapGlobeVehicleCollisionBox(*frame,origin,0,0,0,buggyBounds);
     CHECK(buggyBox);
     const auto buggyBody = mapGlobeVehicleInitialBodyState(*buggyBox);
-    const auto buggyEye = mapGlobeVehicleCockpitCamera(buggyBody,buggyBounds,0,0,false,true);
-    CHECK(near(buggyEye.eye, {-.34,1.39,.29}) && near(buggyEye.heading_deg,0));
+    const auto buggyEye = mapGlobeVehicleCockpitCamera(buggyBody,buggyBounds,0,0,MapGlobeVehicleKind::Buggy);
+    CHECK(near(buggyEye.eye, {-.34,1.52,.12}) && near(buggyEye.heading_deg,0));
+    const MapGlobeVehicleBounds desertBounds{{-1.059,-.005,-2.145},{1.059,2.001,1.983}};
+    const std::optional<MapGlobeVehicleCollisionBox> desertBox = mapGlobeVehicleCollisionBox(*frame,origin,0,0,0,desertBounds);
+    CHECK(desertBox);
+    const MapGlobeVehicleChase desertEye = mapGlobeVehicleCockpitCamera(mapGlobeVehicleInitialBodyState(*desertBox),
+        desertBounds,0,0,MapGlobeVehicleKind::DesertBuggy);
+    CHECK(near(desertEye.eye, {-.31,1.415,.105}) && near(desertEye.heading_deg,0));
     CHECK(mapGlobeBuggyApproach({-1.15,.05,-.10}));
     CHECK(mapGlobeBuggyApproach({1.15,.05,.10}));
     CHECK(!mapGlobeBuggyApproach({1.15,.05,1.30}));

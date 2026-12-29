@@ -239,28 +239,57 @@ std::optional<MapGlobeVehicleWheelRig> mapGlobeBuggyWheelRig(const MapGlobeVehic
     std::optional<MapGlobeVehicleWheelRig> rig = mapGlobeVehicleWheelRig(asset);
     if (!bounds || !rig) return std::nullopt;
     const std::array<QVector3D, 4> &p = rig->pivots;
-    if (std::abs(p[0].x()+.915f)>.04f || std::abs(p[0].z()-1.30f)>.04f
-        || std::abs(p[2].x()+.97f)>.04f || std::abs(p[2].z()+1.30f)>.04f)
+    // The two shipped models are told apart by their axles; the fixed boxes
+    // below do not fit any other vehicle.
+    const std::function<bool(float, float, float)> axles = [&](float front_x, float rear_x, float z) {
+        return std::abs(p[0].x()+front_x)<=.02f && std::abs(p[0].z()-z)<=.02f
+            && std::abs(p[2].x()+rear_x)<=.02f && std::abs(p[2].z()+z)<=.02f;
+    };
+    const bool desert = axles(.90f,.90f,1.36f);
+    if (!desert && !axles(.915f,.97f,1.30f))
         return std::nullopt;
     const std::function<aowis::physics::Vector(double, double, double)> relative = [&](double x,double y,double z) {
         return aowis::physics::Vector{x-(bounds->minimum.x+bounds->maximum.x)*.5,
             y-(bounds->minimum.y+bounds->maximum.y)*.5,(bounds->minimum.z+bounds->maximum.z)*.5-z};
     };
     rig->collisionShape.buggy = true;
-    // Main hull is below the cage; compound boxes cover the roll cage,
-    // nose and rear rack while leaving room beside the low side sill.
-    rig->collisionShape.chassisCenter = relative(0,.82,0);
-    rig->collisionShape.chassisHalfExtent = {.61,.46,1.48};
-    rig->collisionShape.characterBoxes = {
-        {relative(0,1.85,-.29),{.64,.08,.54},0},
-        {relative(0,1.40,-.76),{.65,.53,.08},0},
-        {relative(0,.58,1.85),{.49,.12,.17},0},
-        {relative(0,.77,1.60),{.46,.24,.31},0},
-        {relative(0,.56,-1.80),{.53,.12,.17},0},
-        {relative(0,1.20,-1.19),{.51,.36,.49},0}};
-    for (double side : {-1.0,1.0}) {
-        rig->collisionShape.characterBoxes.push_back({relative(side*.64,1.35,.37),{.055,.46,.095},-.53});
-        rig->collisionShape.characterBoxes.push_back({relative(side*.70,.60,-.04),{.09,.16,.51},0});
+    if (desert)
+    {
+        // The tub between the axles is the main hull; compound boxes cover the
+        // cage, nose, engine, rack and the jerrycan baskets behind the seats,
+        // leaving room to step in over the low side.
+        rig->collisionShape.chassisCenter = relative(0,.70,-.15);
+        rig->collisionShape.chassisHalfExtent = {.61,.34,1.15};
+        rig->collisionShape.characterBoxes = {
+            {relative(0,1.85,-.155),{.53,.05,.36},0},
+            {relative(0,1.42,-.55),{.62,.42,.07},0},
+            {relative(0,.66,1.90),{.36,.20,.06},0},
+            {relative(0,.64,1.40),{.36,.20,.42},0},
+            {relative(0,.66,-1.72),{.44,.30,.40},0},
+            {relative(0,1.20,-1.42),{.48,.22,.40},0}};
+        for (double side : {-1.0,1.0}) {
+            rig->collisionShape.characterBoxes.push_back({relative(side*.56,1.42,.455),{.04,.45,.05},-.63});
+            rig->collisionShape.characterBoxes.push_back({relative(side*.65,.55,0),{.05,.17,.55},0});
+            rig->collisionShape.characterBoxes.push_back({relative(side*.84,.83,-.725),{.18,.25,.19},0});
+        }
+    }
+    else
+    {
+        // Main hull is below the cage; compound boxes cover the roll cage,
+        // nose and rear rack while leaving room beside the low side sill.
+        rig->collisionShape.chassisCenter = relative(0,.82,0);
+        rig->collisionShape.chassisHalfExtent = {.61,.46,1.48};
+        rig->collisionShape.characterBoxes = {
+            {relative(0,1.85,-.29),{.64,.08,.54},0},
+            {relative(0,1.40,-.76),{.65,.53,.08},0},
+            {relative(0,.58,1.85),{.49,.12,.17},0},
+            {relative(0,.77,1.60),{.46,.24,.31},0},
+            {relative(0,.56,-1.80),{.53,.12,.17},0},
+            {relative(0,1.20,-1.19),{.51,.36,.49},0}};
+        for (double side : {-1.0,1.0}) {
+            rig->collisionShape.characterBoxes.push_back({relative(side*.64,1.35,.37),{.055,.46,.095},-.53});
+            rig->collisionShape.characterBoxes.push_back({relative(side*.70,.60,-.04),{.09,.16,.51},0});
+        }
     }
     return rig;
 }

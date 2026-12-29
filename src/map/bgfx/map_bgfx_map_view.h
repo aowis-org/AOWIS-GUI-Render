@@ -220,9 +220,10 @@ public:
         this->hud.setVehicleMenu(open, failed);
         requestRedraw();
     }
-    void setVehicleMenuImages(const QImage &sherp, const QImage &motorbike, const QImage &buggy = {})
+    void setVehicleMenuImages(const QImage &sherp, const QImage &motorbike, const QImage &buggy = {},
+                              const QImage &desert_buggy = {})
     {
-        this->hud.setVehicleMenuImages(sherp, motorbike, buggy);
+        this->hud.setVehicleMenuImages(sherp, motorbike, buggy, desert_buggy);
         requestRedraw();
     }
     void clearVehicles();
@@ -666,14 +667,31 @@ private:
     std::optional<MapGlobeVehicleBounds> motorbike_rider_bounds;
     bool motorbike_rider_attempted = false;
     bool motorbike_rider_ready = false;
-    std::optional<MapGlobeVehicleBounds> buggy_bounds;
-    MapBgfxGlobeVehicleGpu buggy_gpu;
-    bool buggy_upload_attempted = false;
-    bool buggy_ready = false;
-    MapBgfxGlobeVehicleGpu buggy_driver_gpu;
-    std::optional<MapGlobeVehicleBounds> buggy_driver_bounds;
-    bool buggy_driver_attempted = false;
-    bool buggy_driver_ready = false;
+    // The two buggies differ only in their models.
+    struct BuggyModel
+    {
+        MapGlobeVehicleKind kind;
+        QString asset_path;
+        QString driver_path;
+        std::optional<MapGlobeVehicleBounds> bounds;
+        MapBgfxGlobeVehicleGpu gpu;
+        bool upload_attempted = false;
+        bool ready = false;
+        std::optional<MapGlobeVehicleBounds> driver_bounds;
+        MapBgfxGlobeVehicleGpu driver_gpu;
+        bool driver_attempted = false;
+        bool driver_ready = false;
+
+        void clear();
+        const aowis::physics::VehicleCollisionShape *collisionShape() const
+        {
+            return this->gpu.wheelRig() ? &this->gpu.wheelRig()->collisionShape : nullptr;
+        }
+    };
+    BuggyModel buggy{MapGlobeVehicleKind::Buggy, QStringLiteral(":/vehicles/buggy.glb"),
+                     QStringLiteral(":/vehicles/buggy-driver.glb")};
+    BuggyModel desert_buggy{MapGlobeVehicleKind::DesertBuggy, QStringLiteral(":/vehicles/desert-buggy.glb"),
+                            QStringLiteral(":/vehicles/desert-buggy-driver.glb")};
     std::uint64_t next_vehicle_id = 1;
     std::optional<MapGlobeVehicleBounds> vehicle_bounds;
     MapBgfxGlobeVehicleGpu vehicle_gpu;

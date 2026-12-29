@@ -11,6 +11,9 @@ struct VehicleDriverInput {
     double forward = 0.0;
     double turnRight = 0.0;
     bool boost = false; // faster and stronger than the real vehicle
+    // Held: no throttle. Locks the rear wheels of the buggy and motorbike,
+    // and both sides of the skid-steered SHERP.
+    bool handbrake = false;
 };
 
 inline bool validVehicleDriverInput(const VehicleDriverInput &input)
@@ -227,14 +230,20 @@ public:
             this->brake_pedal = 1.0;
         }
 
+        // The handbrake is a lever of its own: quickly on, and stronger than
+        // whatever the feet and the steering do meanwhile.
+        this->handbrake = approach(this->handbrake, input.handbrake ? 1.0 : 0.0, seconds / 0.10);
+        if (input.handbrake)
+            this->throttle_pedal = 0.0;
+
         levers.throttle = static_cast<float>(this->throttle_pedal);
         levers.direction = static_cast<float>(direction);
         levers.maxSpeedMps = static_cast<float>(governed);
         levers.enginePower = static_cast<float>(1.0 + (VehicleBoostPowerFactor - 1.0) * this->boost);
         const double clutch = vehicleLeverClutch(this->lever);
-        const double insideBrake = std::max(this->brake_pedal, vehicleLeverBrake(this->lever));
+        const double insideBrake = std::max({this->brake_pedal, vehicleLeverBrake(this->lever), this->handbrake});
         // While slowing down, relieving the outside brake steers as well.
-        const double outsideBrake = this->brake_pedal * (1.0 - 0.7 * this->lever);
+        const double outsideBrake = std::max(this->brake_pedal * (1.0 - 0.7 * this->lever), this->handbrake);
         levers.leftClutch = static_cast<float>(insideRight ? 1.0 : clutch);
         levers.rightClutch = static_cast<float>(insideRight ? clutch : 1.0);
         levers.leftBrake = static_cast<float>(insideRight ? outsideBrake : insideBrake);
@@ -257,6 +266,7 @@ private:
     double lever_trim = 0.0;
     double throttle_pedal = 0.0;
     double brake_pedal = 0.0;
+    double handbrake = 0.0;
     double coast_mps = 0.0;
 };
 

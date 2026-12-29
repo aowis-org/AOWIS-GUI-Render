@@ -1,6 +1,7 @@
 #ifndef MAP_GLOBE_VEHICLE_ACCESS_H
 #define MAP_GLOBE_VEHICLE_ACCESS_H
 
+#include "map/render/map_globe_vehicle_kind.h"
 #include "map/render/map_globe_vehicle_boarding.h"
 #include "map/render/map_globe_chase_diagnostics.h"
 #include <functional>
@@ -148,21 +149,36 @@ inline bool mapGlobeMotorbikeApproach(aowis::physics::Vector feet)
 }
 
 // Side access between the front and rear wheels, beside the low sill.
-inline constexpr aowis::physics::Vector MapGlobeBuggyEye{-.34,1.39,-.29};
+inline constexpr aowis::physics::Vector MapGlobeBuggyEye{-.34,1.52,-.12};
+// The eyes of the desert buggy's driver dummy, behind his goggles (EYE in the
+// GUI's tools/vehicle-models/desert_buggy_layout.py).
+inline constexpr aowis::physics::Vector MapGlobeDesertBuggyEye{-.31,1.415,-.105};
 inline bool mapGlobeBuggyApproach(aowis::physics::Vector feet)
 {
     return MapGlobeBoarding::finite(feet) && std::abs(feet.x)>=.81 && std::abs(feet.x)<=1.80
         && feet.z>=-.65 && feet.z<=.40 && std::abs(feet.y)<=.55;
 }
 
-// Driver eye in the SHERP asset's metric coordinates (left seat, above
-// the cushion and ahead of the backrest). GLB axes are right/up/forward.
+// Driver eye in the asset's metric coordinates; for the SHERP the left seat,
+// above the cushion and ahead of the backrest. GLB axes are right/up/forward.
+inline constexpr aowis::physics::Vector mapGlobeVehicleDriverEye(MapGlobeVehicleKind kind)
+{
+    switch (kind)
+    {
+    case MapGlobeVehicleKind::Motorbike: return MapGlobeMotorbikeEye;
+    case MapGlobeVehicleKind::Buggy: return MapGlobeBuggyEye;
+    case MapGlobeVehicleKind::DesertBuggy: return MapGlobeDesertBuggyEye;
+    case MapGlobeVehicleKind::Sherp: break;
+    }
+    return MapGlobeBoarding::DriverEye.eye;
+}
+
 inline MapGlobeVehicleChase mapGlobeVehicleCockpitCamera(
     const aowis::physics::BodyState &state, const MapGlobeVehicleBounds &bounds,
-    double yaw, double pitch, bool motorcycle = false, bool buggy = false)
+    double yaw, double pitch, MapGlobeVehicleKind kind = MapGlobeVehicleKind::Sherp)
 {
     const aowis::physics::Vector origin = mapGlobeVehicleModelOrigin(state, bounds);
-    const aowis::physics::Vector eye = buggy ? MapGlobeBuggyEye : motorcycle ? MapGlobeMotorbikeEye : MapGlobeBoarding::DriverEye.eye;
+    const aowis::physics::Vector eye = mapGlobeVehicleDriverEye(kind);
     const double right = eye.x, up = eye.y, front = eye.z;
     const double y = yaw * std::numbers::pi / 180.0;
     const double p = pitch * std::numbers::pi / 180.0;

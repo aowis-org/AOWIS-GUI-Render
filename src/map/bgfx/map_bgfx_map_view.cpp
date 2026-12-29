@@ -899,15 +899,16 @@ MapGlobeWalkingStep MapBgfxMapView::advanceWalkingPhysics(
     // Reconcile before the fixed physics step, including additions from the
     // spawn HUD since the last frame. Only successfully uploaded assets
     // can provide colliders, so a failed draw does not create invisible walls.
-    if ((this->vehicle_ready || this->motorbike_ready || this->buggy_ready) && this->globe_network_ready)
+    if ((this->vehicle_ready || this->motorbike_ready || this->buggy.ready
+            || this->desert_buggy.ready) && this->globe_network_ready)
         this->terrain_physics.syncVehicleColliders(this->globe_surface->preparation(),
             std::span(this->vehicles.constData(), std::size_t(this->vehicles.size())),
             this->vehicle_ready ? this->vehicle_bounds : std::nullopt, *this->map_model->globeEyePose(),
             this->vehicle_gpu.wheelRig() ? &this->vehicle_gpu.wheelRig()->collisionShape : nullptr,
             this->motorbike_ready ? this->motorbike_bounds : std::nullopt,
             this->motorbike_gpu.wheelRig() ? &this->motorbike_gpu.wheelRig()->collisionShape : nullptr,
-            this->buggy_ready ? this->buggy_bounds : std::nullopt,
-            this->buggy_gpu.wheelRig() ? &this->buggy_gpu.wheelRig()->collisionShape : nullptr);
+            this->buggy.ready ? this->buggy.bounds : std::nullopt, this->buggy.collisionShape(),
+            this->desert_buggy.ready ? this->desert_buggy.bounds : std::nullopt, this->desert_buggy.collisionShape());
     else
         this->terrain_physics.clearVehicleColliders();
     const bool previous_cockpit = walking.cockpitCamera();
@@ -930,6 +931,7 @@ MapGlobeWalkingStep MapBgfxMapView::advanceWalkingPhysics(
             }
     const MapGlobeWalkingStep step = this->terrain_physics.advanceWalking(this->globe_surface->preparation(),
         walking, right, forward, seconds, running);
+    this->hud.setChaseCamera(walking.chaseCamera());
     const std::optional<MapGlobeBoarding::Sample> boarding = this->terrain_physics.boardingSample();
     const double now = double(this->hud_clock.elapsed())/1000.0;
     for (MapGlobeVehiclePlacement &vehicle : this->vehicles)
@@ -1248,14 +1250,8 @@ void MapBgfxMapView::releaseGpuResources()
     this->motorbike_rider_bounds.reset();
     this->motorbike_rider_attempted = false;
     this->motorbike_rider_ready = false;
-    this->buggy_gpu.clear();
-    this->buggy_bounds.reset();
-    this->buggy_upload_attempted = false;
-    this->buggy_ready = false;
-    this->buggy_driver_gpu.clear();
-    this->buggy_driver_bounds.reset();
-    this->buggy_driver_attempted = false;
-    this->buggy_driver_ready = false;
+    this->buggy.clear();
+    this->desert_buggy.clear();
     this->globe_network.release();
     this->globe_network_ready = false;
     this->globe_surface->release();
@@ -2399,82 +2395,85 @@ void MapBgfxMapView::renderGlobe(const QSizeF &logical, bool camera_moving)
             }
         }
     }
-    if (this->globe_network_ready && std::any_of(this->vehicles.cbegin(),this->vehicles.cend(),
-        [](const MapGlobeVehiclePlacement &p) {return p.kind==MapGlobeVehicleKind::Buggy;}))
+    for (BuggyModel *const model : {&this->buggy, &this->desert_buggy})
     {
-        if (!this->buggy_upload_attempted)
+        if (this->globe_network_ready && std::any_of(this->vehicles.cbegin(),this->vehicles.cend(),
+            [model](const MapGlobeVehiclePlacement &p) {return p.kind==model->kind;}))
         {
-            this->buggy_upload_attempted = true;
-            MapGlobeVehicleAsset asset;
-            QString error;
-            if (!mapGlobeLoadVehicleAsset(QStringLiteral(":/vehicles/buggy.glb"), asset, error))
-                qWarning() << "Buggy asset loading failed:" << error;
-            else
+            if (!model->upload_attempted)
             {
-                this->buggy_bounds = mapGlobeVehicleBounds(asset);
-                this->buggy_ready = this->buggy_bounds
-                    && mapGlobeVehicleHalfExtent(*this->buggy_bounds)
-                    && this->buggy_gpu.upload(asset, false, false, true)
-                    && this->buggy_gpu.wheelRig().has_value();
-                if (!this->buggy_ready)
-                    qWarning() << "Buggy bounds, four-wheel rig or GPU upload failed";
-            }
-        }
-        if (this->buggy_ready)
-        {
-            vehicle_resources = this->globe_network.vehicleDrawResources();
-            for (const MapGlobeVehiclePlacement &buggy : this->vehicles)
-            {
-                if (buggy.kind!=MapGlobeVehicleKind::Buggy) continue;
-                GeoWgs84Ellipsoid::EcefPositionD origin;
-                QMatrix4x4 basis;
-                if (buggy.physical_state)
-                {
-                    const aowis::physics::BodyState &state = *buggy.physical_state;
-                    const aowis::physics::Vector model_origin = mapGlobeVehicleModelOrigin(state,*this->buggy_bounds);
-                    origin = {model_origin.x,model_origin.y,model_origin.z};
-                    basis.setColumn(0,QVector4D(state.axisX.x,state.axisX.y,state.axisX.z,0));
-                    basis.setColumn(1,QVector4D(-state.axisZ.x,-state.axisZ.y,-state.axisZ.z,0));
-                    basis.setColumn(2,QVector4D(state.axisY.x,state.axisY.y,state.axisY.z,0));
-                }
+                model->upload_attempted = true;
+                MapGlobeVehicleAsset asset;
+                QString error;
+                if (!mapGlobeLoadVehicleAsset(model->asset_path, asset, error))
+                    qWarning() << "Buggy asset loading failed:" << model->asset_path << error;
                 else
                 {
-                    origin = GeoWgs84Ellipsoid::geodeticToEcefD(buggy.longitude,buggy.latitude,buggy.height);
-                    const GeoWgs84Ellipsoid::LocalFrame frame = GeoWgs84Ellipsoid::localFrameAtGeodetic(buggy.longitude,buggy.latitude,buggy.height);
-                    basis.setColumn(0,QVector4D(frame.east,0));
-                    basis.setColumn(1,QVector4D(frame.north,0));
-                    basis.setColumn(2,QVector4D(frame.up,0));
-                    basis.rotate(-float(buggy.heading),0,0,1);
+                    model->bounds = mapGlobeVehicleBounds(asset);
+                    model->ready = model->bounds
+                        && mapGlobeVehicleHalfExtent(*model->bounds)
+                        && model->gpu.upload(asset, false, false, true)
+                        && model->gpu.wheelRig().has_value();
+                    if (!model->ready)
+                        qWarning() << "Buggy bounds, four-wheel rig or GPU upload failed:" << model->asset_path;
                 }
-                double lon=buggy.longitude,lat=buggy.latitude;
-                GeoWgs84Ellipsoid::ecefToGeodetic(origin,&lon,&lat);
-                const GeoWgs84Ellipsoid::LocalFrame frame = GeoWgs84Ellipsoid::localFrameAtGeodetic(lon,lat,0);
-                const QVector3D enu = mapBgfxHillshadeLightEnu();
-                const QVector3D lightEcef = frame.east * enu.x() + frame.north * enu.y() + frame.up * enu.z();
-                vehicle_poses.push_back({origin,basis,lightEcef,frame.up,
-                    buggy.wheel_states ? &*buggy.wheel_states : nullptr,{},
-                    &this->buggy_gpu,&*this->buggy_bounds});
-                // Driver shares the simulated chassis transform.
-                // Do not submit the dummy in FPS or the emergency seat fallback.
-                if (buggy.id != this->terrain_physics.occupiedVehicleId()
-                    || !this->terrain_physics.buggyDriverVisible()) continue;
-                if (!this->buggy_driver_attempted)
+            }
+            if (model->ready)
+            {
+                vehicle_resources = this->globe_network.vehicleDrawResources();
+                for (const MapGlobeVehiclePlacement &buggy : this->vehicles)
                 {
-                    this->buggy_driver_attempted = true;
-                    MapGlobeVehicleAsset rider;
-                    QString error;
-                    if (mapGlobeLoadVehicleAsset(QStringLiteral(":/vehicles/buggy-driver.glb"),rider,error))
+                    if (buggy.kind!=model->kind) continue;
+                    GeoWgs84Ellipsoid::EcefPositionD origin;
+                    QMatrix4x4 basis;
+                    if (buggy.physical_state)
                     {
-                        this->buggy_driver_bounds = mapGlobeVehicleBounds(rider);
-                        this->buggy_driver_ready = this->buggy_driver_bounds
-                            && this->buggy_driver_gpu.upload(rider,false);
+                        const aowis::physics::BodyState &state = *buggy.physical_state;
+                        const aowis::physics::Vector model_origin = mapGlobeVehicleModelOrigin(state,*model->bounds);
+                        origin = {model_origin.x,model_origin.y,model_origin.z};
+                        basis.setColumn(0,QVector4D(state.axisX.x,state.axisX.y,state.axisX.z,0));
+                        basis.setColumn(1,QVector4D(-state.axisZ.x,-state.axisZ.y,-state.axisZ.z,0));
+                        basis.setColumn(2,QVector4D(state.axisY.x,state.axisY.y,state.axisY.z,0));
                     }
-                    if (!this->buggy_driver_ready)
-                        qWarning() << "Buggy driver model failed:" << error;
+                    else
+                    {
+                        origin = GeoWgs84Ellipsoid::geodeticToEcefD(buggy.longitude,buggy.latitude,buggy.height);
+                        const GeoWgs84Ellipsoid::LocalFrame frame = GeoWgs84Ellipsoid::localFrameAtGeodetic(buggy.longitude,buggy.latitude,buggy.height);
+                        basis.setColumn(0,QVector4D(frame.east,0));
+                        basis.setColumn(1,QVector4D(frame.north,0));
+                        basis.setColumn(2,QVector4D(frame.up,0));
+                        basis.rotate(-float(buggy.heading),0,0,1);
+                    }
+                    double lon=buggy.longitude,lat=buggy.latitude;
+                    GeoWgs84Ellipsoid::ecefToGeodetic(origin,&lon,&lat);
+                    const GeoWgs84Ellipsoid::LocalFrame frame = GeoWgs84Ellipsoid::localFrameAtGeodetic(lon,lat,0);
+                    const QVector3D enu = mapBgfxHillshadeLightEnu();
+                    const QVector3D lightEcef = frame.east * enu.x() + frame.north * enu.y() + frame.up * enu.z();
+                    vehicle_poses.push_back({origin,basis,lightEcef,frame.up,
+                        buggy.wheel_states ? &*buggy.wheel_states : nullptr,{},
+                        &model->gpu,&*model->bounds});
+                    // Driver shares the simulated chassis transform.
+                    // Do not submit the dummy in FPS or the emergency seat fallback.
+                    if (buggy.id != this->terrain_physics.occupiedVehicleId()
+                        || !this->terrain_physics.buggyDriverVisible()) continue;
+                    if (!model->driver_attempted)
+                    {
+                        model->driver_attempted = true;
+                        MapGlobeVehicleAsset rider;
+                        QString error;
+                        if (mapGlobeLoadVehicleAsset(model->driver_path,rider,error))
+                        {
+                            model->driver_bounds = mapGlobeVehicleBounds(rider);
+                            model->driver_ready = model->driver_bounds
+                                && model->driver_gpu.upload(rider,false);
+                        }
+                        if (!model->driver_ready)
+                            qWarning() << "Buggy driver model failed:" << model->driver_path << error;
+                    }
+                    if (model->driver_ready)
+                        vehicle_poses.push_back({origin,basis,lightEcef,frame.up,nullptr,{},
+                            &model->driver_gpu,&*model->driver_bounds});
                 }
-                if (this->buggy_driver_ready)
-                    vehicle_poses.push_back({origin,basis,lightEcef,frame.up,nullptr,{},
-                        &this->buggy_driver_gpu,&*this->buggy_driver_bounds});
             }
         }
     }
@@ -4971,6 +4970,18 @@ bool MapBgfxMapView::spawnSherpAhead(double distance_m)
     return spawnVehicleAhead(MapGlobeVehicleKind::Sherp, distance_m);
 }
 
+void MapBgfxMapView::BuggyModel::clear()
+{
+    this->gpu.clear();
+    this->bounds.reset();
+    this->upload_attempted = false;
+    this->ready = false;
+    this->driver_gpu.clear();
+    this->driver_bounds.reset();
+    this->driver_attempted = false;
+    this->driver_ready = false;
+}
+
 bool MapBgfxMapView::spawnVehicleAhead(MapGlobeVehicleKind kind, double distance_m)
 {
     if (!this->map_model || this->map_model->viewMode() != MapViewMode::Globe
@@ -4997,10 +5008,11 @@ bool MapBgfxMapView::spawnVehicleAhead(MapGlobeVehicleKind kind, double distance
     if (kind == MapGlobeVehicleKind::Sherp)
         return addSherpVehicle(coordinate.longitude_deg, coordinate.latitude_deg,
                                height_m, spawn->heading_deg);
-    const bool buggy = kind == MapGlobeVehicleKind::Buggy;
-    if ((!buggy && kind != MapGlobeVehicleKind::Motorbike)
-        || !QFile::exists(buggy ? QStringLiteral(":/vehicles/buggy.glb") : QStringLiteral(":/vehicles/motorbike.glb"))
-        || (buggy ? (this->buggy_upload_attempted && !this->buggy_ready)
+    const BuggyModel *const buggy_model = kind == MapGlobeVehicleKind::Buggy ? &this->buggy
+        : kind == MapGlobeVehicleKind::DesertBuggy ? &this->desert_buggy : nullptr;
+    if ((!buggy_model && kind != MapGlobeVehicleKind::Motorbike)
+        || !QFile::exists(buggy_model ? buggy_model->asset_path : QStringLiteral(":/vehicles/motorbike.glb"))
+        || (buggy_model ? (buggy_model->upload_attempted && !buggy_model->ready)
                   : (this->motorbike_upload_attempted && !this->motorbike_ready))
         || !std::isfinite(height_m))
         return false;
@@ -5047,10 +5059,11 @@ bool MapBgfxMapView::toggleVehicleDriving(MapGlobeWalking &walking)
     const std::span<const MapGlobeVehiclePlacement> placements(this->vehicles.constData(),std::size_t(this->vehicles.size()));
     const bool bikeOccupied = this->terrain_physics.occupiedMotorbike();
     const bool buggyOccupied = this->terrain_physics.occupiedBuggy();
-    if (ready && this->buggy_ready && this->buggy_bounds
-        && (buggyOccupied || !this->terrain_physics.drivingVehicle()))
-        changed = this->terrain_physics.toggleSideEntryDriving(this->globe_surface->preparation(),
-            walking,*this->buggy_bounds,placements,MapGlobeVehicleKind::Buggy);
+    for (const BuggyModel *const model : {&this->buggy, &this->desert_buggy})
+        if (!changed && ready && model->ready && model->bounds
+            && (!this->terrain_physics.drivingVehicle() || this->terrain_physics.occupiedKind() == model->kind))
+            changed = this->terrain_physics.toggleSideEntryDriving(this->globe_surface->preparation(),
+                walking,*model->bounds,placements,model->kind);
     if (!changed && !buggyOccupied && ready && this->motorbike_ready && this->motorbike_bounds
         && (bikeOccupied || !this->terrain_physics.drivingVehicle()))
         changed = this->terrain_physics.toggleMotorbikeDriving(this->globe_surface->preparation(),

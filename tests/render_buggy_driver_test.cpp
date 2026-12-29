@@ -29,7 +29,14 @@ int main()
     CHECK(!driver.parked() && controls.throttle == 0 && controls.hold == 0);
     controls = driver.advance({},.1,1);
     CHECK(driver.parked() && controls.hold == 1 && controls.brake == 1);
+    // Handbrake: rear wheels only, never against the engine.
+    controls = driver.advance({1,0,false,true},10,.1);
+    CHECK(controls.hold == 1 && controls.throttle == 0 && controls.brake == 0);
+    // Left while still rolling: the brakes stay on until it is driven again.
     driver.park();
-    CHECK(driver.parked());
+    controls = driver.advance({},10,.1);
+    CHECK(driver.parked() && controls.brake == 1 && controls.hold == 1);
+    controls = driver.advance({1,0},10,.1);
+    CHECK(!driver.parked() && controls.hold == 0 && controls.throttle > 0);
     return EXIT_SUCCESS;
 }

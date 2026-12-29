@@ -222,11 +222,13 @@ void MapBgfxHud::setFont(const QFont &font)
     }
 }
 
-void MapBgfxHud::setVehicleMenuImages(const QImage &sherp, const QImage &motorbike, const QImage &buggy)
+void MapBgfxHud::setVehicleMenuImages(const QImage &sherp, const QImage &motorbike, const QImage &buggy,
+                                     const QImage &desert_buggy)
 {
     this->sherp_menu_image = sherp;
     this->motorbike_menu_image = motorbike;
     this->buggy_menu_image = buggy;
+    this->desert_buggy_menu_image = desert_buggy;
 }
 
 void MapBgfxHud::setVehicleMenu(bool open, bool failed)
@@ -603,7 +605,8 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
     const double ratio = cache->devicePixelRatio();
 
     // Crosshair (MapRenderHudWidget: :/icon/crosshair.png, 60x60 keep aspect).
-    if (!this->crosshair_image.isNull() && !this->vehicle_menu_open)
+    if (!this->crosshair_image.isNull() && !this->vehicle_menu_open
+        && !(this->driving_active && this->chase_camera))
     {
         QSizeF size = QSizeF(this->crosshair_image.size());
         size.scale(CrosshairExtentPx, CrosshairExtentPx, Qt::KeepAspectRatio);
@@ -663,15 +666,15 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
         else if (this->driving_active && this->motorcycle_active)
             detail = this->vehicle_interaction_failed
                 ? tr("Dismount unavailable — stop and clear space on either side")
-                : tr("%1: ride · Forward: throttle · Backward: brake, then walk back · Shift: faster").arg(keys);
+                : tr("%1: ride · Forward: throttle · Backward: brake, then walk back · Shift: faster · Space: handbrake").arg(keys);
         else if (this->driving_active && this->buggy_active)
             detail = this->vehicle_interaction_failed
                 ? tr("Exit unavailable — stop and clear space on either side")
-                : tr("%1: drive · Shift: faster · Mouse: look · Release keys: coast").arg(keys);
+                : tr("%1: drive · Shift: faster · Space: handbrake · Mouse: look · Release keys: coast").arg(keys);
         else if (this->driving_active)
             detail = this->vehicle_interaction_failed
                 ? tr("Exit unavailable — clear space at the front or rear and try Enter")
-                : tr("%1: drive · Shift: faster · Mouse: look · Release keys: coast").arg(keys);
+                : tr("%1: drive · Shift: faster · Space: handbrake · Mouse: look · Release keys: coast").arg(keys);
         else if (this->vehicle_menu_open)
             detail = this->vehicle_entrance_preview_failed
                 ? tr("Entrance test unavailable — approach a stopped SHERP · Tab / Esc: close")
@@ -682,10 +685,11 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
             detail = tr("Cannot board or exit — stop and approach a SHERP entrance or the side of a motorbike or buggy");
         const bool menu = this->vehicle_menu_open && !this->driving_active && !this->boarding_stage;
         const double gap = 8.0;
-        // Limit texture-atlas cost on high-DPI displays. All three cards use
+        constexpr int card_count = 4;
+        // Limit texture-atlas cost on high-DPI displays. All cards use
         // the same 6:5 frame, with source image aspect ratios preserved.
         const double max_card_width = std::min({240.0, 400.0 / std::max(1.0, ratio),
-            (viewport_width - 2.0 * MarginPx - 2.0 * FramePaddingPx - 2.0 * gap) / 3.0,
+            (viewport_width - 2.0 * MarginPx - 2.0 * FramePaddingPx - (card_count - 1.0) * gap) / card_count,
             (viewport_height - 105.0) * 1.2});
         const double card_width = menu ? std::max(0.0, std::floor(max_card_width)) : 0.0;
         const double image_height = std::floor(card_width * 5.0 / 6.0);
@@ -698,7 +702,7 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
         const QSizeF title_size = cache->measure(visible_title, this->bold_font);
         const QSizeF detail_size = cache->measure(visible_detail, this->font);
         const double width = std::ceil(std::max({title_size.width(), detail_size.width(),
-            cards_visible ? 3.0 * card_width + 2.0 * gap : 0.0}) + 2.0 * FramePaddingPx);
+            cards_visible ? card_count * card_width + (card_count - 1.0) * gap : 0.0}) + 2.0 * FramePaddingPx);
         const double header_height = std::ceil(title_size.height() + detail_size.height() + 2.0 * FramePaddingPx + 3.0);
         const double height = header_height + (cards_visible ? card_height + gap : 0.0);
         const MapBgfxHudRect panel{std::floor((viewport_width - width) * 0.5), MarginPx, width, height};
@@ -712,15 +716,18 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
             this->blocking_panels.append(panel);
         if (cards_visible)
         {
-            const double x0 = panel.x + (width - 3.0 * card_width - 2.0 * gap) * 0.5;
+            const double x0 = panel.x + (width - card_count * card_width - (card_count - 1.0) * gap) * 0.5;
             const double y = panel.y + header_height;
-            const QString labels[] = {tr("SHERP"), tr("Motorbike"), tr("Buggy")};
-            const QString keys[] = {QStringLiteral("vehicle-sherp"), QStringLiteral("vehicle-motorbike"), QStringLiteral("vehicle-buggy")};
-            const QImage *const images[] = {&this->sherp_menu_image, &this->motorbike_menu_image, &this->buggy_menu_image};
-            const MapGlobeVehicleKind kinds[] = {MapGlobeVehicleKind::Sherp, MapGlobeVehicleKind::Motorbike, MapGlobeVehicleKind::Buggy};
-            for (int i = 0; i < 3; ++i)
+            const QString labels[card_count] = {tr("SHERP"), tr("Motorbike"), tr("Buggy"), tr("Desert buggy")};
+            const QString keys[card_count] = {QStringLiteral("vehicle-sherp"), QStringLiteral("vehicle-motorbike"),
+                QStringLiteral("vehicle-buggy"), QStringLiteral("vehicle-desert-buggy")};
+            const QImage *const images[card_count] = {&this->sherp_menu_image, &this->motorbike_menu_image,
+                &this->buggy_menu_image, &this->desert_buggy_menu_image};
+            const MapGlobeVehicleKind kinds[card_count] = {MapGlobeVehicleKind::Sherp, MapGlobeVehicleKind::Motorbike,
+                MapGlobeVehicleKind::Buggy, MapGlobeVehicleKind::DesertBuggy};
+            for (int i = 0; i < card_count; ++i)
             {
-                const int column = this->right_to_left ? 2 - i : i;
+                const int column = this->right_to_left ? card_count - 1 - i : i;
                 const MapBgfxHudRect card{x0 + column * (card_width + gap), y, card_width, card_height};
                 const Target target{Element::VehicleSpawn, -1, static_cast<int>(kinds[i])};
                 const bool hovered = this->hovered == target;

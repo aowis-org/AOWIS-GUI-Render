@@ -277,7 +277,8 @@ public:
     void setScaleProvider(ScaleProvider provider) { this->scale_provider = std::move(provider); }
     void setImages(const QImage &crosshair, const QImage &fullscreen, const QImage &fullscreen_exit,
                    const QImage &zoom_in, const QImage &zoom_out);
-    void setVehicleMenuImages(const QImage &sherp, const QImage &motorbike, const QImage &buggy = {});
+    void setVehicleMenuImages(const QImage &sherp, const QImage &motorbike, const QImage &buggy = {},
+                              const QImage &desert_buggy = {});
     bool vehicleMenuOpen() const { return this->vehicle_menu_open; }
     void setGps(bool valid, double longitude_deg, double latitude_deg);
     void setDownloadActivity(int tiles_active, int tiles_queued,
@@ -295,6 +296,8 @@ public:
             this->vehicle_interaction_failed = false;
     }
     void setDrivingActive(bool active, bool motorcycle = false, bool buggy = false) { this->driving_active = active; this->motorcycle_active = motorcycle; this->buggy_active = buggy; }
+    // The chase camera looks at the vehicle: nothing to aim at, no crosshair.
+    void setChaseCamera(bool active) { this->chase_camera = active; }
     void setBoardingStage(std::optional<MapGlobeBoarding::Stage> stage) { this->boarding_stage = stage; }
     void setVehicleInteractionFailed(bool failed) { this->vehicle_interaction_failed = failed; }
     // Globe controls and their state (call per frame while the globe is
@@ -619,6 +622,7 @@ private:
     QImage sherp_menu_image;
     QImage motorbike_menu_image;
     QImage buggy_menu_image;
+    QImage desert_buggy_menu_image;
     bool gps_valid = false;
     double gps_longitude_deg = 0.0;
     double gps_latitude_deg = 0.0;
@@ -638,6 +642,7 @@ private:
     bool vehicle_entrance_preview_failed = false;
     bool walking_active = false;
     bool driving_active = false;
+    bool chase_camera = false;
     bool motorcycle_active = false;
     bool buggy_active = false;
     std::optional<MapGlobeBoarding::Stage> boarding_stage;

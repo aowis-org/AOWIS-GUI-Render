@@ -42,7 +42,9 @@ public:
         const std::optional<MapGlobeVehicleBounds> &motorbikeBounds = {},
         const aowis::physics::VehicleCollisionShape *motorbikeShape = nullptr,
         const std::optional<MapGlobeVehicleBounds> &buggyBounds = {},
-        const aowis::physics::VehicleCollisionShape *buggyShape = nullptr);
+        const aowis::physics::VehicleCollisionShape *buggyShape = nullptr,
+        const std::optional<MapGlobeVehicleBounds> &desertBuggyBounds = {},
+        const aowis::physics::VehicleCollisionShape *desertBuggyShape = nullptr);
     // Publish the full ECEF pose, velocities and wheel state after a physics
     // tick, before the world can be destroyed/rebased. True means a visible
     // chassis or wheel pose changed.
@@ -66,7 +68,9 @@ public:
         const MapGlobeVehicleBounds &bounds, std::span<const MapGlobeVehiclePlacement> placements,
         MapGlobeVehicleKind kind);
     bool occupiedMotorbike() const { return drivingVehicle() && this->occupied_kind == MapGlobeVehicleKind::Motorbike; }
-    bool occupiedBuggy() const { return drivingVehicle() && this->occupied_kind == MapGlobeVehicleKind::Buggy; }
+    // Either buggy; occupiedKind() tells which.
+    bool occupiedBuggy() const { return drivingVehicle() && mapGlobeVehicleIsBuggy(this->occupied_kind); }
+    MapGlobeVehicleKind occupiedKind() const { return this->occupied_kind; }
     bool motorbikeRiderVisible() const { return occupiedMotorbike() && this->rider_visible; }
     bool buggyDriverVisible() const { return occupiedBuggy() && this->rider_visible; }
     void hideMotorbikeRider() { this->rider_visible = false; }

@@ -576,7 +576,7 @@ int main()
     CHECK(physics.advanceWalking(surface,rider,0,0,1.0/60,false)!=Step::Waiting);
     physics.reset();
 
-    // All three types coexist. Board the buggy from the open driver's side,
+    // All types coexist. Board each buggy from the open driver's side,
     // verify its own cockpit and chase visibility, then reserve a clear landing.
     const MapGlobeVehicleBounds buggyBounds{{-1.149,-.003,-1.971},{1.149,2.141,2.030}};
     aowis::physics::VehicleCollisionShape buggy;
@@ -589,36 +589,50 @@ int main()
     double other_lon=lon,other_lat=lat;
     CHECK(GeoWgs84Ellipsoid::offsetGeodetic(lon,lat,-1.28,-.12,&side_lon,&side_lat));
     CHECK(GeoWgs84Ellipsoid::offsetGeodetic(lon,lat,-9.0,0,&other_lon,&other_lat));
-    MapGlobeWalking carDriver(side_lon,side_lat,.05,90);
-    eye = carDriver.eyePose();
-    model.setCenter(lon,lat);
-    model.setGlobeEyePose(eye);
-    CHECK(surface.prepareVisibleWindow(viewport));
-    CHECK(settle() && physics.coverageReady());
-    vehicles = {{30,lon,lat,0,0},{31,car_lon,car_lat,0,0},{32,other_lon,other_lat,0,0}};
-    vehicles[0].kind = MapGlobeVehicleKind::Buggy;
-    vehicles[2].kind = MapGlobeVehicleKind::Motorbike;
-    physics.syncVehicleColliders(surface,vehicles,bounds,eye,nullptr,bikeBounds,&motorcycle,buggyBounds,&buggy);
-    CHECK(physics.vehicleColliderCount()==3);
-    for (int i=0;i<240;++i)
+    const MapGlobeVehicleBounds desertBounds{{-1.059,-.005,-2.145},{1.059,2.001,1.983}};
+    aowis::physics::VehicleCollisionShape desert;
+    desert.buggy = true;
+    desert.chassisCenter = {0,-.298,.069};
+    desert.chassisHalfExtent = {.61,.34,1.15};
+    desert.wheels = {{{{-.90,-.618,-1.441},.385,.124},{{.90,-.618,-1.441},.385,.124},
+        {{-.90,-.578,1.279},.425,.159},{{.90,-.578,1.279},.425,.159}}};
+    desert.characterBoxes = {{{0,.852,.074},{.53,.05,.36},0}};
+    for (const MapGlobeVehicleKind kind : {MapGlobeVehicleKind::Buggy,MapGlobeVehicleKind::DesertBuggy})
     {
+        const MapGlobeVehicleBounds &kindBounds = kind==MapGlobeVehicleKind::Buggy ? buggyBounds : desertBounds;
+        MapGlobeWalking carDriver(side_lon,side_lat,.05,90);
+        eye = carDriver.eyePose();
+        model.setCenter(lon,lat);
+        model.setGlobeEyePose(eye);
+        // The second round finds the window unchanged.
+        CHECK(surface.prepareVisibleWindow(viewport) || kind==MapGlobeVehicleKind::DesertBuggy);
+        CHECK(settle() && physics.coverageReady());
+        vehicles = {{30,lon,lat,0,0},{31,car_lon,car_lat,0,0},{32,other_lon,other_lat,0,0}};
+        vehicles[0].kind = kind;
+        vehicles[2].kind = MapGlobeVehicleKind::Motorbike;
+        physics.syncVehicleColliders(surface,vehicles,bounds,eye,nullptr,bikeBounds,&motorcycle,buggyBounds,&buggy,
+            desertBounds,&desert);
+        CHECK(physics.vehicleColliderCount()==3);
+        for (int i=0;i<240;++i)
+        {
+            CHECK(physics.advanceWalking(surface,carDriver,0,0,1.0/60,false)!=Step::Waiting);
+            physics.captureVehicleStates(vehicles);
+        }
+        CHECK(vehicles[0].wheel_states);
+        for (const auto &wheel : *vehicles[0].wheel_states) CHECK(wheel.grounded);
+        CHECK(physics.toggleSideEntryDriving(surface,carDriver,kindBounds,vehicles,kind));
+        CHECK(carDriver.cockpitCamera() && physics.occupiedBuggy() && physics.occupiedKind()==kind && physics.occupiedVehicleId()==30
+            && !physics.occupiedMotorbike() && !physics.buggyDriverVisible());
+        carDriver.toggleDrivingCamera();
         CHECK(physics.advanceWalking(surface,carDriver,0,0,1.0/60,false)!=Step::Waiting);
-        physics.captureVehicleStates(vehicles);
+        CHECK(!carDriver.cockpitCamera() && physics.buggyDriverVisible());
+        carDriver.toggleDrivingCamera();
+        CHECK(physics.advanceWalking(surface,carDriver,0,0,1.0/60,false)!=Step::Waiting);
+        CHECK(carDriver.cockpitCamera() && !physics.buggyDriverVisible());
+        CHECK(physics.toggleSideEntryDriving(surface,carDriver,kindBounds,vehicles,kind));
+        CHECK(!physics.drivingVehicle() && !carDriver.drivingVehicle());
+        physics.reset();
     }
-    CHECK(vehicles[0].wheel_states);
-    for (const auto &wheel : *vehicles[0].wheel_states) CHECK(wheel.grounded);
-    CHECK(physics.toggleSideEntryDriving(surface,carDriver,buggyBounds,vehicles,MapGlobeVehicleKind::Buggy));
-    CHECK(carDriver.cockpitCamera() && physics.occupiedBuggy() && physics.occupiedVehicleId()==30
-        && !physics.occupiedMotorbike() && !physics.buggyDriverVisible());
-    carDriver.toggleDrivingCamera();
-    CHECK(physics.advanceWalking(surface,carDriver,0,0,1.0/60,false)!=Step::Waiting);
-    CHECK(!carDriver.cockpitCamera() && physics.buggyDriverVisible());
-    carDriver.toggleDrivingCamera();
-    CHECK(physics.advanceWalking(surface,carDriver,0,0,1.0/60,false)!=Step::Waiting);
-    CHECK(carDriver.cockpitCamera() && !physics.buggyDriverVisible());
-    CHECK(physics.toggleSideEntryDriving(surface,carDriver,buggyBounds,vehicles,MapGlobeVehicleKind::Buggy));
-    CHECK(!physics.drivingVehicle() && !carDriver.drivingVehicle());
-    physics.reset();
 
     // A highly magnified, high-latitude view crossing the date line must
     // retain the whole footprint without overlapping ordinary leaves.

@@ -561,9 +561,10 @@ World::Body World::addDynamicVehicleBody(const VehicleCollisionShape &shape, con
             JPH::Ref<JPH::WheelSettingsWV> motorcycleWheel = new JPH::WheelSettingsWV();
             motorcycleWheel->mMaxSteerAngle = i == 0 ? 0.55f : 0.0f;
             motorcycleWheel->mMaxBrakeTorque = i == 0 ? 1000.0f : 280.0f;
-            // Holds a stopped bike on a slope; the service brakes above are
-            // matched to the grip, with most of it at the front.
-            motorcycleWheel->mMaxHandBrakeTorque = 900.0f;
+            // Rear wheel only: holds a stopped bike on a slope together with
+            // the service brakes, and locks that wheel for a skid. The service
+            // brakes above are matched to the grip, most of it at the front.
+            motorcycleWheel->mMaxHandBrakeTorque = i == 0 ? 0.0f : 900.0f;
             motorcycleWheel->mInertia = i == 0 ? 0.85f : 1.2f;
             wheel = motorcycleWheel.GetPtr();
         }

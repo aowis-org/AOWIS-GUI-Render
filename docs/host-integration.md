@@ -375,7 +375,8 @@ pace the handlebar follows the keys directly. Forward accelerates, limiting
 sustained wheelspin; backward brakes (less while leaning) and, held at
 standstill, walks the bike backwards at 1 m/s. Releasing everything slows down
 gently, also downhill, and holds. Without a steering key the rider keeps his
-line. Shift raises the speed governor. A stopped bike can be mounted with Enter
+line. Shift raises the speed governor. The handbrake (see below) locks the
+rear wheel only. A stopped bike can be mounted with Enter
 from either side. Dismount reserves a clear standing position on either side;
 there is no SHERP door animation. Both chassis and tire proxy shapes block
 the walking capsule.
@@ -597,14 +598,17 @@ Use `aowis-render-bgfx-hud` to verify both live translation and RTL hitbox
 placement headlessly. Native/WASM screenshots and Arabic font shaping still
 need end-to-end acceptance on their actual Qt kits.
 
-### Desert expedition buggy
+### Buggies
 
-The walk-mode chooser also offers `MapGlobeVehicleKind::Buggy` (stable
-value 2). The host supplies `:/vehicles/buggy.glb`,
-`:/vehicles/buggy-driver.glb` and `:/vehicles/buggy-preview.png`. The
-model uses the same metre-scale GLB frame as SHERP and the four named
-wheel nodes. A separate buggy rig measures each tire and pivot; it
-uses a low compound rigid chassis with cage and bumper boxes, four
+The walk-mode chooser offers two buggies, `MapGlobeVehicleKind::Buggy`
+(stable value 2) and `DesertBuggy` (3). They share the driver, tuning and
+boarding and differ in their models and collision boxes.
+The host supplies `:/vehicles/buggy.glb`, `:/vehicles/buggy-driver.glb` and
+`:/vehicles/buggy-preview.png`, and the same three with the prefix
+`desert-buggy`. The models use the same metre-scale GLB frame as SHERP and
+the four named wheel nodes. `mapGlobeBuggyWheelRig()` measures each tire and
+pivot and picks the boxes by the axle positions; it uses a low compound rigid
+chassis with cage, nose and rack boxes that leave the sides open, four
 character-only wheel proxies, and Jolt's `WheeledVehicleController`
 with front-wheel steering and rear differential drive. The shared
 physics world still uses the existing SHERP and motorcycle controllers
@@ -619,5 +623,23 @@ the decorative springs and wishbone linkages are static in this
 first integration. As with other vehicles the host uses its configured
 movement keys; forward is throttle, backward brakes before selecting
 reverse, left/right steer and Shift allows a higher governed speed.
+Leaving a rolling buggy keeps its brakes applied until it stands.
+`MapGlobeBuggyEye` and `MapGlobeDesertBuggyEye` are behind the dummies'
+visors and have to follow the driver models (`generate_buggy_driver.py` and
+`EYE` in `desert_buggy_layout.py`, both in the GUI's `tools/vehicle-models`).
 The isolated `aowis-render-buggy-driver` test covers input transitions;
 `aowis-render-physics-buggy` covers the Jolt rig on flat ground.
+
+### Handbrake and crosshair
+
+`MapGlobeWalking::setHandbrake()` pulls the handbrake of the occupied
+vehicle; the host calls it before each `advanceWalking()` step with the state
+of its key (Space in the GUI) and releases it on focus loss. It has no effect
+on foot. The throttle closes while it is pulled. Buggy and motorcycle brake
+their rear wheels only, so the buggy can swing its tail around; the SHERP has
+no separate handbrake and applies the brakes of both sides.
+`aowis-render-physics-handbrake` checks all vehicles.
+
+The HUD hides the centre crosshair in the chase camera
+(`MapBgfxHud::setChaseCamera()`), because there it only covers the vehicle.
+It stays in the driver's view, on foot and in the other modes.

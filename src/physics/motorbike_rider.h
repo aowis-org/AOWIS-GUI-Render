@@ -36,7 +36,7 @@ struct MotorbikeControls {
     double throttle = 0.0;     // 0 .. 1
     double steerAngle = 0.0;   // handlebar, radians, right positive
     double brake = 1.0;        // 0 .. 1, both wheels
-    double hold = 1.0;         // 0 .. 1, additional parking brake
+    double hold = 1.0;         // 0 .. 1, parking brake on the rear wheel
     double leanAccel = 0.0;    // wanted lean acceleration about the tires
     double pushForwards = 0.0; // walking speed wanted from the rider's feet
     bool pushing = false;
@@ -124,6 +124,13 @@ public:
                 brake = 1.0;
                 controls.hold = 1.0;
             }
+        }
+        if (input.handbrake) {
+            // Rear wheel only. It skids, while the front one keeps steering.
+            throttle = 0.0;
+            this->throttle_grip = 0.0;
+            controls.hold = 1.0;
+            controls.pushing = false;
         }
         // Leaned tires already need grip for cornering. There is no anti-lock
         // logic: the brakes are matched to the grip, and Jolt stops a slowly

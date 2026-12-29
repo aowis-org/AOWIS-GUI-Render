@@ -4,18 +4,10 @@
 #include <iostream>
 using namespace aowis::physics;
 #define CHECK(x) do { if (!(x)) { std::cerr << "Buggy physics failed at " << __LINE__ << ": " << #x << '\n'; return EXIT_FAILURE; } } while(false)
-int main()
+static int drive(const VehicleCollisionShape &buggy)
 {
     World world;
     CHECK(world.addBox({0,-1,0},{250,1,250},false));
-    VehicleCollisionShape buggy;
-    buggy.buggy = true;
-    buggy.chassisCenter = {0,-.25,0};
-    buggy.chassisHalfExtent = {.61,.46,1.48};
-    buggy.wheels = {{{{-.915,-.636,-1.27},.438,.145},{{.915,-.636,-1.27},.438,.145},
-        {{-.970,-.616,1.33},.458,.164},{{.970,-.616,1.33},.458,.164}}};
-    buggy.characterBoxes = {{{0,.78,.32},{.64,.08,.54},0},
-        {{0,-.45,-1.82},{.49,.12,.17},0}};
     BodyState initial;
     initial.center = {0,1.15,0};
     const auto car = world.addDynamicVehicleBody(buggy,initial,900);
@@ -39,5 +31,29 @@ int main()
     for (int i=0;i<240;++i) CHECK(world.advance(1.0/60));
     CHECK(world.bodyState(car,body) && std::hypot(body.linearVelocity.x,body.linearVelocity.z)<.5);
     CHECK(world.remove(car));
+    return EXIT_SUCCESS;
+}
+
+int main()
+{
+    VehicleCollisionShape buggy;
+    buggy.buggy = true;
+    buggy.chassisCenter = {0,-.25,0};
+    buggy.chassisHalfExtent = {.61,.46,1.48};
+    buggy.wheels = {{{{-.915,-.636,-1.27},.438,.145},{{.915,-.636,-1.27},.438,.145},
+        {{-.970,-.616,1.33},.458,.164},{{.970,-.616,1.33},.458,.164}}};
+    buggy.characterBoxes = {{{0,.78,.32},{.64,.08,.54},0},
+        {{0,-.45,-1.82},{.49,.12,.17},0}};
+    CHECK(drive(buggy) == EXIT_SUCCESS);
+
+    VehicleCollisionShape desert;
+    desert.buggy = true;
+    desert.chassisCenter = {0,-.298,.069};
+    desert.chassisHalfExtent = {.61,.34,1.15};
+    desert.wheels = {{{{-.90,-.618,-1.441},.385,.124},{{.90,-.618,-1.441},.385,.124},
+        {{-.90,-.578,1.279},.425,.159},{{.90,-.578,1.279},.425,.159}}};
+    desert.characterBoxes = {{{0,.852,.074},{.53,.05,.36},0},
+        {{0,-.338,-1.981},{.36,.20,.06},0}};
+    CHECK(drive(desert) == EXIT_SUCCESS);
     return EXIT_SUCCESS;
 }

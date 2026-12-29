@@ -93,6 +93,11 @@ public:
         this->chase_clear_seconds = 0.0;
         clearChaseTransition();
     }
+    // Held by the driver; has no effect on foot.
+    void setHandbrake(bool pulled) { this->handbrake_pulled = pulled; }
+    bool handbrake() const { return this->handbrake_pulled && this->driving_vehicle; }
+    // Following the vehicle from outside, not looking out of it.
+    bool chaseCamera() const { return this->driving_vehicle && !this->cockpit_camera && !this->boarding_pose; }
     void requestJump() { if (!this->driving_vehicle && !this->boarding_pose) this->jump_requested = true; }
     bool takeJumpRequest() { const bool requested = this->jump_requested; this->jump_requested = false; return requested; }
     bool drivingVehicle() const { return this->driving_vehicle; }
@@ -106,6 +111,7 @@ private:
     double heading_deg;
     double elevation_deg = 0.0;
     bool jump_requested = false;
+    bool handbrake_pulled = false;
     std::optional<MapGlobeEyePose> boarding_pose;
     bool driving_vehicle = false;
     bool cockpit_camera = false;

@@ -1623,14 +1623,16 @@ void testWalkingHud()
     motorbike.fill(Qt::darkGray);
     QImage buggy(480, 400, QImage::Format_ARGB32);
     buggy.fill(Qt::darkGreen);
-    hud.setVehicleMenuImages(sherp, motorbike, buggy);
+    QImage desert_buggy(480, 400, QImage::Format_ARGB32);
+    desert_buggy.fill(Qt::darkCyan);
+    hud.setVehicleMenuImages(sherp, motorbike, buggy, desert_buggy);
     hud.setVehicleMenu(true, false);
     hud.build(&canvas, &cache, frameInputs(false), palette);
     req(!canvas.overflowed(), "photo vehicle menu fits the draw budget");
 
     const auto findCards = [&](const QSizeF &viewport)
     {
-        std::array<QPointF, 3> cards{QPointF(-1,-1), QPointF(-1,-1), QPointF(-1,-1)};
+        std::array<QPointF, 4> cards{QPointF(-1,-1), QPointF(-1,-1), QPointF(-1,-1), QPointF(-1,-1)};
         for (double y = 0.0; y < viewport.height(); y += 8.0)
         {
             for (double x = 0.0; x < viewport.width(); x += 8.0)
@@ -1640,9 +1642,9 @@ void testWalkingHud()
                 MapBgfxHud::Command command;
                 if (hud.mouseRelease(x,y,&consumed,&command) == MapBgfxHud::Action::SpawnVehicle)
                 {
-                    req(consumed && command.value >= 0 && command.value < 3,
+                    req(consumed && command.value >= 0 && command.value < 4,
                         "vehicle card consumes click and returns a vehicle kind");
-                    if (command.value >= 0 && command.value < 3)
+                    if (command.value >= 0 && command.value < 4)
                         cards[command.value] = QPointF(x,y);
                 }
             }
@@ -1650,8 +1652,9 @@ void testWalkingHud()
         return cards;
     };
     const auto cards = findCards(frameInputs(false).viewport);
-    req(cards[0].x() >= 0.0 && cards[1].x() > cards[0].x() && cards[2].x() > cards[1].x(),
-        "All three vehicles have independent clickable images");
+    req(cards[0].x() >= 0.0 && cards[1].x() > cards[0].x() && cards[2].x() > cards[1].x()
+            && cards[3].x() > cards[2].x(),
+        "All four vehicles have independent clickable images");
     hud.mousePress(cards[0].x(), cards[0].y());
     bool consumed = false;
     req(hud.mouseRelease(cards[1].x(), cards[1].y(), &consumed) == MapBgfxHud::Action::None,
@@ -1666,9 +1669,29 @@ void testWalkingHud()
     rtl.viewport = QSizeF(320, 240);
     hud.build(&canvas, &cache, rtl, palette);
     const auto mirrored = findCards(rtl.viewport);
-    req(mirrored[2].x() >= 0.0 && mirrored[0].x() > mirrored[1].x() && mirrored[1].x() > mirrored[2].x(),
-        "all three cards remain clickable in a compact RTL viewport");
+    req(mirrored[3].x() >= 0.0 && mirrored[2].x() > mirrored[3].x() && mirrored[0].x() > mirrored[1].x() && mirrored[1].x() > mirrored[2].x(),
+        "all four cards remain clickable in a compact RTL viewport");
     hud.setVehicleMenu(false, false);
+    // Crosshair on foot and looking out of a vehicle, not while the chase
+    // camera looks at it. White texels only: the crosshair is untinted.
+    QImage crosshair(60, 60, QImage::Format_ARGB32);
+    crosshair.fill(qRgba(255, 255, 255, 255));
+    hud.setImages(crosshair, {}, {}, {}, {});
+    const auto crosshairShown = [&]()
+    {
+        const MapBgfxHud::FrameInputs centre = frameInputs(false);
+        hud.build(&canvas, &cache, centre, palette);
+        return canvasHasColorNear(canvas, 0xffffffffu, 0.5 * centre.viewport.width() - 30.0,
+                                  0.5 * centre.viewport.height() - 30.0, 0.5);
+    };
+    hud.setChaseCamera(false);
+    req(crosshairShown(), "crosshair while walking");
+    hud.setDrivingActive(true, false, true);
+    req(crosshairShown(), "crosshair in the driver's seat");
+    hud.setChaseCamera(true);
+    req(!crosshairShown(), "no crosshair in the chase camera");
+    hud.setDrivingActive(false);
+    req(crosshairShown(), "crosshair again after getting out");
     hud.setWalkingActive(false);
     hud.build(&canvas, &cache, frameInputs(false), palette);
     req(walk_button_x() > 0.0, "Walk is available again after returning to orbit");

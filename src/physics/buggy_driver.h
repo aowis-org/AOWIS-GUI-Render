@@ -13,11 +13,16 @@ struct BuggyControls {
 class BuggyDriver {
 public:
     bool parked() const { return this->parked_state; }
-    void park() { this->parked_state = true; this->steering = 0; }
+    // Left by its driver, possibly while still rolling: brakes stay on until
+    // somebody drives it again.
+    void park() { this->parked_state = true; this->left_parked = true; this->steering = 0; }
     BuggyControls advance(VehicleDriverInput input, double speed, double seconds) {
         if (!validVehicleDriverInput(input) || !std::isfinite(speed)
             || !std::isfinite(seconds) || seconds <= 0) return {};
-        const double steady = input.turnRight / (1.0 + .032 * speed * speed);
+        if (this->left_parked && vehicleDriverIdle(input)) return {};
+        this->left_parked = false;
+        // Pulling the handbrake to swing the tail round, he turns in harder.
+        const double steady = input.turnRight / (1.0 + (input.handbrake ? .010 : .032) * speed * speed);
         this->steering += std::clamp(steady-this->steering,-3.0*seconds,3.0*seconds);
         BuggyControls out;
         out.steer = static_cast<float>(this->steering);
@@ -37,10 +42,16 @@ public:
                 if (std::abs(speed) > cap+.8) out.brake = .15f;
             }
         }
+        if (input.handbrake) {
+            // Rear wheels only, with the clutch pressed.
+            out.throttle = 0;
+            out.hold = 1;
+        }
         return out;
     }
 private:
     bool parked_state = true;
+    bool left_parked = false;
     double steering = 0;
 };
 }

@@ -208,7 +208,7 @@ bool updateDrivingCamera(const MapGlobeSurfacePreparation &surface,
     const aowis::physics::BodyState &local, const MapGlobeVehicleBounds &bounds,
     MapGlobeWalking &walking, const aowis::physics::World &world,
     aowis::physics::World::Body ignored, double seconds, bool coverage_ready,
-    MapGlobeChaseDiagnostics &diagnostics, bool motorcycle, bool buggy)
+    MapGlobeChaseDiagnostics &diagnostics, MapGlobeVehicleKind kind)
 {
     using Counter = MapRenderDiagnostics::Counter;
     const MapRenderDiagnostics::Scope timing(Counter::GlobeChaseCameraUpdate);
@@ -225,7 +225,7 @@ bool updateDrivingCamera(const MapGlobeSurfacePreparation &surface,
     const aowis::physics::BodyState body = mapGlobeVehicleBodyToLocal(*tangent,ecef);
     std::optional<aowis::physics::Vector> extent = mapGlobeVehicleHalfExtent(bounds);
     if (!extent) return false;
-    if (motorcycle) extent->y = std::max(extent->y,1.05); // include seated rider
+    if (kind == MapGlobeVehicleKind::Motorbike) extent->y = std::max(extent->y,1.05); // include seated rider
     const MapGlobeWalking previous = walking;
     const std::function<bool(const MapGlobeVehicleChase &)> publish = [&](const MapGlobeVehicleChase &pose) {
         diagnostics.published_distance_m = std::hypot(pose.eye.x-body.center.x,
@@ -258,7 +258,7 @@ bool updateDrivingCamera(const MapGlobeSurfacePreparation &surface,
     };
     walking.setChaseDefaultAngle(mapGlobeVehicleChaseDefaultAngle(*extent));
     MapGlobeVehicleChase chase = walking.cockpitCamera()
-        ? mapGlobeVehicleCockpitCamera(body,bounds,walking.drivingYaw(),walking.drivingPitch(),motorcycle,buggy)
+        ? mapGlobeVehicleCockpitCamera(body,bounds,walking.drivingYaw(),walking.drivingPitch(),kind)
         : mapGlobeVehicleChaseCamera(body,*extent,walking.drivingYaw(),walking.drivingPitch(),walking.chaseDistanceScale());
     if (!walking.cockpitCamera())
     {
@@ -430,7 +430,7 @@ bool updateDrivingCamera(const MapGlobeSurfacePreparation &surface,
                 walking.holdChaseEmergency(0.0);
                 // No safe exterior orbit: follow the driver seat temporarily.
                 // Do not toggle the user's selected camera mode.
-                const MapGlobeVehicleChase fallback = mapGlobeVehicleCockpitCamera(body,bounds,0.0,0.0,motorcycle,buggy);
+                const MapGlobeVehicleChase fallback = mapGlobeVehicleCockpitCamera(body,bounds,0.0,0.0,kind);
                 walking.clearChaseTransition();
                 walking.setChaseCorrection(0.0);
                 walking.resolveChaseDistance(0.0, seconds);
@@ -682,7 +682,7 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advanceWalking(
                 const bool resetting = walking.advanceChaseCamera(seconds);
                 const bool moved = updateDrivingCamera(surface, this->impl->frame, body,
                     this->occupied_bounds, walking, this->impl->world, it->second, seconds, false,
-                    this->chase_diagnostics,occupiedMotorbike(),occupiedBuggy());
+                    this->chase_diagnostics,this->occupied_kind);
                 if (this->chase_diagnostics.mode != MapGlobeChaseMode::Waiting)
                     this->rider_visible = !walking.cockpitCamera() && this->chase_diagnostics.mode != MapGlobeChaseMode::SeatFallback;
                 if (moved || resetting)
@@ -696,7 +696,7 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advanceWalking(
     if (this->occupied_vehicle_id != 0)
     {
         const std::unordered_map<std::uint64_t, aowis::physics::World::Body>::iterator it = this->impl->vehicle_bodies.find(this->occupied_vehicle_id);
-        const aowis::physics::VehicleDriverInput input{forward,right,running};
+        const aowis::physics::VehicleDriverInput input{forward,right,running,walking.handbrake()};
         if (it == this->impl->vehicle_bodies.end() || it->second == 0
             || !this->impl->world.setVehicleDriveInput(it->second,input)
             || !this->impl->world.advance(seconds))
@@ -712,7 +712,7 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advanceWalking(
         }
         const bool resetting = walking.advanceChaseCamera(seconds);
         const bool camera_moved = updateDrivingCamera(surface, this->impl->frame,body,this->occupied_bounds,walking,
-                                                       this->impl->world,it->second,seconds,true,this->chase_diagnostics,occupiedMotorbike(),occupiedBuggy());
+                                                       this->impl->world,it->second,seconds,true,this->chase_diagnostics,this->occupied_kind);
         if (this->chase_diagnostics.mode != MapGlobeChaseMode::Waiting)
             this->rider_visible = !walking.cockpitCamera() && this->chase_diagnostics.mode != MapGlobeChaseMode::SeatFallback;
         return camera_moved || resetting ? Step::Moved : Step::Unchanged;
@@ -819,12 +819,14 @@ void MapGlobeTerrainPhysics::syncVehicleColliders(
     const std::optional<MapGlobeVehicleBounds> &motorbikeBounds,
     const aowis::physics::VehicleCollisionShape *motorbikeShape,
     const std::optional<MapGlobeVehicleBounds> &buggyBounds,
-    const aowis::physics::VehicleCollisionShape *buggyShape)
+    const aowis::physics::VehicleCollisionShape *buggyShape,
+    const std::optional<MapGlobeVehicleBounds> &desertBuggyBounds,
+    const aowis::physics::VehicleCollisionShape *desertBuggyShape)
 {
 #ifdef AOWIS_RENDER_HAS_PHYSICS
     if (!this->impl)
         return;
-    if (!eye.ground_walk || vehicles.empty() || (!bounds && !motorbikeBounds && !buggyBounds))
+    if (!eye.ground_walk || vehicles.empty() || (!bounds && !motorbikeBounds && !buggyBounds && !desertBuggyBounds))
     {
         clearVehicleColliders();
         return;
@@ -841,11 +843,14 @@ void MapGlobeTerrainPhysics::syncVehicleColliders(
     for (const MapGlobeVehiclePlacement &vehicle : vehicles)
     {
         const bool bike = vehicle.kind == MapGlobeVehicleKind::Motorbike;
-        const bool buggy = vehicle.kind == MapGlobeVehicleKind::Buggy;
-        const std::optional<MapGlobeVehicleBounds> &assetBounds = buggy ? buggyBounds : bike ? motorbikeBounds : bounds;
+        const bool buggy = mapGlobeVehicleIsBuggy(vehicle.kind);
+        const bool desert = vehicle.kind == MapGlobeVehicleKind::DesertBuggy;
+        const std::optional<MapGlobeVehicleBounds> &assetBounds = desert ? desertBuggyBounds : buggy ? buggyBounds
+            : bike ? motorbikeBounds : bounds;
+        const aowis::physics::VehicleCollisionShape *const kindShape = desert ? desertBuggyShape : buggyShape;
         if (!assetBounds) continue;
         const std::optional<aowis::physics::Vector> extent = mapGlobeVehicleHalfExtent(*assetBounds);
-        const std::optional<aowis::physics::VehicleCollisionShape> shape = buggy ? (buggyShape ? std::optional(*buggyShape) : std::nullopt)
+        const std::optional<aowis::physics::VehicleCollisionShape> shape = buggy ? (kindShape ? std::optional(*kindShape) : std::nullopt)
             : bike ? (motorbikeShape ? std::optional(*motorbikeShape) : std::nullopt)
             : (rigShape ? std::optional(*rigShape) : mapGlobeSherpCollisionShape(*assetBounds));
         if (!extent || !shape || shape->motorcycle != bike || shape->buggy != buggy) continue;
@@ -915,6 +920,8 @@ void MapGlobeTerrainPhysics::syncVehicleColliders(
     (void)motorbikeShape;
     (void)buggyBounds;
     (void)buggyShape;
+    (void)desertBuggyBounds;
+    (void)desertBuggyShape;
 #endif
 }
 
@@ -1261,9 +1268,9 @@ bool MapGlobeTerrainPhysics::toggleSideEntryDriving(const MapGlobeSurfacePrepara
 #ifdef AOWIS_RENDER_HAS_PHYSICS
     using namespace MapGlobeBoarding;
     using aowis::physics::BodyState;
-    const bool buggy = kind == MapGlobeVehicleKind::Buggy;
+    const bool buggy = mapGlobeVehicleIsBuggy(kind);
     if (!buggy && kind != MapGlobeVehicleKind::Motorbike) return false;
-    const Vector seatEye = buggy ? MapGlobeBuggyEye : MapGlobeMotorbikeEye;
+    const Vector seatEye = mapGlobeVehicleDriverEye(kind);
     if (!this->impl || !this->coverage_ready || surface.windowDirty()
         || this->boarding || walking.boardingVehicle() || !mapGlobeVehicleHalfExtent(bounds))
         return false;
