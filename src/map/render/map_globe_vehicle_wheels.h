@@ -27,7 +27,7 @@ inline bool mapGlobeWheelPoseChanged(const aowis::physics::VehicleWheelStates &a
 {
     for (std::size_t i = 0; i < a.size(); ++i)
         if (a[i].suspensionLength != b[i].suspensionLength ||
-            a[i].rotationAngle != b[i].rotationAngle)
+            a[i].rotationAngle != b[i].rotationAngle || a[i].steerAngle != b[i].steerAngle)
             return true;
     return false;
 }

@@ -48,8 +48,14 @@ struct MapGlobeVehicleWheelRig {
     QVector<int> nodeWheel; // -1 for chassis, otherwise wheel slot
     std::array<QVector3D, 4> pivots; // accumulated GLB coordinates
     aowis::physics::VehicleCollisionShape collisionShape;
+    // Bike steering subtree, and lower fork subtree following suspension.
+    QVector<bool> nodeSteering;
+    QVector<bool> nodeFrontSuspension;
+    QVector3D steeringPivot;
+    QVector3D steeringAxis;
 };
 std::optional<MapGlobeVehicleWheelRig> mapGlobeVehicleWheelRig(const MapGlobeVehicleAsset &asset);
+std::optional<MapGlobeVehicleWheelRig> mapGlobeMotorbikeWheelRig(const MapGlobeVehicleAsset &asset);
 // A complete front entrance with an optional split rear rig. Node slots include each named part's
 // descendants, not just its root mesh. Pivots and per-part rest bounds
 // are in the GPU's ENU convention; absent/ambiguous rigs stay static.

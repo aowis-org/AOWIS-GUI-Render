@@ -208,7 +208,8 @@ public:
     bool setSherpDriveInput(std::uint64_t id, aowis::physics::VehicleDriverInput input);
     void parkSherpVehicles();
     // Enter/exit from the same host walking state and physics session.
-    bool toggleSherpDriving(MapGlobeWalking &walking);
+    bool toggleVehicleDriving(MapGlobeWalking &walking);
+    bool toggleSherpDriving(MapGlobeWalking &walking) { return toggleVehicleDriving(walking); }
     // Temporary geometry inspection in walk mode. Does not board the
     // vehicle or change physics / the character's collision shape.
     bool toggleSherpEntrancePreview(const MapGlobeWalking &walking);
@@ -656,17 +657,15 @@ private:
     // hitTest() (const) applies pending inputs before picking (slice 4).
     static constexpr qsizetype MaximumVehicles = 256;
     QVector<MapGlobeVehiclePlacement> vehicles;
-    // Motorcycle is parked geometry, never passed to the SHERP Jolt rig,
-    // doors or occupancy logic. It has its own GPU asset and bounds.
-    struct ParkedMotorbike
-    {
-        double longitude = 0.0, latitude = 0.0, height = 0.0, heading = 0.0, pitch = 0.0;
-    };
-    QVector<ParkedMotorbike> motorbikes;
+    // Shared placement IDs and local physics world, separate assets/rigs.
     std::optional<MapGlobeVehicleBounds> motorbike_bounds;
     MapBgfxGlobeVehicleGpu motorbike_gpu;
     bool motorbike_upload_attempted = false;
     bool motorbike_ready = false;
+    MapBgfxGlobeVehicleGpu motorbike_rider_gpu;
+    std::optional<MapGlobeVehicleBounds> motorbike_rider_bounds;
+    bool motorbike_rider_attempted = false;
+    bool motorbike_rider_ready = false;
     std::uint64_t next_vehicle_id = 1;
     std::optional<MapGlobeVehicleBounds> vehicle_bounds;
     MapBgfxGlobeVehicleGpu vehicle_gpu;

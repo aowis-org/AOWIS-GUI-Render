@@ -294,7 +294,7 @@ public:
         if (!active)
             this->vehicle_interaction_failed = false;
     }
-    void setDrivingActive(bool active) { this->driving_active = active; }
+    void setDrivingActive(bool active, bool motorcycle = false) { this->driving_active = active; this->motorcycle_active = motorcycle; }
     void setBoardingStage(std::optional<MapGlobeBoarding::Stage> stage) { this->boarding_stage = stage; }
     void setVehicleInteractionFailed(bool failed) { this->vehicle_interaction_failed = failed; }
     // Globe controls and their state (call per frame while the globe is
@@ -637,6 +637,7 @@ private:
     bool vehicle_entrance_preview_failed = false;
     bool walking_active = false;
     bool driving_active = false;
+    bool motorcycle_active = false;
     std::optional<MapGlobeBoarding::Stage> boarding_stage;
     bool vehicle_interaction_failed = false;
     // Derived afresh from FrameInputs for every draw; never persisted as a user setting.

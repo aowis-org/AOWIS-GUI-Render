@@ -233,6 +233,82 @@ std::optional<MapGlobeVehicleWheelRig> mapGlobeVehicleWheelRig(const MapGlobeVeh
     return rig;
 }
 
+std::optional<MapGlobeVehicleWheelRig> mapGlobeMotorbikeWheelRig(const MapGlobeVehicleAsset &asset)
+{
+    const auto bounds = mapGlobeVehicleBounds(asset);
+    if (!bounds || !mapGlobeVehicleHalfExtent(*bounds)) return std::nullopt;
+    MapGlobeVehicleWheelRig rig;
+    rig.collisionShape.motorcycle = true;
+    const aowis::physics::Vector center{(bounds->minimum.x + bounds->maximum.x)*0.5,
+        (bounds->minimum.y + bounds->maximum.y)*0.5, (bounds->minimum.z + bounds->maximum.z)*0.5};
+    const auto relative = [&](double x,double y,double z) {
+        return aowis::physics::Vector{x-center.x,y-center.y,center.z-z};
+    };
+    rig.collisionShape.chassisCenter = relative(0,.78,-.04);
+    rig.collisionShape.chassisHalfExtent = {.30,.37,.62};
+    // Tank/handlebar and tail are character query geometry, without
+    // extra rigid wheels or a wide invisible full-height hull.
+    rig.collisionShape.characterBoxes = {
+        {relative(0,1.22,.36),{.45,.09,.13},0},
+        {relative(0,1.08,-.75),{.19,.12,.27},0},
+        {relative(0,1.36,.54),{.20,.15,.09},0}};
+    const std::array<QString,2> names{QStringLiteral("12 FRONT_WHEEL | local Y axle"),
+        QStringLiteral("21 REAR_WHEEL | local Y axle")};
+    std::array<bool,2> found{};
+    std::array<double,2> radius{},width{};
+    bool stem = false, fork = false;
+    for (qsizetype i=0;i<asset.nodes.size();++i)
+    {
+        const MapGlobeVehicleNode &node = asset.nodes.at(i);
+        if (node.parent < -1 || node.parent >= i) return std::nullopt;
+        int slot = node.parent < 0 ? -1 : rig.nodeWheel.at(node.parent);
+        bool steering = node.parent >= 0 && rig.nodeSteering.at(node.parent);
+        bool suspension = node.parent >= 0 && rig.nodeFrontSuspension.at(node.parent);
+        if (node.name == QStringLiteral("10 STEERING | local Z steering axis"))
+        {
+            if (stem) return std::nullopt;
+            stem = steering = true;
+            rig.steeringPivot = node.transform.map(QVector3D{});
+            // Authored steering axis points backwards and up through the fork head.
+            rig.steeringAxis = QVector3D(0,.902f,-.431f).normalized();
+        }
+        if (node.name == QStringLiteral("11 FRONT_SUSPENSION | local Z fork axis"))
+        {
+            if (fork || !steering) return std::nullopt;
+            fork = suspension = true;
+        }
+        for (int j=0;j<2;++j)
+        {
+            if (node.name != names[j]) continue;
+            if (slot != -1 || found[j] || (j==0 && !suspension)) return std::nullopt;
+            slot = j; found[j] = true;
+            rig.pivots[j] = node.transform.map(QVector3D{});
+        }
+        rig.nodeWheel.append(slot);
+        rig.nodeSteering.append(steering);
+        rig.nodeFrontSuspension.append(suspension);
+        if (slot < 0 || node.mesh < 0) continue;
+        for (const MapGlobeVehiclePrimitive &primitive : asset.meshes.at(node.mesh))
+            for (quint32 index : primitive.indices)
+            {
+                const QVector3D delta = node.transform.map(primitive.vertices.at(qsizetype(index)).position)-rig.pivots[slot];
+                radius[slot] = std::max(radius[slot],std::hypot(double(delta.y()),double(delta.z())));
+                width[slot] = std::max(width[slot],std::abs(double(delta.x())));
+            }
+    }
+    if (!stem || !fork) return std::nullopt;
+    for (std::size_t i=0;i<2;++i)
+    {
+        const QVector3D p = rig.pivots[i];
+        if (!found[i] || !std::isfinite(radius[i]) || radius[i]<.25 || radius[i]>.45
+            || !std::isfinite(width[i]) || width[i]<.03 || width[i]>.25
+            || std::abs(p.x())>.02 || (i==0 ? p.z()<.5 : p.z()>-.5))
+            return std::nullopt;
+        rig.collisionShape.wheels[i] = {relative(p.x(),p.y(),p.z()),radius[i],width[i]};
+    }
+    return rig;
+}
+
 std::optional<MapGlobeVehicleEntranceRig> mapGlobeVehicleEntranceRig(const MapGlobeVehicleAsset &asset)
 {
     using Part = MapGlobeEntrancePart;

@@ -2,6 +2,7 @@
 #define MAP_GLOBE_VEHICLE_COLLISION_H
 
 #include "map/render/map_globe_collision_mesh.h"
+#include "map/render/map_globe_vehicle_kind.h"
 #include "map/render/map_globe_vehicle_entrance.h"
 
 #include <algorithm>
@@ -23,6 +24,7 @@ struct MapGlobeVehiclePlacement
     std::optional<aowis::physics::VehicleWheelStates> wheel_states = std::nullopt;
     MapGlobeEntranceMotion entrance{};
     MapGlobeEntranceMotion rear_entrance{MapGlobeEntranceSide::Rear};
+    MapGlobeVehicleKind kind = MapGlobeVehicleKind::Sherp;
     MapGlobeEntranceMotion &entranceMotion(bool rear)
     {
         return rear ? this->rear_entrance : this->entrance;

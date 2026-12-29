@@ -49,6 +49,9 @@ struct VehicleCollisionShape {
     // together by the skid-steer transmission.
     std::array<WheelCollisionShape, 4> wheels{};
     std::vector<VehicleCharacterBox> characterBoxes;
+    // Motorcycle uses slot 0 (front) and slot 1 (rear); slots 2/3 are unused.
+    bool motorcycle = false;
+    std::size_t wheelCount() const { return this->motorcycle ? 2 : 4; }
 };
 // Read-only state of the most recent vehicle simulation step. Lengths
 // measure from each wheel's suspension attachment point to its centre.
@@ -57,6 +60,7 @@ struct VehicleWheelState {
     double rotationAngle = 0;
     double angularVelocity = 0;
     bool grounded = false;
+    double steerAngle = 0.0;
 };
 using VehicleWheelStates = std::array<VehicleWheelState, 4>;
 // Driver request, the lever positions the virtual driver chose for it, and
@@ -89,8 +93,8 @@ public:
     Body addBox(Vector center, Vector halfExtent, bool dynamic, double yawRadians = 0.0);
     // A dynamic box with an explicit initial pose, velocities and mass.
     Body addDynamicBox(Vector halfExtent, const BodyState &initial, double massKg);
-    // A solid chassis with four independently cast wheel/suspension
-    // constraints, parked with brakes applied. Preserves the supplied
+    // A solid chassis with four (SHERP) or two (motorcycle) independently
+    // cast wheel/suspension constraints, parked with brakes applied. Preserves the supplied
     // shape origin. Character-only wheel and fender proxies follow the
     // simulated pose without participating in rigid contacts or suspension casts.
     // Optional previous wheel snapshots restore spin phase only, not contact
@@ -106,6 +110,7 @@ public:
     // then holds; a parked vehicle stays parked until it gets a nonzero
     // request. Invalid input leaves the previous request unchanged.
     bool setVehicleDriveInput(Body body, VehicleDriverInput input);
+    // Skid-steer lever diagnostics are not applicable to motorcycles.
     bool vehicleDriveState(Body body, VehicleDriveState &result) const;
     // Full brakes on every vehicle at once (on an input/coverage/session interruption).
     void parkVehicles();

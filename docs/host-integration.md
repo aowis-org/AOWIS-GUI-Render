@@ -356,6 +356,33 @@ regression exercises exit cancellation, retry, final heading and immediate
 walking after release of the grounded character, as well as side-entry rejection, blocked-front rear exit, both-exits-blocked rejection, rear boarding
 cancellation and cockpit handoff.
 
+### Expedition motorcycle
+
+The same walk-mode vehicle menu spawns the motorcycle. Stable placement IDs,
+terrain coverage and Earth-fixed body snapshots are shared with the SHERP, but
+the motorcycle uses Jolt's MotorcycleController rather than the virtual
+skid-steer driver. Its two GLB axle pivots determine wheel positions and tire
+dimensions; the bike is held upright by Jolt's lean controller, including
+while parked. Forward accelerates, backward brakes, left/right steer and
+Shift raises the speed governor. A stopped bike can be mounted with Enter
+from either side. Dismount reserves a clear standing position on either side;
+there is no SHERP door animation. Both chassis and tire proxy shapes block
+the walking capsule.
+
+C selects the existing terrain-aware chase camera or a model-specific rider
+eye. A separate seated, fixed-pose dummy uses the same simulated chassis
+transform as the bike in chase view; the dummy is not submitted in cockpit
+view or the solver's seat fallback. Wheel spin, front steering/fork travel
+and rear suspension travel use current physics snapshots. The mass, torque,
+speed limits and proxy dimensions are initial tuning values, not a validated
+vehicle dynamics model.
+
+The host packages `:/vehicles/motorbike.glb` and
+`:/vehicles/motorbike-rider.glb` and invokes `toggleVehicleDriving` for Enter.
+The `aowis-render-physics-motorbike` test exercises the Jolt rig and collision
+with a mixed vehicle world; the terrain-physics integration test also covers
+mounting, dismounting and the rider visibility state.
+
 ### SHERP terrain shadows
 
 In globe mode, nearby SHERP vehicles cast a translucent silhouette onto the

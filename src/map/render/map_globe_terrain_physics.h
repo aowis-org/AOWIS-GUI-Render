@@ -38,7 +38,9 @@ public:
     void syncVehicleColliders(const MapGlobeSurfacePreparation &surface,
         std::span<const MapGlobeVehiclePlacement> vehicles,
         const std::optional<MapGlobeVehicleBounds> &bounds, const MapGlobeEyePose &eye,
-        const aowis::physics::VehicleCollisionShape *rigShape = nullptr);
+        const aowis::physics::VehicleCollisionShape *rigShape = nullptr,
+        const std::optional<MapGlobeVehicleBounds> &motorbikeBounds = {},
+        const aowis::physics::VehicleCollisionShape *motorbikeShape = nullptr);
     // Publish the full ECEF pose, velocities and wheel state after a physics
     // tick, before the world can be destroyed/rebased. True means a visible
     // chassis or wheel pose changed.
@@ -55,6 +57,12 @@ public:
                        bool entranceAvailable = false,
                        std::span<const MapGlobeVehiclePlacement> placements = {},
                        bool rearEntranceAvailable = false);
+    // Motorbike mounts from either side without SHERP entrance animation.
+    bool toggleMotorbikeDriving(const MapGlobeSurfacePreparation &surface, MapGlobeWalking &walking,
+        const MapGlobeVehicleBounds &bounds, std::span<const MapGlobeVehiclePlacement> placements);
+    bool occupiedMotorbike() const { return drivingVehicle() && this->occupied_motorbike; }
+    bool motorbikeRiderVisible() const { return occupiedMotorbike() && this->rider_visible; }
+    void hideMotorbikeRider() { this->rider_visible = false; }
     std::uint64_t boardingVehicleId() const { return this->boarding ? this->boarding->id : 0; }
     std::optional<MapGlobeBoarding::Sample> boardingSample() const
     {
@@ -111,6 +119,8 @@ private:
     // a walk-mode reset. IDs refer to the stable Render placements.
     std::uint64_t occupied_vehicle_id = 0;
     MapGlobeVehicleBounds occupied_bounds{};
+    bool occupied_motorbike = false;
+    bool rider_visible = false;
     MapGlobeChaseDiagnostics chase_diagnostics;
 };
 

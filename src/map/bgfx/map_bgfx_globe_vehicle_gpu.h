@@ -14,7 +14,7 @@ public:
     ~MapBgfxGlobeVehicleGpu();
     MapBgfxGlobeVehicleGpu(const MapBgfxGlobeVehicleGpu &) = delete;
     MapBgfxGlobeVehicleGpu &operator=(const MapBgfxGlobeVehicleGpu &) = delete;
-    bool upload(const MapGlobeVehicleAsset &asset, bool articulateSherp = true);
+    bool upload(const MapGlobeVehicleAsset &asset, bool articulateSherp = true, bool articulateMotorbike = false);
     void clear();
     const std::optional<MapGlobeVehicleWheelRig> &wheelRig() const { return this->wheel_rig; }
     const std::optional<MapGlobeVehicleEntranceRig> &entranceRig() const { return this->entrance_rig; }
@@ -37,6 +37,8 @@ private:
         bool blend = false;
         int wheel = -1;
         int entrance_part = -1;
+        bool steering = false;
+        bool frontSuspension = false;
     };
     std::vector<Batch> batches;
     std::optional<MapGlobeVehicleWheelRig> wheel_rig;

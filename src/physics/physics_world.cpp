@@ -21,6 +21,7 @@
 #include <Jolt/Physics/Collision/Shape/OffsetCenterOfMassShape.h>
 #include <Jolt/Physics/Body/BodyLock.h>
 #include <Jolt/Physics/Vehicle/VehicleConstraint.h>
+#include <Jolt/Physics/Vehicle/MotorcycleController.h>
 #include <Jolt/Physics/Vehicle/VehicleCollisionTester.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
@@ -95,8 +96,11 @@ struct World::Impl {
         VehicleDriverInput requested;
         VehicleDriver driver;
         double trackWidthM = 0;
+        bool motorcycle = false;
+        bool motorcycleParked = true;
+        std::size_t wheelCount() const { return this->motorcycle ? 2 : 4; }
         std::array<WheelCollisionShape, 4> wheels;
-        std::array<JPH::BodyID, 4> wheelProxies;
+        std::array<JPH::BodyID, 4> wheelProxies{};
         JPH::BodyID fenderProxy;
     };
     std::unordered_map<Body, VehicleRecord> vehicles;
@@ -111,7 +115,7 @@ struct World::Impl {
         interface.GetPositionAndRotation(this->bodies.at(handle), origin, rotation);
         // Jolt cylinders use the Y axis; the tires' axle is along body X.
         const JPH::Quat axle = rotation * JPH::Quat::sRotation(JPH::Vec3::sAxisZ(), -1.57079632679f);
-        for (std::size_t i = 0; i < vehicle.wheels.size(); ++i) {
+        for (std::size_t i = 0; i < vehicle.wheelCount(); ++i) {
             const auto &wheel = vehicle.wheels[i];
             Vector center = wheel.center;
             if (!nominal) {
@@ -120,8 +124,13 @@ struct World::Impl {
                 if (std::isfinite(length))
                     center.y += suspension.nominalLength - std::clamp(length, suspension.minLength, suspension.maxLength);
             }
+            const JPH::Quat wheelAxle = vehicle.motorcycle && i == 0
+                ? rotation * JPH::Quat::sRotation(JPH::Vec3(0,.902f,.431f).Normalized(),
+                    vehicle.constraint->GetWheel(0)->GetSteerAngle())
+                    * JPH::Quat::sRotation(JPH::Vec3::sAxisZ(), -1.57079632679f)
+                : axle;
             interface.SetPositionAndRotation(vehicle.wheelProxies[i], origin + rotation * vector(center),
-                                             axle, JPH::EActivation::DontActivate);
+                                             wheelAxle, JPH::EActivation::DontActivate);
         }
         if (!vehicle.fenderProxy.IsInvalid())
             interface.SetPositionAndRotation(vehicle.fenderProxy, origin, rotation, JPH::EActivation::DontActivate);
@@ -155,6 +164,31 @@ struct World::Impl {
     }
     // One fixed step of the virtual driver: feel the motion, move the levers.
     void advanceVehicleDriver(Body handle, VehicleRecord &vehicle, double seconds) {
+        if (vehicle.motorcycle)
+        {
+            JPH::MotorcycleController &controller = *static_cast<JPH::MotorcycleController *>(vehicle.constraint->GetController());
+            // S is brake, not a motorcycle reverse gear. Releasing throttle
+            // applies a gentle automatic brake; park holds both brakes.
+            const JPH::BodyID id = this->bodies.at(handle);
+            JPH::BodyInterface &interface = this->system.GetBodyInterface();
+            JPH::Vec3 linear, angular;
+            interface.GetLinearAndAngularVelocity(id,linear,angular);
+            const float speed = linear.Length();
+            // The map's local terrain footprint bounds the useful speed.
+            // Boost selects a higher governor, but never changes vehicle mass.
+            const float limit = vehicle.requested.boost ? 27.0f : 17.0f;
+            const float throttle = static_cast<float>(std::max(0.0,vehicle.requested.forward))
+                * std::clamp((limit-speed)*0.5f,0.0f,1.0f);
+            const float steer = static_cast<float>(vehicle.requested.turnRight);
+            const float brake = vehicle.motorcycleParked ? 1.0f
+                : vehicle.requested.forward < 0.0 ? static_cast<float>(-vehicle.requested.forward)
+                : vehicle.requested.forward == 0.0 ? (speed<.35f ? 1.0f : .12f)
+                : speed>limit+1.0f ? .25f : 0.0f;
+            controller.SetDriverInput(throttle,steer,brake,0.0f);
+            if (!vehicle.motorcycleParked)
+                interface.ActivateBody(id);
+            return;
+        }
         // Leave parked vehicles alone, so they can sleep.
         if (vehicle.driver.parked() && vehicleDriverIdle(vehicle.requested)) return;
         SkidSteerController &controller = controllerOf(vehicle);
@@ -184,6 +218,16 @@ struct World::Impl {
             advanceVehicleDriver(entry.first, entry.second, seconds);
     }
     void parkVehicle(Body handle, VehicleRecord &vehicle) {
+        if (vehicle.motorcycle)
+        {
+            const bool wasParked = vehicle.motorcycleParked;
+            vehicle.requested = {};
+            vehicle.motorcycleParked = true;
+            JPH::MotorcycleController &controller = *static_cast<JPH::MotorcycleController *>(vehicle.constraint->GetController());
+            controller.SetDriverInput(0,0,1,0);
+            if (!wasParked) this->system.GetBodyInterface().ActivateBody(this->bodies.at(handle));
+            return;
+        }
         const bool wasParked = vehicle.driver.parked();
         vehicle.requested = {};
         vehicle.driver.park();
@@ -332,7 +376,8 @@ World::Body World::addDynamicVehicleBody(const VehicleCollisionShape &shape, con
         return valid(v) && std::max({std::abs(v.x), std::abs(v.y), std::abs(v.z)}) <= 50.0;
     };
     if (!validOffset(shape.chassisCenter) || !validPart(shape.chassisHalfExtent)) return 0;
-    for (const WheelCollisionShape &wheel : shape.wheels) {
+    for (std::size_t i = 0; i < shape.wheelCount(); ++i) {
+        const WheelCollisionShape &wheel = shape.wheels[i];
         if (!validOffset(wheel.center) || !validPart({wheel.halfWidth, wheel.radius, wheel.radius})) return 0;
     }
     if (shape.characterBoxes.size() > 32) return 0;
@@ -373,17 +418,46 @@ World::Body World::addDynamicVehicleBody(const VehicleCollisionShape &shape, con
     parameters.clutchForceN *= scale;
     parameters.brakeForceN *= scale;
     parameters.engineDragN *= scale;
-    settings.mController = new SkidSteerControllerSettings(parameters);
+    if (shape.motorcycle)
+    {
+        JPH::Ref<JPH::MotorcycleControllerSettings> controller = new JPH::MotorcycleControllerSettings();
+        controller->mEngine.mMaxTorque = 105.0f;
+        controller->mEngine.mMaxRPM = 7600.0f;
+        controller->mDifferentials.resize(1);
+        controller->mDifferentials[0].mLeftWheel = 1;
+        controller->mDifferentials[0].mRightWheel = -1;
+        controller->mDifferentials[0].mLeftRightSplit = 0.0f;
+        controller->mDifferentials[0].mDifferentialRatio = 3.2f;
+        settings.mController = controller.GetPtr();
+        // Keep the lean controller active at rest. Limit pitch/roll to
+        // prevent an unattended, recoverable parked bike from falling flat.
+        settings.mMaxPitchRollAngle = 1.02f;
+    }
+    else
+        settings.mController = new SkidSteerControllerSettings(parameters);
     const double trackWidth = 0.5 * (std::abs(shape.wheels[1].center.x-shape.wheels[0].center.x) +
                                     std::abs(shape.wheels[3].center.x-shape.wheels[2].center.x));
-    for (const WheelCollisionShape &part : shape.wheels) {
-        JPH::Ref<JPH::WheelSettings> wheel = new JPH::WheelSettings();
+    for (std::size_t i = 0; i < shape.wheelCount(); ++i) {
+        const WheelCollisionShape &part = shape.wheels[i];
+        JPH::Ref<JPH::WheelSettings> wheel;
+        if (shape.motorcycle)
+        {
+            JPH::Ref<JPH::WheelSettingsWV> motorcycleWheel = new JPH::WheelSettingsWV();
+            motorcycleWheel->mMaxSteerAngle = i == 0 ? 0.55f : 0.0f;
+            motorcycleWheel->mMaxBrakeTorque = i == 0 ? 1200.0f : 850.0f;
+            motorcycleWheel->mMaxHandBrakeTorque = 0.0f;
+            motorcycleWheel->mInertia = i == 0 ? 0.85f : 1.2f;
+            wheel = motorcycleWheel.GetPtr();
+        }
+        else
+            wheel = new JPH::WheelSettings();
         // Scale suspension travel to the tire size, with nominal ride
         // height near the original GLB wheel centre at equilibrium.
         const WheelSuspensionGeometry suspension = vehicleWheelSuspension(part.radius);
         wheel->mPosition = vec3({part.center.x, part.center.y + suspension.nominalLength, part.center.z});
         wheel->mSuspensionDirection = -JPH::Vec3::sAxisY();
-        wheel->mSteeringAxis = JPH::Vec3::sAxisY();
+        wheel->mSteeringAxis = shape.motorcycle && i == 0
+            ? JPH::Vec3(0,.902f,.431f).Normalized() : JPH::Vec3::sAxisY();
         wheel->mWheelUp = settings.mUp;
         wheel->mWheelForward = settings.mForward;
         wheel->mRadius = static_cast<float>(part.radius);
@@ -409,7 +483,7 @@ World::Body World::addDynamicVehicleBody(const VehicleCollisionShape &shape, con
     // Restore spin phase across local-world recreation. The new constraint
     // starts parked, with fresh contacts and spring state, not old impulses.
     if (previousWheels)
-        for (std::size_t i = 0; i < previousWheels->size(); ++i) {
+        for (std::size_t i = 0; i < shape.wheelCount(); ++i) {
             constexpr double turn = 6.2831853071795864769;
             double angle = std::fmod((*previousWheels)[i].rotationAngle, turn);
             if (angle < 0) angle += turn;
@@ -426,6 +500,9 @@ World::Body World::addDynamicVehicleBody(const VehicleCollisionShape &shape, con
     Impl::VehicleRecord record;
     record.constraint = constraint;
     record.trackWidthM = trackWidth;
+    record.motorcycle = shape.motorcycle;
+    if (shape.motorcycle)
+        static_cast<JPH::MotorcycleController *>(constraint->GetController())->SetDriverInput(0,0,1,0);
     record.wheels = shape.wheels;
     JPH::BodyInterface &interface = this->impl->system.GetBodyInterface();
     const auto addProxy = [&](const JPH::Shape *proxyShape) {
@@ -446,7 +523,7 @@ World::Body World::addDynamicVehicleBody(const VehicleCollisionShape &shape, con
         }
         remove(handle);
     };
-    for (std::size_t i = 0; i < shape.wheels.size(); ++i) {
+    for (std::size_t i = 0; i < shape.wheelCount(); ++i) {
         const WheelCollisionShape &wheel = shape.wheels[i];
         const float radius = static_cast<float>(wheel.radius);
         const float width = static_cast<float>(wheel.halfWidth);
@@ -514,15 +591,16 @@ bool World::vehicleWheelStates(Body body, VehicleWheelStates &result) const {
     const auto it = this->impl->vehicles.find(body);
     if (it == this->impl->vehicles.end()) return false;
     VehicleWheelStates states{};
-    for (std::size_t i = 0; i < states.size(); ++i) {
+    for (std::size_t i = 0; i < it->second.wheelCount(); ++i) {
         const JPH::Wheel *wheel = it->second.constraint->GetWheel(static_cast<JPH::uint>(i));
         VehicleWheelState state;
         state.suspensionLength = wheel->GetSuspensionLength();
         state.rotationAngle = wheel->GetRotationAngle();
         state.angularVelocity = wheel->GetAngularVelocity();
         state.grounded = wheel->HasContact();
+        state.steerAngle = wheel->GetSteerAngle();
         if (!std::isfinite(state.suspensionLength) || !std::isfinite(state.rotationAngle) ||
-            !std::isfinite(state.angularVelocity)) return false;
+            !std::isfinite(state.angularVelocity) || !std::isfinite(state.steerAngle)) return false;
         states[i] = state;
     }
     result = states;
@@ -533,12 +611,14 @@ bool World::setVehicleDriveInput(Body body, VehicleDriverInput input) {
     const std::unordered_map<Body, Impl::VehicleRecord>::iterator it = this->impl->vehicles.find(body);
     if (!validVehicleDriverInput(input) || it == this->impl->vehicles.end()) return false;
     it->second.requested = input;
+    if (it->second.motorcycle && !vehicleDriverIdle(input))
+        it->second.motorcycleParked = false;
     return true;
 }
 
 bool World::vehicleDriveState(Body body, VehicleDriveState &result) const {
     const std::unordered_map<Body, Impl::VehicleRecord>::const_iterator it = this->impl->vehicles.find(body);
-    if (it == this->impl->vehicles.end()) return false;
+    if (it == this->impl->vehicles.end() || it->second.motorcycle) return false;
     const SkidSteerController &controller = Impl::controllerOf(it->second);
     result.requested = it->second.requested;
     result.levers = controller.currentLevers();

@@ -255,6 +255,21 @@ int main()
     CHECK(steps > 1 && steps < 200);
     CHECK(std::hypot(current.x-target.eye.x,current.y-target.eye.y,current.z-target.eye.z) < 0.01);
 
+    const MapGlobeVehicleBounds bikeBounds{{-.487,.002,-1.142},{.487,1.510,1.168}};
+    const auto bikeBox = mapGlobeVehicleCollisionBox(*frame,origin,0,0,0,bikeBounds);
+    CHECK(bikeBox);
+    const auto bikeBody = mapGlobeVehicleInitialBodyState(*bikeBox);
+    const auto riderEye = mapGlobeVehicleCockpitCamera(bikeBody,bikeBounds,0,0,true);
+    CHECK(near(riderEye.eye,{0,1.64,.145}) && near(riderEye.heading_deg,0));
+    CHECK(mapGlobeMotorbikeApproach({.85,.05,-.4}));
+    CHECK(mapGlobeMotorbikeApproach({-.85,.05,-.4}));
+    CHECK(!mapGlobeMotorbikeApproach({0,.05,1.3}));
+    CHECK(!mapGlobeMotorbikeApproach({0,1.1,-.4}));
+    CHECK(!mapGlobeMotorbikeApproach({2,.05,-.4}));
+    aowis::physics::VehicleWheelStates beforeSteer{}, afterSteer{};
+    afterSteer[0].steerAngle=.2;
+    CHECK(mapGlobeWheelPoseChanged(beforeSteer,afterSteer));
+
     const double nan = std::numeric_limits<double>::quiet_NaN();
     CHECK(!mapGlobeSherpCollisionShape({{0,nan,0},{1,1,1}}));
     CHECK(!mapGlobeVehicleCollisionBox(*frame, origin, 0, 0, nan, bounds));

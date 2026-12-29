@@ -630,7 +630,8 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
                 ? tr("Exiting SHERP — Enter: cancel · Esc: return to map")
                 : tr("Boarding SHERP — Enter: cancel · Esc: return to map"))
             : this->driving_active
-            ? tr("Driving SHERP — C: camera · M: map · Enter: exit · Esc: return to map")
+            ? (this->motorcycle_active ? tr("Riding motorbike — C: camera · M: map · Enter: dismount · Esc: return to map")
+                : tr("Driving SHERP — C: camera · M: map · Enter: exit · Esc: return to map"))
             : this->vehicle_menu_open ? tr("Vehicles")
             : tr("Walking — M: map · Tab: vehicles · Enter: board · Esc: return to map");
         const QString keys = move_keys.isEmpty()
@@ -657,6 +658,10 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
             case Stage::Complete: detail = tr("Closing entrance"); break;
             }
         }
+        else if (this->driving_active && this->motorcycle_active)
+            detail = this->vehicle_interaction_failed
+                ? tr("Dismount unavailable — stop and clear space on either side")
+                : tr("%1: ride · Forward: throttle · Backward: brake · Shift: faster").arg(keys);
         else if (this->driving_active)
             detail = this->vehicle_interaction_failed
                 ? tr("Exit unavailable — clear space at the front or rear and try Enter")
@@ -668,7 +673,7 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
                     ? tr("Spawn failed — select a vehicle to retry · Tab / Esc: close")
                     : tr("Click to spawn · Enter: SHERP · 2: test entrance · Tab / Esc: close");
         else if (this->vehicle_interaction_failed)
-            detail = tr("Cannot board — approach the front or rear entrance of a stopped SHERP");
+            detail = tr("Cannot board or exit — stop and approach a SHERP entrance or the side of a motorbike");
         const bool menu = this->vehicle_menu_open && !this->driving_active && !this->boarding_stage;
         const double gap = 8.0;
         // Limit texture-atlas cost on high-DPI displays. Both cards use

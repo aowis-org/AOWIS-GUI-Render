@@ -137,15 +137,24 @@ inline double mapGlobeChaseTerrainDistance(double distance, double clearance,
     return distance;
 }
 
+// Side access for the expedition motorcycle. Coordinates are authored in
+// the GLB model's right/up/forward metres, not world compass direction.
+inline constexpr aowis::physics::Vector MapGlobeMotorbikeEye{0,1.64,-.145};
+inline bool mapGlobeMotorbikeApproach(aowis::physics::Vector feet)
+{
+    return MapGlobeBoarding::finite(feet) && std::abs(feet.x)>=.38 && std::abs(feet.x)<=1.65
+        && feet.z>=-.92 && feet.z<=.06 && std::abs(feet.y)<=.55;
+}
+
 // Driver eye in the SHERP asset's metric coordinates (left seat, above
 // the cushion and ahead of the backrest). GLB axes are right/up/forward.
 inline MapGlobeVehicleChase mapGlobeVehicleCockpitCamera(
     const aowis::physics::BodyState &state, const MapGlobeVehicleBounds &bounds,
-    double yaw, double pitch)
+    double yaw, double pitch, bool motorcycle = false)
 {
     const auto origin = mapGlobeVehicleModelOrigin(state, bounds);
-    constexpr auto eye = MapGlobeBoarding::DriverEye.eye;
-    constexpr double right = eye.x, up = eye.y, front = eye.z;
+    const auto eye = motorcycle ? MapGlobeMotorbikeEye : MapGlobeBoarding::DriverEye.eye;
+    const double right = eye.x, up = eye.y, front = eye.z;
     const double y = yaw * std::numbers::pi / 180.0;
     const double p = pitch * std::numbers::pi / 180.0;
     const double x = std::sin(y) * std::cos(p);

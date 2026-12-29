@@ -530,6 +530,52 @@ int main()
     CHECK(distance(rearExited,rearWalker.feetPosition()) > .05);
     physics.reset();
 
+    // Mixed inventory: a two-wheel bike and a SHERP share one physics
+    // session; side mount selects the bike, then toggles the rider with C.
+    const MapGlobeVehicleBounds bikeBounds{{-.487,.002,-1.142},{.487,1.510,1.168}};
+    aowis::physics::VehicleCollisionShape motorcycle;
+    motorcycle.motorcycle = true;
+    motorcycle.chassisCenter = {0,.025,.053};
+    motorcycle.chassisHalfExtent = {.30,.37,.62};
+    motorcycle.wheels[0] = {{0,-.391,-.792},.363,.090};
+    motorcycle.wheels[1] = {{0,-.407,.808},.347,.125};
+    motorcycle.characterBoxes = {{{0,.464,-.347},{.45,.09,.13},0}};
+    double side_lon=lon,side_lat=lat,car_lon=lon,car_lat=lat;
+    CHECK(GeoWgs84Ellipsoid::offsetGeodetic(lon,lat,1.1,-.4,&side_lon,&side_lat));
+    CHECK(GeoWgs84Ellipsoid::offsetGeodetic(lon,lat,9.0,0,&car_lon,&car_lat));
+    MapGlobeWalking rider(side_lon,side_lat,.05,270);
+    eye = rider.eyePose();
+    model.setCenter(lon,lat);
+    model.setGlobeEyePose(eye);
+    CHECK(surface.prepareVisibleWindow(viewport));
+    CHECK(settle() && physics.coverageReady());
+    vehicles = {{20,lon,lat,0,0},{21,car_lon,car_lat,0,0}};
+    vehicles[0].kind = MapGlobeVehicleKind::Motorbike;
+    physics.syncVehicleColliders(surface,vehicles,bounds,eye,nullptr,bikeBounds,&motorcycle);
+    CHECK(physics.vehicleColliderCount()==2);
+    for (int i=0;i<240;++i)
+    {
+        CHECK(physics.advanceWalking(surface,rider,0,0,1.0/60,false)!=Step::Waiting);
+        physics.captureVehicleStates(vehicles);
+    }
+    CHECK(vehicles[0].wheel_states && (*vehicles[0].wheel_states)[0].grounded
+        && (*vehicles[0].wheel_states)[1].grounded && !(*vehicles[0].wheel_states)[2].grounded);
+    CHECK(physics.toggleMotorbikeDriving(surface,rider,bikeBounds,vehicles));
+    CHECK(rider.drivingVehicle() && rider.cockpitCamera() && physics.occupiedMotorbike()
+        && physics.occupiedVehicleId()==20 && !physics.motorbikeRiderVisible());
+    rider.toggleDrivingCamera();
+    CHECK(physics.advanceWalking(surface,rider,0,0,1.0/60,false)!=Step::Waiting);
+    CHECK(!rider.cockpitCamera() && physics.motorbikeRiderVisible());
+    rider.toggleDrivingCamera();
+    CHECK(physics.advanceWalking(surface,rider,0,0,1.0/60,false)!=Step::Waiting);
+    CHECK(rider.cockpitCamera() && !physics.motorbikeRiderVisible());
+    for (int i=0;i<60;++i)
+        CHECK(physics.advanceWalking(surface,rider,0,0,1.0/60,false)!=Step::Waiting);
+    CHECK(physics.toggleMotorbikeDriving(surface,rider,bikeBounds,vehicles));
+    CHECK(!rider.drivingVehicle() && !physics.drivingVehicle() && !physics.motorbikeRiderVisible());
+    CHECK(physics.advanceWalking(surface,rider,0,0,1.0/60,false)!=Step::Waiting);
+    physics.reset();
+
     // A highly magnified, high-latitude view crossing the date line must
     // retain the whole footprint without overlapping ordinary leaves.
     constexpr double seam_lon = 179.9999, seam_lat = 80.0;
