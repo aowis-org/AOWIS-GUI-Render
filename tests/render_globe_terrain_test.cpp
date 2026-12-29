@@ -7,6 +7,7 @@
 #include "geo/geo_web_mercator.h"
 #include "map/core/map_model.h"
 #include "map/render/map_globe_camera.h"
+#include "map/render/map_globe_walk_transition.h"
 #include "map/data/map_terrain_tile_source.h"
 #include "map/render/map_globe_surface_preparation.h"
 #include "map/render/map_globe_terrain_navigation.h"
@@ -139,6 +140,67 @@ void testFixedEyeCamera()
     MapGlobeScreenRay restored;
     camera.screenRay(QPointF(400, 200), &restored);
     expectTrue((restored.direction - original.direction).length() < 0.0001f, "exit restores orbit");
+}
+
+void testWalkCameraTransition()
+{
+    const QSize viewport(960, 540);
+    MapModel model;
+    model.setViewMode(MapViewMode::Globe, viewport);
+    for (double distance : {100.0, 10000.0, 5000000.0})
+    {
+        model.setViewGlobeFocusAnchor(179.9, 65.0, 200.0, 42.0, 55.0,
+                                      distance, 17.0, viewport);
+        MapGlobeCamera camera;
+        camera.setViewportSize(viewport);
+        camera.syncFromMapModel(model);
+        MapGlobeScreenRay initial;
+        expectTrue(camera.screenRay(QPointF(700, 150), &initial), "orbit ray before walking");
+        const MapGlobeWalking walking(179.9, 65.0, 200.0, -42.0);
+        MapGlobeWalkTransition transition{camera.orbitEyePose(), walking.eyePose(),
+            camera.orbitDistanceM()};
+        const MapGlobeEyePose start = transition.pose();
+        expectTrue(start.eye.x == initial.origin_ecef.x && start.eye.y == initial.origin_ecef.y
+            && start.eye.z == initial.origin_ecef.z, "flight begins at the exact orbit eye");
+        model.setGlobeEyePose(start);
+        camera.syncFromMapModel(model);
+        MapGlobeScreenRay flight_ray;
+        expectTrue(camera.screenRay(QPointF(700, 150), &flight_ray)
+            && (initial.direction - flight_ray.direction).length() < 0.00001f,
+            "entering flight preserves orbit orientation and FOV");
+        double previous_distance = transition.lengthM();
+        for (int i = 1; i <= 100; ++i)
+        {
+            transition.progress = i / 100.0;
+            const MapGlobeEyePose pose = transition.pose();
+            const double remaining = std::hypot(pose.eye.x - transition.walk.eye.x,
+                pose.eye.y - transition.walk.eye.y, pose.eye.z - transition.walk.eye.z);
+            expectTrue(remaining <= previous_distance + 1e-8 && !pose.ground_walk
+                && std::abs(pose.orientation.length() - 1.0f) < 0.0001f,
+                "intermediate eye is normalized, approaches landing and does not activate physics");
+            previous_distance = remaining;
+        }
+        const MapGlobeEyePose landing = transition.pose();
+        expectTrue(landing.eye.x == transition.walk.eye.x && landing.eye.y == transition.walk.eye.y
+            && landing.eye.z == transition.walk.eye.z && landing.orientation == transition.walk.orientation
+            && landing.magnification == transition.walk.magnification,
+            "handoff matches the original walking controller exactly");
+        model.setGlobeEyePose(landing);
+        camera.syncFromMapModel(model);
+        expectTrue(camera.orbitDistanceM() == MapGlobeWalkingMotion::ReferenceDistanceM,
+            "landing uses walking depth precision before handoff");
+        transition.entering = false;
+        int ticks = 0;
+        while (!transition.advance(0.016) && ++ticks < 500) {}
+        expectTrue(transition.progress == 0.0 && ticks < 500,
+            "ascent completes using the shared frame clock");
+        const MapGlobeEyePose restored = transition.pose();
+        expectTrue(restored.eye.x == start.eye.x && restored.eye.y == start.eye.y
+            && restored.eye.z == start.eye.z && restored.orientation == start.orientation
+            && restored.magnification == start.magnification,
+            "ascent ends at the exact orbit pose");
+        model.setGlobeEyePose(std::nullopt);
+    }
 }
 
 void testForeshorteningFloor()
@@ -735,6 +797,7 @@ int main()
                    "disabled physics leaves walking state untouched");
     }
     testFixedEyeCamera();
+    testWalkCameraTransition();
     testTerrainLevels();
     testForeshorteningFloor();
     testTerrainErrorRefinesVisibleLeaf();

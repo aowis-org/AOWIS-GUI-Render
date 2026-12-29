@@ -46,6 +46,9 @@ public:
         const QPointF &screen_position,
         MapGlobeScreenRay *ray) const;
     double orbitDistanceM() const;
+    // Exact eye and orientation of the retained orbit rig, even when an
+    // explicit eye currently overrides it. Used for seamless camera flights.
+    MapGlobeEyePose orbitEyePose() const;
 
 private:
     std::optional<MapGlobeEyePose> eye_pose;

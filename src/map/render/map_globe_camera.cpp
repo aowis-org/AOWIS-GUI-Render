@@ -98,7 +98,9 @@ void MapGlobeCamera::updateRenderOrigin()
     const double precision_scaled_threshold_m =
         meters_per_pixel * GlobeRenderOriginPrecisionBudgetPx
         * Float32FractionScale;
-    const double rebase_threshold_m = this->eye_pose && this->eye_pose->ground_walk
+    const double rebase_threshold_m = this->eye_pose
+        && (this->eye_pose->ground_walk ||
+            (this->eye_pose->transition_distance_m > 0.0 && distance_m < 1000.0))
         ? 1000.0
         : qMax(GlobeRenderOriginMinimumRebaseThresholdM, precision_scaled_threshold_m);
     const double threshold_squared_m =
@@ -205,7 +207,26 @@ bool MapGlobeCamera::screenRay(
 
 double MapGlobeCamera::orbitDistanceM() const
 {
+    if (this->eye_pose && this->eye_pose->transition_distance_m > 0.0)
+        return this->eye_pose->transition_distance_m;
     if (this->eye_pose && this->eye_pose->ground_walk)
         return MapGlobeWalkingMotion::ReferenceDistanceM;
     return qMax(MapModel::MinViewGlobeDistanceM, this->distance_m);
+}
+
+MapGlobeEyePose MapGlobeCamera::orbitEyePose() const
+{
+    const double pitch = qBound(MapModel::MinViewGlobeFreeLookPitchDeg,
+        this->pitch_deg, MapModel::MaxViewGlobePitchDeg);
+    const double distance = qMax(MapModel::MinViewGlobeDistanceM, this->distance_m);
+    MapGlobeEyePose pose;
+    pose.eye = GeoWgs84Ellipsoid::orbitCameraEyeEcefD(this->target_lon_deg,
+        this->target_lat_deg, this->yaw_deg, pitch, distance,
+        this->vertical_offset_m, this->camera_collision_lift_m);
+    const auto basis = GeoWgs84Ellipsoid::orbitCameraBasisRelativeToOrigin(
+        this->target_lon_deg, this->target_lat_deg, this->yaw_deg, pitch, distance,
+        this->vertical_offset_m, pose.eye, this->camera_collision_lift_m);
+    pose.orientation = QQuaternion::fromAxes(basis.right.normalized(), basis.up,
+        -basis.forward).normalized();
+    return pose;
 }

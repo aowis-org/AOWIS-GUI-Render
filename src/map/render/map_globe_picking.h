@@ -18,6 +18,9 @@ struct MapGlobeEyePose
     double magnification = 1.0;
     // Ground-level exploration is distinct from a stationary panorama pose.
     bool ground_walk = false;
+    // Positive only during a map/walk camera flight. Controls projection
+    // depth independently of the retained orbit rig; not a physics pose.
+    double transition_distance_m = 0.0;
 };
 
 struct MapGlobeScreenRayParameters

@@ -1,4 +1,5 @@
 #include "map/render/map_globe_walking_motion.h"
+#include "map/render/map_globe_walk_transition_motion.h"
 
 #include <cmath>
 #include <cstdio>
@@ -54,6 +55,30 @@ int main()
     check(!motion::offset(0, 1, 1, -1, false), "negative time");
     check(!motion::offset(std::numeric_limits<double>::quiet_NaN(), 1, 1, 1, false), "invalid heading");
     check(!motion::offset(0, 1, 1, std::numeric_limits<double>::infinity(), false), "invalid time");
+    namespace flight = MapGlobeWalkTransitionMotion;
+    for (double distance : {0.0, 0.001, 10.0, 100.0, 10000.0, 12000000.0})
+    {
+        check(flight::remainingFraction(0.0, distance) == 1.0, "flight starts at the orbit");
+        check(flight::remainingFraction(1.0, distance) == 0.0, "flight lands at the eye");
+        double previous = 1.0;
+        for (int i = 1; i <= 1000; ++i)
+        {
+            const double fraction = flight::remainingFraction(i / 1000.0, distance);
+            check(std::isfinite(fraction) && fraction >= 0.0 && fraction <= previous,
+                "flight descends monotonically without overshoot");
+            previous = fraction;
+        }
+        check(1.0 - flight::remainingFraction(0.0001, distance) < 1e-8,
+            "flight leaves the orbit at rest");
+        check(flight::remainingFraction(0.9999, distance) < 1e-8,
+            "flight arrives at rest");
+        check(flight::duration(distance) >= 1.35 && flight::duration(distance) <= 3.8,
+            "flight duration stays bounded even at planetary zoom");
+    }
+    check(flight::duration(100000.0) > flight::duration(100.0),
+        "longer journeys get more time");
+    check(flight::remainingFraction(0.5, 12000000.0) < flight::remainingFraction(0.5, 100.0),
+        "long flights approach the ground logarithmically");
     if (failures == 0)
         std::puts("Walking movement tests passed");
     return failures == 0 ? 0 : 1;

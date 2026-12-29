@@ -665,6 +665,8 @@ if(AOWIS_RENDER_BUILD_GLOBE_TERRAIN)
         src/map/render/map_globe_retained_origin.h
         src/map/render/map_globe_camera.h
         src/map/render/map_globe_camera.cpp
+        src/map/render/map_globe_walk_transition.h
+        src/map/render/map_globe_walk_transition_motion.h
         src/map/render/map_globe_heatmap_scene.h
         src/map/render/map_globe_heatmap_scene.cpp
         src/map/render/map_globe_visibility_bounds.h

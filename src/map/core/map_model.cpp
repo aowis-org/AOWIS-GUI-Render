@@ -244,15 +244,19 @@ double MapModel::viewGlobeZoomLevelForDistanceM(
 
 double MapModel::viewGlobeZoomLevel(const QSize &viewport) const
 {
+    const double distance_m = this->m_eye_pose && this->m_eye_pose->transition_distance_m > 0.0
+        ? this->m_eye_pose->transition_distance_m : this->m_view_globe_distance_m;
     return viewGlobeZoomLevelForDistanceM(
-        this->m_view_globe_distance_m, this->m_centerLat,
+        distance_m, this->m_centerLat,
         viewport.height() > 0 ? viewport.height() : this->m_camera_viewport_height_px);
 }
 
 double MapModel::viewGlobeImageryZoomLevel(const QSize &viewport) const
 {
+    const double distance_m = this->m_eye_pose && this->m_eye_pose->transition_distance_m > 0.0
+        ? this->m_eye_pose->transition_distance_m : this->m_view_globe_distance_m;
     return viewGlobeZoomLevelForDistanceM(
-        this->m_view_globe_distance_m,
+        distance_m,
         qBound(-GlobeZoomFormulaMaxLatitudeDeg, this->m_centerLat, GlobeZoomFormulaMaxLatitudeDeg),
         viewport.height() > 0 ? viewport.height() : this->m_camera_viewport_height_px);
 }

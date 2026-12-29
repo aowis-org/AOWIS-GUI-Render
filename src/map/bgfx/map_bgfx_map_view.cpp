@@ -1868,6 +1868,9 @@ bool MapBgfxMapView::handleHudWheelEvent(QWheelEvent *event)
     requestRedraw();
     if (!this->host->mapViewHudEnabled() || event == nullptr || !this->initialized)
         return false;
+    const auto &pose = this->map_model->globeEyePose();
+    if (pose && pose->transition_distance_m > 0.0)
+        return true;
     const QPointF position = event->position();
     if (this->hud.wheelZoomsAtCrosshair(position.x(), position.y()) && this->navigation_wheel)
     {
@@ -1906,6 +1909,8 @@ bool MapBgfxMapView::handleHudKeyPress(QKeyEvent *event)
 {
     requestRedraw();
     const std::optional<MapGlobeEyePose> &eye_pose = this->map_model->globeEyePose();
+    if (eye_pose && eye_pose->transition_distance_m > 0.0)
+        return false;
     if (eye_pose && eye_pose->ground_walk)
     {
         if (event && event->key() == Qt::Key_M)
@@ -1982,6 +1987,9 @@ MapBgfxMapView::HudPointer MapBgfxMapView::handleHudMouseEvent(QMouseEvent *even
     HudPointer result;
     if (!this->host->mapViewHudEnabled() || event == nullptr || !this->initialized)
         return result;
+    const auto &pose = this->map_model->globeEyePose();
+    if (pose && pose->transition_distance_m > 0.0)
+        return result; // the navigation controller captures transition input
     const QPointF position = event->position();
     result.over_panel = this->hud.blocksInput(position.x(), position.y());
     switch (event->type())
