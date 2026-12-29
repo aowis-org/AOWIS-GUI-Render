@@ -13,12 +13,12 @@ struct MapGlobeWheelMotion {
     double radians;
 };
 inline std::optional<MapGlobeWheelMotion> mapGlobeWheelMotion(
-    double radius, const aowis::physics::VehicleWheelState &state)
+    double radius, const aowis::physics::VehicleWheelState &state, bool buggy = false)
 {
     if (!std::isfinite(radius) || radius <= 0 || !std::isfinite(state.suspensionLength)
         || state.suspensionLength < 0 || !std::isfinite(state.rotationAngle))
         return std::nullopt;
-    const auto geometry = aowis::physics::vehicleWheelSuspension(radius);
+    const auto geometry = aowis::physics::vehicleWheelSuspension(radius,buggy);
     return MapGlobeWheelMotion{geometry.nominalLength - std::clamp(state.suspensionLength, geometry.minLength, geometry.maxLength),
         -std::remainder(state.rotationAngle, 2.0 * std::numbers::pi)};
 }

@@ -1,0 +1,43 @@
+#include "physics/physics_world.h"
+#include <cmath>
+#include <cstdlib>
+#include <iostream>
+using namespace aowis::physics;
+#define CHECK(x) do { if (!(x)) { std::cerr << "Buggy physics failed at " << __LINE__ << ": " << #x << '\n'; return EXIT_FAILURE; } } while(false)
+int main()
+{
+    World world;
+    CHECK(world.addBox({0,-1,0},{250,1,250},false));
+    VehicleCollisionShape buggy;
+    buggy.buggy = true;
+    buggy.chassisCenter = {0,-.25,0};
+    buggy.chassisHalfExtent = {.61,.46,1.48};
+    buggy.wheels = {{{{-.915,-.636,-1.27},.438,.145},{{.915,-.636,-1.27},.438,.145},
+        {{-.970,-.616,1.33},.458,.164},{{.970,-.616,1.33},.458,.164}}};
+    buggy.characterBoxes = {{{0,.78,.32},{.64,.08,.54},0},
+        {{0,-.45,-1.82},{.49,.12,.17},0}};
+    BodyState initial;
+    initial.center = {0,1.15,0};
+    const auto car = world.addDynamicVehicleBody(buggy,initial,900);
+    CHECK(car);
+    VehicleWheelStates wheels;
+    BodyState body;
+    for (int i=0;i<240;++i) CHECK(world.advance(1.0/60));
+    CHECK(world.vehicleWheelStates(car,wheels));
+    for (const VehicleWheelState &wheel : wheels) CHECK(wheel.grounded);
+    VehicleDriveState levers;
+    CHECK(!world.vehicleDriveState(car,levers));
+    CHECK(world.setVehicleDriveInput(car,{1,0,false}));
+    for (int i=0;i<240;++i) CHECK(world.advance(1.0/60));
+    CHECK(world.bodyState(car,body) && body.center.z < -2.0);
+    CHECK(world.setVehicleDriveInput(car,{1,1,false}));
+    for (int i=0;i<60;++i) CHECK(world.advance(1.0/60));
+    CHECK(world.vehicleWheelStates(car,wheels));
+    CHECK(std::abs(wheels[0].steerAngle)>.005 && std::abs(wheels[1].steerAngle)>.005);
+    CHECK(std::abs(wheels[2].steerAngle)<.001 && std::abs(wheels[3].steerAngle)<.001);
+    world.parkVehicles();
+    for (int i=0;i<240;++i) CHECK(world.advance(1.0/60));
+    CHECK(world.bodyState(car,body) && std::hypot(body.linearVelocity.x,body.linearVelocity.z)<.5);
+    CHECK(world.remove(car));
+    return EXIT_SUCCESS;
+}

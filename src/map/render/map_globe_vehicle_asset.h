@@ -55,6 +55,7 @@ struct MapGlobeVehicleWheelRig {
     QVector3D steeringAxis;
 };
 std::optional<MapGlobeVehicleWheelRig> mapGlobeVehicleWheelRig(const MapGlobeVehicleAsset &asset);
+std::optional<MapGlobeVehicleWheelRig> mapGlobeBuggyWheelRig(const MapGlobeVehicleAsset &asset);
 std::optional<MapGlobeVehicleWheelRig> mapGlobeMotorbikeWheelRig(const MapGlobeVehicleAsset &asset);
 // A complete front entrance with an optional split rear rig. Node slots include each named part's
 // descendants, not just its root mesh. Pivots and per-part rest bounds

@@ -31,12 +31,18 @@ struct WheelSuspensionGeometry {
     double maxLength;
     double nominalLength;
 };
-inline WheelSuspensionGeometry vehicleWheelSuspension(double radius) {
+inline WheelSuspensionGeometry vehicleWheelSuspension(double radius, bool buggy = false) {
+    if (buggy) {
+        const double minLength = .12 * radius;
+        const double maxLength = .72 * radius;
+        return {minLength, maxLength, maxLength - .30 * (maxLength - minLength)};
+    }
     const double minLength = 0.10 * radius;
     const double maxLength = 0.32 * radius;
     return {minLength, maxLength, maxLength - 0.22 * (maxLength - minLength)};
 }
-// Chassis-fixed, character-only box. Pitch is about the local +X axis.
+// Chassis-fixed detail box. Pitch is about the local +X axis.
+// Character-only for SHERP/motorcycle; rigid compound component for buggy.
 struct VehicleCharacterBox {
     Vector center;
     Vector halfExtent;
@@ -51,6 +57,7 @@ struct VehicleCollisionShape {
     std::vector<VehicleCharacterBox> characterBoxes;
     // Motorcycle uses slot 0 (front) and slot 1 (rear); slots 2/3 are unused.
     bool motorcycle = false;
+    bool buggy = false;
     std::size_t wheelCount() const { return this->motorcycle ? 2 : 4; }
 };
 // Read-only state of the most recent vehicle simulation step. Lengths
@@ -110,7 +117,7 @@ public:
     // then holds; a parked vehicle stays parked until it gets a nonzero
     // request. Invalid input leaves the previous request unchanged.
     bool setVehicleDriveInput(Body body, VehicleDriverInput input);
-    // Skid-steer lever diagnostics are not applicable to motorcycles.
+    // Skid-steer lever diagnostics are only applicable to SHERP.
     bool vehicleDriveState(Body body, VehicleDriveState &result) const;
     // Full brakes on every vehicle at once (on an input/coverage/session interruption).
     void parkVehicles();

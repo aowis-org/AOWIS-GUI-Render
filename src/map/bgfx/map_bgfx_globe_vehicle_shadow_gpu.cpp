@@ -61,7 +61,7 @@ double maskRadius(const MapGlobeVehicleBounds &bounds,const std::optional<MapGlo
     if (rig)
         for (std::size_t i=0;i<rig->collisionShape.wheelCount();++i) {
             const aowis::physics::WheelCollisionShape &wheel = rig->collisionShape.wheels[i];
-            const aowis::physics::WheelSuspensionGeometry suspension = aowis::physics::vehicleWheelSuspension(wheel.radius);
+            const aowis::physics::WheelSuspensionGeometry suspension = aowis::physics::vehicleWheelSuspension(wheel.radius,rig->collisionShape.buggy);
             const double travel = suspension.maxLength-suspension.minLength;
             radius = std::max(radius,double(rig->pivots[i].length())+
                 std::hypot(wheel.radius,wheel.halfWidth)+travel);

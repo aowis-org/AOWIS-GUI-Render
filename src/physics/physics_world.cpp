@@ -2,6 +2,7 @@
 #include "vehicle_tire_grip.h"
 #include "skid_steer_controller.h"
 #include "motorbike_rider.h"
+#include "buggy_driver.h"
 #include <Jolt/Jolt.h>
 #include <Jolt/RegisterTypes.h>
 #include <Jolt/Core/Factory.h>
@@ -23,6 +24,7 @@
 #include <Jolt/Physics/Body/BodyLock.h>
 #include <Jolt/Physics/Vehicle/VehicleConstraint.h>
 #include <Jolt/Physics/Vehicle/MotorcycleController.h>
+#include <Jolt/Physics/Vehicle/WheeledVehicleController.h>
 #include <Jolt/Physics/Vehicle/VehicleCollisionTester.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
@@ -98,6 +100,8 @@ struct World::Impl {
         VehicleDriver driver;
         double trackWidthM = 0;
         bool motorcycle = false;
+        bool buggy = false;
+        BuggyDriver buggyDriver;
         MotorbikeRider rider;
         double wheelbaseM = 1.6;
         double massCentreHeightM = 0.7; // above the ground, standing upright
@@ -122,7 +126,7 @@ struct World::Impl {
             const auto &wheel = vehicle.wheels[i];
             Vector center = wheel.center;
             if (!nominal) {
-                const auto suspension = vehicleWheelSuspension(wheel.radius);
+                const auto suspension = vehicleWheelSuspension(wheel.radius,vehicle.buggy);
                 const double length = vehicle.constraint->GetWheel(static_cast<JPH::uint>(i))->GetSuspensionLength();
                 if (std::isfinite(length))
                     center.y += suspension.nominalLength - std::clamp(length, suspension.minLength, suspension.maxLength);
@@ -131,7 +135,11 @@ struct World::Impl {
                 ? rotation * JPH::Quat::sRotation(JPH::Vec3(0,.902f,.431f).Normalized(),
                     vehicle.constraint->GetWheel(0)->GetSteerAngle())
                     * JPH::Quat::sRotation(JPH::Vec3::sAxisZ(), -1.57079632679f)
-                : axle;
+                : vehicle.buggy && i < 2
+                    ? rotation * JPH::Quat::sRotation(JPH::Vec3::sAxisY(),
+                        vehicle.constraint->GetWheel(static_cast<JPH::uint>(i))->GetSteerAngle())
+                        * JPH::Quat::sRotation(JPH::Vec3::sAxisZ(), -1.57079632679f)
+                    : axle;
             interface.SetPositionAndRotation(vehicle.wheelProxies[i], origin + rotation * vector(center),
                                              wheelAxle, JPH::EActivation::DontActivate);
         }
@@ -233,10 +241,29 @@ struct World::Impl {
         interface.AddForceAndTorque(id, force, forward * static_cast<float>(inertia * accel),
             JPH::EActivation::DontActivate);
     }
+    static JPH::WheeledVehicleController &buggyOf(const VehicleRecord &vehicle) {
+        return *static_cast<JPH::WheeledVehicleController *>(vehicle.constraint->GetController());
+    }
+    void advanceBuggyDriver(Body handle, VehicleRecord &vehicle, double seconds) {
+        JPH::BodyInterface &interface = this->system.GetBodyInterface();
+        const JPH::BodyID id = this->bodies.at(handle);
+        if (vehicle.buggyDriver.parked() && vehicleDriverIdle(vehicle.requested) && !interface.IsActive(id)) return;
+        JPH::RVec3 position;
+        JPH::Quat rotation;
+        interface.GetPositionAndRotation(id, position, rotation);
+        const double speed = -interface.GetLinearVelocity(id).Dot(rotation * JPH::Vec3::sAxisZ());
+        const BuggyControls controls = vehicle.buggyDriver.advance(vehicle.requested,speed,seconds);
+        buggyOf(vehicle).SetDriverInput(controls.throttle,controls.steer,controls.brake,controls.hold);
+        if (!vehicle.buggyDriver.parked()) interface.ActivateBody(id);
+    }
     // One fixed step of the virtual driver: feel the motion, move the levers.
     void advanceVehicleDriver(Body handle, VehicleRecord &vehicle, double seconds) {
         if (vehicle.motorcycle) {
             advanceMotorbikeRider(handle, vehicle, seconds);
+            return;
+        }
+        if (vehicle.buggy) {
+            advanceBuggyDriver(handle, vehicle, seconds);
             return;
         }
         // Leave parked vehicles alone, so they can sleep.
@@ -274,6 +301,14 @@ struct World::Impl {
             vehicle.requested = {};
             vehicle.rider.park();
             motorcycleOf(vehicle).SetDriverInput(0,0,1,1);
+            if (!wasParked) this->system.GetBodyInterface().ActivateBody(this->bodies.at(handle));
+            return;
+        }
+        if (vehicle.buggy) {
+            const bool wasParked = vehicle.buggyDriver.parked();
+            vehicle.requested = {};
+            vehicle.buggyDriver.park();
+            buggyOf(vehicle).SetDriverInput(0,0,1,1);
             if (!wasParked) this->system.GetBodyInterface().ActivateBody(this->bodies.at(handle));
             return;
         }
@@ -424,6 +459,7 @@ World::Body World::addDynamicVehicleBody(const VehicleCollisionShape &shape, con
     const auto validOffset = [](Vector v) {
         return valid(v) && std::max({std::abs(v.x), std::abs(v.y), std::abs(v.z)}) <= 50.0;
     };
+    if (shape.motorcycle && shape.buggy) return 0;
     if (!validOffset(shape.chassisCenter) || !validPart(shape.chassisHalfExtent)) return 0;
     for (std::size_t i = 0; i < shape.wheelCount(); ++i) {
         const WheelCollisionShape &wheel = shape.wheels[i];
@@ -444,12 +480,30 @@ World::Body World::addDynamicVehicleBody(const VehicleCollisionShape &shape, con
         JPH::Quat::sIdentity(), chassis.GetPtr());
     const JPH::ShapeSettings::ShapeResult translatedShape = translated.Create();
     if (translatedShape.HasError()) return 0;
-    // The hull is above the tires; use a provisional lower mass centre for
-    // stable support without changing the model/physics shape origin.
-    const float lowerBy = static_cast<float>(std::min(0.2, 0.2 * shape.chassisHalfExtent.y));
-    const JPH::OffsetCenterOfMassShapeSettings offset(
-        JPH::Vec3(0, -lowerBy - static_cast<float>(shape.chassisCenter.y), 0),
-        translatedShape.Get().GetPtr());
+    // On the open buggy the cage, bumpers and rack are physical parts of
+    // the hull, so a rollover cannot visually sink the roof into terrain.
+    // The other vehicles retain their existing character-only detail boxes.
+    JPH::RefConst<JPH::Shape> solid = translatedShape.Get().GetPtr();
+    if (shape.buggy && !shape.characterBoxes.empty()) {
+        JPH::StaticCompoundShapeSettings compound;
+        compound.AddShape(vec3(shape.chassisCenter),JPH::Quat::sIdentity(),chassis.GetPtr());
+        for (const VehicleCharacterBox &part : shape.characterBoxes) {
+            const JPH::Vec3 half = vec3(part.halfExtent);
+            const JPH::RefConst<JPH::Shape> box = new JPH::BoxShape(half,
+                std::min({0.005f, half.GetX()*0.5f, half.GetY()*0.5f, half.GetZ()*0.5f}));
+            compound.AddShape(vec3(part.center),JPH::Quat::sRotation(JPH::Vec3::sAxisX(),
+                static_cast<float>(part.pitchRadians)),box.GetPtr());
+        }
+        const JPH::ShapeSettings::ShapeResult result = compound.Create();
+        if (result.HasError()) return 0;
+        solid = result.Get().GetPtr();
+    }
+    // Preserve the model/physics shape origin and lower the provisional COM.
+    const float lowerBy = static_cast<float>(shape.buggy ? 0.40 : std::min(0.2, 0.2 * shape.chassisHalfExtent.y));
+    const JPH::Vec3 comOffset = shape.buggy
+        ? JPH::Vec3(0,-lowerBy,.08f)-solid->GetCenterOfMass()
+        : JPH::Vec3(0,-lowerBy-static_cast<float>(shape.chassisCenter.y),0);
+    const JPH::OffsetCenterOfMassShapeSettings offset(comOffset,solid.GetPtr());
     const JPH::ShapeSettings::ShapeResult hull = offset.Create();
     if (hull.HasError()) return 0;
 
@@ -482,6 +536,18 @@ World::Body World::addDynamicVehicleBody(const VehicleCollisionShape &shape, con
         // a last limit against falling flat.
         settings.mMaxPitchRollAngle = 1.02f;
     }
+    else if (shape.buggy)
+    {
+        JPH::Ref<JPH::WheeledVehicleControllerSettings> controller = new JPH::WheeledVehicleControllerSettings();
+        controller->mEngine.mMaxTorque = 240.0f;
+        controller->mEngine.mMaxRPM = 6500.0f;
+        controller->mDifferentials.resize(1);
+        controller->mDifferentials[0].mLeftWheel = 2;
+        controller->mDifferentials[0].mRightWheel = 3;
+        controller->mDifferentials[0].mLeftRightSplit = .5f;
+        controller->mDifferentials[0].mDifferentialRatio = 4.1f;
+        settings.mController = controller.GetPtr();
+    }
     else
         settings.mController = new SkidSteerControllerSettings(parameters);
     const double trackWidth = 0.5 * (std::abs(shape.wheels[1].center.x-shape.wheels[0].center.x) +
@@ -500,11 +566,20 @@ World::Body World::addDynamicVehicleBody(const VehicleCollisionShape &shape, con
             motorcycleWheel->mInertia = i == 0 ? 0.85f : 1.2f;
             wheel = motorcycleWheel.GetPtr();
         }
+        else if (shape.buggy)
+        {
+            JPH::Ref<JPH::WheelSettingsWV> buggyWheel = new JPH::WheelSettingsWV();
+            buggyWheel->mMaxSteerAngle = i < 2 ? .55f : 0.0f;
+            buggyWheel->mMaxBrakeTorque = i < 2 ? 1500.0f : 1100.0f;
+            buggyWheel->mMaxHandBrakeTorque = i >= 2 ? 1800.0f : 0.0f;
+            buggyWheel->mInertia = 2.1f;
+            wheel = buggyWheel.GetPtr();
+        }
         else
             wheel = new JPH::WheelSettings();
         // Scale suspension travel to the tire size, with nominal ride
         // height near the original GLB wheel centre at equilibrium.
-        const WheelSuspensionGeometry suspension = vehicleWheelSuspension(part.radius);
+        const WheelSuspensionGeometry suspension = vehicleWheelSuspension(part.radius,shape.buggy);
         wheel->mPosition = vec3({part.center.x, part.center.y + suspension.nominalLength, part.center.z});
         wheel->mSuspensionDirection = -JPH::Vec3::sAxisY();
         wheel->mSteeringAxis = shape.motorcycle && i == 0
@@ -515,7 +590,7 @@ World::Body World::addDynamicVehicleBody(const VehicleCollisionShape &shape, con
         wheel->mWidth = static_cast<float>(2.0 * part.halfWidth);
         wheel->mSuspensionMinLength = static_cast<float>(suspension.minLength);
         wheel->mSuspensionMaxLength = static_cast<float>(suspension.maxLength);
-        wheel->mSuspensionSpring = JPH::SpringSettings(JPH::ESpringMode::FrequencyAndDamping, 2.6f, 0.8f);
+        wheel->mSuspensionSpring = JPH::SpringSettings(JPH::ESpringMode::FrequencyAndDamping, shape.buggy ? 2.15f : 2.6f, 0.8f);
         settings.mWheels.push_back(wheel.GetPtr());
     }
 
@@ -556,6 +631,8 @@ World::Body World::addDynamicVehicleBody(const VehicleCollisionShape &shape, con
     record.constraint = constraint;
     record.trackWidthM = trackWidth;
     record.motorcycle = shape.motorcycle;
+    record.buggy = shape.buggy;
+    if (shape.buggy) Impl::buggyOf(record).SetDriverInput(0,0,1,1);
     if (shape.motorcycle)
     {
         JPH::MotorcycleController &controller = Impl::motorcycleOf(record);
@@ -598,7 +675,7 @@ World::Body World::addDynamicVehicleBody(const VehicleCollisionShape &shape, con
             return 0;
         }
     }
-    if (!shape.characterBoxes.empty()) {
+    if (!shape.buggy && !shape.characterBoxes.empty()) {
         JPH::StaticCompoundShapeSettings compound;
         for (const VehicleCharacterBox &part : shape.characterBoxes) {
             const JPH::Vec3 half = vec3(part.halfExtent);
@@ -679,7 +756,7 @@ bool World::setVehicleDriveInput(Body body, VehicleDriverInput input) {
 
 bool World::vehicleDriveState(Body body, VehicleDriveState &result) const {
     const std::unordered_map<Body, Impl::VehicleRecord>::const_iterator it = this->impl->vehicles.find(body);
-    if (it == this->impl->vehicles.end() || it->second.motorcycle) return false;
+    if (it == this->impl->vehicles.end() || (it->second.motorcycle || it->second.buggy)) return false;
     const SkidSteerController &controller = Impl::controllerOf(it->second);
     result.requested = it->second.requested;
     result.levers = controller.currentLevers();

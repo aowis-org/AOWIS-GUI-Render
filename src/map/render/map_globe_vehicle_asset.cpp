@@ -233,6 +233,38 @@ std::optional<MapGlobeVehicleWheelRig> mapGlobeVehicleWheelRig(const MapGlobeVeh
     return rig;
 }
 
+std::optional<MapGlobeVehicleWheelRig> mapGlobeBuggyWheelRig(const MapGlobeVehicleAsset &asset)
+{
+    const auto bounds = mapGlobeVehicleBounds(asset);
+    auto rig = mapGlobeVehicleWheelRig(asset);
+    if (!bounds || !rig) return std::nullopt;
+    const auto &p = rig->pivots;
+    if (std::abs(p[0].x()+.915f)>.04f || std::abs(p[0].z()-1.30f)>.04f
+        || std::abs(p[2].x()+.97f)>.04f || std::abs(p[2].z()+1.30f)>.04f)
+        return std::nullopt;
+    const auto relative = [&](double x,double y,double z) {
+        return aowis::physics::Vector{x-(bounds->minimum.x+bounds->maximum.x)*.5,
+            y-(bounds->minimum.y+bounds->maximum.y)*.5,(bounds->minimum.z+bounds->maximum.z)*.5-z};
+    };
+    rig->collisionShape.buggy = true;
+    // Main hull is below the cage; compound boxes cover the roll cage,
+    // nose and rear rack while leaving room beside the low side sill.
+    rig->collisionShape.chassisCenter = relative(0,.82,0);
+    rig->collisionShape.chassisHalfExtent = {.61,.46,1.48};
+    rig->collisionShape.characterBoxes = {
+        {relative(0,1.85,-.29),{.64,.08,.54},0},
+        {relative(0,1.40,-.76),{.65,.53,.08},0},
+        {relative(0,.58,1.85),{.49,.12,.17},0},
+        {relative(0,.77,1.60),{.46,.24,.31},0},
+        {relative(0,.56,-1.80),{.53,.12,.17},0},
+        {relative(0,1.20,-1.19),{.51,.36,.49},0}};
+    for (double side : {-1.0,1.0}) {
+        rig->collisionShape.characterBoxes.push_back({relative(side*.64,1.35,.37),{.055,.46,.095},-.53});
+        rig->collisionShape.characterBoxes.push_back({relative(side*.70,.60,-.04),{.09,.16,.51},0});
+    }
+    return rig;
+}
+
 std::optional<MapGlobeVehicleWheelRig> mapGlobeMotorbikeWheelRig(const MapGlobeVehicleAsset &asset)
 {
     const auto bounds = mapGlobeVehicleBounds(asset);

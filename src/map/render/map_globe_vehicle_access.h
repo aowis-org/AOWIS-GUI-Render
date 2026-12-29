@@ -146,14 +146,22 @@ inline bool mapGlobeMotorbikeApproach(aowis::physics::Vector feet)
         && feet.z>=-.92 && feet.z<=.06 && std::abs(feet.y)<=.55;
 }
 
+// Side access between the front and rear wheels, beside the low sill.
+inline constexpr aowis::physics::Vector MapGlobeBuggyEye{-.34,1.39,-.29};
+inline bool mapGlobeBuggyApproach(aowis::physics::Vector feet)
+{
+    return MapGlobeBoarding::finite(feet) && std::abs(feet.x)>=.81 && std::abs(feet.x)<=1.80
+        && feet.z>=-.65 && feet.z<=.40 && std::abs(feet.y)<=.55;
+}
+
 // Driver eye in the SHERP asset's metric coordinates (left seat, above
 // the cushion and ahead of the backrest). GLB axes are right/up/forward.
 inline MapGlobeVehicleChase mapGlobeVehicleCockpitCamera(
     const aowis::physics::BodyState &state, const MapGlobeVehicleBounds &bounds,
-    double yaw, double pitch, bool motorcycle = false)
+    double yaw, double pitch, bool motorcycle = false, bool buggy = false)
 {
     const auto origin = mapGlobeVehicleModelOrigin(state, bounds);
-    const auto eye = motorcycle ? MapGlobeMotorbikeEye : MapGlobeBoarding::DriverEye.eye;
+    const auto eye = buggy ? MapGlobeBuggyEye : motorcycle ? MapGlobeMotorbikeEye : MapGlobeBoarding::DriverEye.eye;
     const double right = eye.x, up = eye.y, front = eye.z;
     const double y = yaw * std::numbers::pi / 180.0;
     const double p = pitch * std::numbers::pi / 180.0;

@@ -596,3 +596,28 @@ translator resources; the Render library does not own or install translators.
 Use `aowis-render-bgfx-hud` to verify both live translation and RTL hitbox
 placement headlessly. Native/WASM screenshots and Arabic font shaping still
 need end-to-end acceptance on their actual Qt kits.
+
+### Desert expedition buggy
+
+The walk-mode chooser also offers `MapGlobeVehicleKind::Buggy` (stable
+value 2). The host supplies `:/vehicles/buggy.glb`,
+`:/vehicles/buggy-driver.glb` and `:/vehicles/buggy-preview.png`. The
+model uses the same metre-scale GLB frame as SHERP and the four named
+wheel nodes. A separate buggy rig measures each tire and pivot; it
+uses a low compound rigid chassis with cage and bumper boxes, four
+character-only wheel proxies, and Jolt's `WheeledVehicleController`
+with front-wheel steering and rear differential drive. The shared
+physics world still uses the existing SHERP and motorcycle controllers
+for those respective placement kinds. Suspension travel, engine torque,
+mass, braking and steering limits are provisional initial tuning values.
+
+Enter boards a stopped buggy from either side or safely dismounts it.
+Camera C switches between the left-seat driver eye and the shared chase
+camera, with the seated visual dummy omitted in FPS and seat fallback.
+Steering and suspension motion apply to the wheels and their shadows;
+the decorative springs and wishbone linkages are static in this
+first integration. As with other vehicles the host uses its configured
+movement keys; forward is throttle, backward brakes before selecting
+reverse, left/right steer and Shift allows a higher governed speed.
+The isolated `aowis-render-buggy-driver` test covers input transitions;
+`aowis-render-physics-buggy` covers the Jolt rig on flat ground.

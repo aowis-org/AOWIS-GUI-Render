@@ -51,7 +51,7 @@ void MapBgfxGlobeVehicleGpu::clear()
     this->wheel_rig.reset();
     this->entrance_rig.reset();
 }
-bool MapBgfxGlobeVehicleGpu::upload(const MapGlobeVehicleAsset &asset, bool articulateSherp, bool articulateMotorbike)
+bool MapBgfxGlobeVehicleGpu::upload(const MapGlobeVehicleAsset &asset, bool articulateSherp, bool articulateMotorbike, bool articulateBuggy)
 {
     clear();
     if (articulateSherp)
@@ -61,6 +61,8 @@ bool MapBgfxGlobeVehicleGpu::upload(const MapGlobeVehicleAsset &asset, bool arti
     }
     else if (articulateMotorbike)
         this->wheel_rig = mapGlobeMotorbikeWheelRig(asset);
+    else if (articulateBuggy)
+        this->wheel_rig = mapGlobeBuggyWheelRig(asset);
     bgfx::VertexLayout layout;
     layout.begin().add(bgfx::Attrib::Position,3,bgfx::AttribType::Float)
         .add(bgfx::Attrib::Normal,3,bgfx::AttribType::Float)
@@ -122,6 +124,7 @@ unsigned MapBgfxGlobeVehicleGpu::draw(bgfx::ViewId view, bgfx::ProgramHandle pro
     wheelLight.fill(lightLocal);
     QMatrix4x4 steering, frontSuspension;
     const bool bike = wheels && this->wheel_rig && this->wheel_rig->collisionShape.motorcycle;
+    const bool buggy = wheels && this->wheel_rig && this->wheel_rig->collisionShape.buggy;
     if (bike)
     {
         const QVector3D pivot = enu(this->wheel_rig->steeringPivot);
@@ -137,12 +140,14 @@ unsigned MapBgfxGlobeVehicleGpu::draw(bgfx::ViewId view, bgfx::ProgramHandle pro
         for (std::size_t i = 0; i < this->wheel_rig->collisionShape.wheelCount(); ++i)
         {
             wheelClip[i] = clipFromVehicle;
-            const std::optional<MapGlobeWheelMotion> motion = mapGlobeWheelMotion(this->wheel_rig->collisionShape.wheels[i].radius, (*wheels)[i]);
+            const std::optional<MapGlobeWheelMotion> motion = mapGlobeWheelMotion(this->wheel_rig->collisionShape.wheels[i].radius, (*wheels)[i],buggy);
             if (!motion) continue;
             const QVector3D pivot = enu(this->wheel_rig->pivots[i]);
             QMatrix4x4 local;
             if (bike && i == 0) local = steering;
             local.translate(pivot + QVector3D(0,0,float(motion->up_m)));
+            if (buggy && i < 2)
+                local.rotate(float((*wheels)[i].steerAngle * 180.0 / std::numbers::pi),0,0,1);
             local.rotate(float(motion->radians * 180.0 / std::numbers::pi), 1,0,0);
             local.translate(-pivot);
             wheelClip[i] = clipFromVehicle * local;

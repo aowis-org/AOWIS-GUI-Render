@@ -1621,14 +1621,16 @@ void testWalkingHud()
     QImage motorbike(480, 400, QImage::Format_ARGB32);
     sherp.fill(Qt::darkYellow);
     motorbike.fill(Qt::darkGray);
-    hud.setVehicleMenuImages(sherp, motorbike);
+    QImage buggy(480, 400, QImage::Format_ARGB32);
+    buggy.fill(Qt::darkGreen);
+    hud.setVehicleMenuImages(sherp, motorbike, buggy);
     hud.setVehicleMenu(true, false);
     hud.build(&canvas, &cache, frameInputs(false), palette);
     req(!canvas.overflowed(), "photo vehicle menu fits the draw budget");
 
     const auto findCards = [&](const QSizeF &viewport)
     {
-        std::array<QPointF, 2> cards{QPointF(-1,-1), QPointF(-1,-1)};
+        std::array<QPointF, 3> cards{QPointF(-1,-1), QPointF(-1,-1), QPointF(-1,-1)};
         for (double y = 0.0; y < viewport.height(); y += 8.0)
         {
             for (double x = 0.0; x < viewport.width(); x += 8.0)
@@ -1638,9 +1640,9 @@ void testWalkingHud()
                 MapBgfxHud::Command command;
                 if (hud.mouseRelease(x,y,&consumed,&command) == MapBgfxHud::Action::SpawnVehicle)
                 {
-                    req(consumed && command.value >= 0 && command.value < 2,
+                    req(consumed && command.value >= 0 && command.value < 3,
                         "vehicle card consumes click and returns a vehicle kind");
-                    if (command.value >= 0 && command.value < 2)
+                    if (command.value >= 0 && command.value < 3)
                         cards[command.value] = QPointF(x,y);
                 }
             }
@@ -1648,8 +1650,8 @@ void testWalkingHud()
         return cards;
     };
     const auto cards = findCards(frameInputs(false).viewport);
-    req(cards[0].x() >= 0.0 && cards[1].x() > cards[0].x(),
-        "SHERP and motorbike have independent clickable images");
+    req(cards[0].x() >= 0.0 && cards[1].x() > cards[0].x() && cards[2].x() > cards[1].x(),
+        "All three vehicles have independent clickable images");
     hud.mousePress(cards[0].x(), cards[0].y());
     bool consumed = false;
     req(hud.mouseRelease(cards[1].x(), cards[1].y(), &consumed) == MapBgfxHud::Action::None,
@@ -1664,8 +1666,8 @@ void testWalkingHud()
     rtl.viewport = QSizeF(320, 240);
     hud.build(&canvas, &cache, rtl, palette);
     const auto mirrored = findCards(rtl.viewport);
-    req(mirrored[1].x() >= 0.0 && mirrored[0].x() > mirrored[1].x(),
-        "both cards remain clickable in a compact RTL viewport");
+    req(mirrored[2].x() >= 0.0 && mirrored[0].x() > mirrored[1].x() && mirrored[1].x() > mirrored[2].x(),
+        "all three cards remain clickable in a compact RTL viewport");
     hud.setVehicleMenu(false, false);
     hud.setWalkingActive(false);
     hud.build(&canvas, &cache, frameInputs(false), palette);

@@ -220,9 +220,9 @@ public:
         this->hud.setVehicleMenu(open, failed);
         requestRedraw();
     }
-    void setVehicleMenuImages(const QImage &sherp, const QImage &motorbike)
+    void setVehicleMenuImages(const QImage &sherp, const QImage &motorbike, const QImage &buggy = {})
     {
-        this->hud.setVehicleMenuImages(sherp, motorbike);
+        this->hud.setVehicleMenuImages(sherp, motorbike, buggy);
         requestRedraw();
     }
     void clearVehicles();
@@ -666,6 +666,14 @@ private:
     std::optional<MapGlobeVehicleBounds> motorbike_rider_bounds;
     bool motorbike_rider_attempted = false;
     bool motorbike_rider_ready = false;
+    std::optional<MapGlobeVehicleBounds> buggy_bounds;
+    MapBgfxGlobeVehicleGpu buggy_gpu;
+    bool buggy_upload_attempted = false;
+    bool buggy_ready = false;
+    MapBgfxGlobeVehicleGpu buggy_driver_gpu;
+    std::optional<MapGlobeVehicleBounds> buggy_driver_bounds;
+    bool buggy_driver_attempted = false;
+    bool buggy_driver_ready = false;
     std::uint64_t next_vehicle_id = 1;
     std::optional<MapGlobeVehicleBounds> vehicle_bounds;
     MapBgfxGlobeVehicleGpu vehicle_gpu;

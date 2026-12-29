@@ -206,7 +206,7 @@ bool updateDrivingCamera(const MapGlobeSurfacePreparation &surface,
     const aowis::physics::BodyState &local, const MapGlobeVehicleBounds &bounds,
     MapGlobeWalking &walking, const aowis::physics::World &world,
     aowis::physics::World::Body ignored, double seconds, bool coverage_ready,
-    MapGlobeChaseDiagnostics &diagnostics, bool motorcycle)
+    MapGlobeChaseDiagnostics &diagnostics, bool motorcycle, bool buggy)
 {
     using Counter = MapRenderDiagnostics::Counter;
     const MapRenderDiagnostics::Scope timing(Counter::GlobeChaseCameraUpdate);
@@ -256,7 +256,7 @@ bool updateDrivingCamera(const MapGlobeSurfacePreparation &surface,
     };
     walking.setChaseDefaultAngle(mapGlobeVehicleChaseDefaultAngle(*extent));
     auto chase = walking.cockpitCamera()
-        ? mapGlobeVehicleCockpitCamera(body,bounds,walking.drivingYaw(),walking.drivingPitch(),motorcycle)
+        ? mapGlobeVehicleCockpitCamera(body,bounds,walking.drivingYaw(),walking.drivingPitch(),motorcycle,buggy)
         : mapGlobeVehicleChaseCamera(body,*extent,walking.drivingYaw(),walking.drivingPitch(),walking.chaseDistanceScale());
     if (!walking.cockpitCamera())
     {
@@ -428,7 +428,7 @@ bool updateDrivingCamera(const MapGlobeSurfacePreparation &surface,
                 walking.holdChaseEmergency(0.0);
                 // No safe exterior orbit: follow the driver seat temporarily.
                 // Do not toggle the user's selected camera mode.
-                const auto fallback = mapGlobeVehicleCockpitCamera(body,bounds,0.0,0.0,motorcycle);
+                const auto fallback = mapGlobeVehicleCockpitCamera(body,bounds,0.0,0.0,motorcycle,buggy);
                 walking.clearChaseTransition();
                 walking.setChaseCorrection(0.0);
                 walking.resolveChaseDistance(0.0, seconds);
@@ -680,7 +680,7 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advanceWalking(
                 const bool resetting = walking.advanceChaseCamera(seconds);
                 const bool moved = updateDrivingCamera(surface, this->impl->frame, body,
                     this->occupied_bounds, walking, this->impl->world, it->second, seconds, false,
-                    this->chase_diagnostics,this->occupied_motorbike);
+                    this->chase_diagnostics,occupiedMotorbike(),occupiedBuggy());
                 if (this->chase_diagnostics.mode != MapGlobeChaseMode::Waiting)
                     this->rider_visible = !walking.cockpitCamera() && this->chase_diagnostics.mode != MapGlobeChaseMode::SeatFallback;
                 if (moved || resetting)
@@ -710,7 +710,7 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advanceWalking(
         }
         const bool resetting = walking.advanceChaseCamera(seconds);
         const bool camera_moved = updateDrivingCamera(surface, this->impl->frame,body,this->occupied_bounds,walking,
-                                                       this->impl->world,it->second,seconds,true,this->chase_diagnostics,this->occupied_motorbike);
+                                                       this->impl->world,it->second,seconds,true,this->chase_diagnostics,occupiedMotorbike(),occupiedBuggy());
         if (this->chase_diagnostics.mode != MapGlobeChaseMode::Waiting)
             this->rider_visible = !walking.cockpitCamera() && this->chase_diagnostics.mode != MapGlobeChaseMode::SeatFallback;
         return camera_moved || resetting ? Step::Moved : Step::Unchanged;
@@ -815,12 +815,14 @@ void MapGlobeTerrainPhysics::syncVehicleColliders(
     const std::optional<MapGlobeVehicleBounds> &bounds, const MapGlobeEyePose &eye,
     const aowis::physics::VehicleCollisionShape *rigShape,
     const std::optional<MapGlobeVehicleBounds> &motorbikeBounds,
-    const aowis::physics::VehicleCollisionShape *motorbikeShape)
+    const aowis::physics::VehicleCollisionShape *motorbikeShape,
+    const std::optional<MapGlobeVehicleBounds> &buggyBounds,
+    const aowis::physics::VehicleCollisionShape *buggyShape)
 {
 #ifdef AOWIS_RENDER_HAS_PHYSICS
     if (!this->impl)
         return;
-    if (!eye.ground_walk || vehicles.empty() || (!bounds && !motorbikeBounds))
+    if (!eye.ground_walk || vehicles.empty() || (!bounds && !motorbikeBounds && !buggyBounds))
     {
         clearVehicleColliders();
         return;
@@ -837,17 +839,19 @@ void MapGlobeTerrainPhysics::syncVehicleColliders(
     for (const MapGlobeVehiclePlacement &vehicle : vehicles)
     {
         const bool bike = vehicle.kind == MapGlobeVehicleKind::Motorbike;
-        const auto &assetBounds = bike ? motorbikeBounds : bounds;
+        const bool buggy = vehicle.kind == MapGlobeVehicleKind::Buggy;
+        const auto &assetBounds = buggy ? buggyBounds : bike ? motorbikeBounds : bounds;
         if (!assetBounds) continue;
         const auto extent = mapGlobeVehicleHalfExtent(*assetBounds);
-        const auto shape = bike ? (motorbikeShape ? std::optional(*motorbikeShape) : std::nullopt)
+        const auto shape = buggy ? (buggyShape ? std::optional(*buggyShape) : std::nullopt)
+            : bike ? (motorbikeShape ? std::optional(*motorbikeShape) : std::nullopt)
             : (rigShape ? std::optional(*rigShape) : mapGlobeSherpCollisionShape(*assetBounds));
-        if (!extent || !shape || shape->motorcycle != bike) continue;
+        if (!extent || !shape || shape->motorcycle != bike || shape->buggy != buggy) continue;
         auto collision_extent = *extent;
         double droop = 0.0;
         for (std::size_t i=0;i<shape->wheelCount();++i)
         {
-            const auto suspension = aowis::physics::vehicleWheelSuspension(shape->wheels[i].radius);
+            const auto suspension = aowis::physics::vehicleWheelSuspension(shape->wheels[i].radius,buggy);
             droop = std::max(droop,suspension.maxLength-suspension.nominalLength);
         }
         collision_extent.y += droop;
@@ -881,11 +885,11 @@ void MapGlobeTerrainPhysics::syncVehicleColliders(
         if (!vehicle.physical_state && !liftNewVehicleAboveTerrain(surface, this->impl->frame, collision_extent, initial))
             continue;
 
-        const auto body = this->impl->world.addDynamicVehicleBody(*shape, initial, bike ? 320.0 : VehicleMassKg,
+        const auto body = this->impl->world.addDynamicVehicleBody(*shape, initial, buggy ? 900.0 : bike ? 320.0 : VehicleMassKg,
             vehicle.wheel_states ? &*vehicle.wheel_states : nullptr);
         this->impl->vehicle_bodies.emplace(vehicle.id, body);
         if (body == 0)
-            qWarning() << (bike ? "Motorcycle dynamic body creation failed" : "SHERP dynamic body creation failed");
+            qWarning() << (buggy ? "Buggy dynamic body creation failed" : bike ? "Motorcycle dynamic body creation failed" : "SHERP dynamic body creation failed");
     }
 
     for (auto it = this->impl->vehicle_bodies.begin(); it != this->impl->vehicle_bodies.end();)
@@ -907,6 +911,8 @@ void MapGlobeTerrainPhysics::syncVehicleColliders(
     (void)rigShape;
     (void)motorbikeBounds;
     (void)motorbikeShape;
+    (void)buggyBounds;
+    (void)buggyShape;
 #endif
 }
 
@@ -1059,7 +1065,7 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advanceBoarding(MapGlobeWalking &wal
             this->impl->character = 0;
             this->occupied_vehicle_id = session.id;
             this->occupied_bounds = session.bounds;
-            this->occupied_motorbike = false;
+            this->occupied_kind = MapGlobeVehicleKind::Sherp;
             this->rider_visible = false;
             walking = seated;
         }
@@ -1081,7 +1087,7 @@ bool MapGlobeTerrainPhysics::toggleDriving(const MapGlobeSurfacePreparation &sur
 #ifdef AOWIS_RENDER_HAS_PHYSICS
     using aowis::physics::BodyState;
     using aowis::physics::Vector;
-    if (this->occupied_motorbike) return false;
+    if (this->occupied_kind != MapGlobeVehicleKind::Sherp) return false;
     if (this->boarding || walking.boardingVehicle())
     {
         cancelBoarding(walking,false);
@@ -1242,9 +1248,19 @@ bool MapGlobeTerrainPhysics::toggleMotorbikeDriving(const MapGlobeSurfacePrepara
     MapGlobeWalking &walking, const MapGlobeVehicleBounds &bounds,
     std::span<const MapGlobeVehiclePlacement> placements)
 {
+    return toggleSideEntryDriving(surface,walking,bounds,placements,MapGlobeVehicleKind::Motorbike);
+}
+
+bool MapGlobeTerrainPhysics::toggleSideEntryDriving(const MapGlobeSurfacePreparation &surface,
+    MapGlobeWalking &walking, const MapGlobeVehicleBounds &bounds,
+    std::span<const MapGlobeVehiclePlacement> placements, MapGlobeVehicleKind kind)
+{
 #ifdef AOWIS_RENDER_HAS_PHYSICS
     using namespace MapGlobeBoarding;
     using aowis::physics::BodyState;
+    const bool buggy = kind == MapGlobeVehicleKind::Buggy;
+    if (!buggy && kind != MapGlobeVehicleKind::Motorbike) return false;
+    const Vector seatEye = buggy ? MapGlobeBuggyEye : MapGlobeMotorbikeEye;
     if (!this->impl || !this->coverage_ready || surface.windowDirty()
         || this->boarding || walking.boardingVehicle() || !mapGlobeVehicleHalfExtent(bounds))
         return false;
@@ -1256,29 +1272,29 @@ bool MapGlobeTerrainPhysics::toggleMotorbikeDriving(const MapGlobeSurfacePrepara
             || character.ground != aowis::physics::CharacterGroundState::OnGround)
             return false;
         std::uint64_t selected = 0;
-        BodyState bike;
+        BodyState selectedBody;
         double nearest = 2.0;
         for (const MapGlobeVehiclePlacement &placement : placements)
         {
-            if (placement.kind != MapGlobeVehicleKind::Motorbike) continue;
+            if (placement.kind != kind) continue;
             const auto it = this->impl->vehicle_bodies.find(placement.id);
             BodyState body;
             if (it == this->impl->vehicle_bodies.end() || it->second == 0
                 || !this->impl->world.bodyState(it->second,body) || !stable(body))
                 continue;
             const Vector localFeet = toModel(body,bounds,character.feet);
-            if (!mapGlobeMotorbikeApproach(localFeet)) continue;
-            const double distance = std::hypot(localFeet.x,localFeet.z+.45);
+            if (!(buggy ? mapGlobeBuggyApproach(localFeet) : mapGlobeMotorbikeApproach(localFeet))) continue;
+            const double distance = std::hypot(localFeet.x,localFeet.z+(buggy ? .12 : .45));
             if (distance < nearest)
             {
                 const auto eye = walking.eyePose().eye;
                 if (this->impl->world.cameraCastFraction(this->impl->frame.toLocal({eye.x,eye.y,eye.z}),
-                    fromModel(body,bounds,MapGlobeMotorbikeEye),.12,it->second) < .999) continue;
-                selected = placement.id; bike = body; nearest = distance;
+                    fromModel(body,bounds,seatEye),.12,it->second) < .999) continue;
+                selected = placement.id; selectedBody = body; nearest = distance;
             }
         }
         if (selected == 0) return false;
-        const auto seat = boardingEye(this->impl->frame,bike,bounds,{MapGlobeMotorbikeEye,0,0});
+        const auto seat = boardingEye(this->impl->frame,selectedBody,bounds,{seatEye,0,0});
         if (!seat) return false;
         MapGlobeWalking seated = walking;
         if (!seated.setDrivingCamera(seat->eye,seat->heading,seat->pitch)) return false;
@@ -1288,14 +1304,14 @@ bool MapGlobeTerrainPhysics::toggleMotorbikeDriving(const MapGlobeSurfacePrepara
         this->impl->character = 0;
         this->occupied_vehicle_id = selected;
         this->occupied_bounds = bounds;
-        this->occupied_motorbike = true;
+        this->occupied_kind = kind;
         this->rider_visible = false;
         this->chase_diagnostics.mode = MapGlobeChaseMode::Cockpit;
         walking = seated;
         return true;
     }
 
-    if (!this->occupied_motorbike || !walking.drivingVehicle() || this->impl->character != 0)
+    if (this->occupied_kind != kind || !walking.drivingVehicle() || this->impl->character != 0)
         return false;
     parkVehicles();
     const auto it = this->impl->vehicle_bodies.find(this->occupied_vehicle_id);
@@ -1306,7 +1322,7 @@ bool MapGlobeTerrainPhysics::toggleMotorbikeDriving(const MapGlobeSurfacePrepara
     // Keep occupancy if neither side has a supported, clear standing capsule.
     for (double side : {-1.0,1.0})
     {
-        const Vector ecef = this->impl->frame.toEcef(fromModel(body,bounds,{side*1.20,0,-.40}));
+        const Vector ecef = this->impl->frame.toEcef(fromModel(body,bounds,{side*(buggy ? 1.48 : 1.20),0,buggy ? -.12 : -.40}));
         CoordinateWGS84 coordinate;
         if (!GeoWgs84Ellipsoid::ecefToGeodetic(GeoWgs84Ellipsoid::EcefPositionD{ecef.x,ecef.y,ecef.z},
             &coordinate.longitude_deg,&coordinate.latitude_deg)) continue;
@@ -1318,7 +1334,7 @@ bool MapGlobeTerrainPhysics::toggleMotorbikeDriving(const MapGlobeSurfacePrepara
         const auto spawn = GeoWgs84Ellipsoid::geodeticToEcefD(coordinate.longitude_deg,coordinate.latitude_deg,height+.05);
         const Vector feet = this->impl->frame.toLocal({spawn.x,spawn.y,spawn.z});
         if (std::abs(toModel(body,bounds,feet).y)>.55 || !landingClear(this->impl->world,feet)) continue;
-        // Nearby wheel/handlebar proxies are not part of rigid camera casts.
+        // Nearby wheel and body detail proxies are not part of rigid camera casts.
         bool blocked = false;
         for (const auto &entry : this->impl->vehicle_bodies)
         {
@@ -1329,7 +1345,7 @@ bool MapGlobeTerrainPhysics::toggleMotorbikeDriving(const MapGlobeSurfacePrepara
                 blocked = true;
         }
         if (blocked) continue;
-        const auto facing = boardingEye(this->impl->frame,body,bounds,{MapGlobeMotorbikeEye,-side*90.0,0});
+        const auto facing = boardingEye(this->impl->frame,body,bounds,{seatEye,-side*90.0,0});
         if (!facing) continue;
         const auto character = this->impl->world.addCharacter(feet);
         if (character==0) continue;
@@ -1338,7 +1354,7 @@ bool MapGlobeTerrainPhysics::toggleMotorbikeDriving(const MapGlobeSurfacePrepara
         this->walking_started = true;
         this->occupied_vehicle_id = 0;
         this->occupied_bounds = {};
-        this->occupied_motorbike = false;
+        this->occupied_kind = MapGlobeVehicleKind::Sherp;
         this->rider_visible = false;
         this->chase_diagnostics = {};
         walking = MapGlobeWalking(coordinate.longitude_deg,coordinate.latitude_deg,height+.05,facing->heading);
@@ -1349,6 +1365,7 @@ bool MapGlobeTerrainPhysics::toggleMotorbikeDriving(const MapGlobeSurfacePrepara
     (void)walking;
     (void)bounds;
     (void)placements;
+    (void)kind;
 #endif
     return false;
 }
@@ -1407,7 +1424,7 @@ void MapGlobeTerrainPhysics::reset()
     this->walking_started = false;
     this->occupied_vehicle_id = 0;
     this->occupied_bounds = {};
-    this->occupied_motorbike = false;
+    this->occupied_kind = MapGlobeVehicleKind::Sherp;
     this->rider_visible = false;
     this->boarding.reset();
     this->boarding_interrupted = false;
