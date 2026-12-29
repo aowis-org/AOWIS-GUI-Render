@@ -636,7 +636,7 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
         else if (this->driving_active)
             detail = this->vehicle_interaction_failed
                 ? tr("Exit unavailable — clear space at the front or rear and try Enter")
-                : tr("%1: drive · Mouse: look · Release keys: brake").arg(keys);
+                : tr("%1: drive · Shift: faster · Mouse: look · Release keys: coast").arg(keys);
         else if (this->vehicle_menu_open)
             detail = this->vehicle_entrance_preview_failed
                 ? tr("Entrance test unavailable — approach a stopped SHERP · Tab / Esc: close")

@@ -119,7 +119,7 @@ void SkidSteerController::PostCollide(float seconds, JPH::PhysicsSystem &)
     if (this->levers.throttle > 0.0f && this->levers.maxSpeedMps > 0.0f) {
         const float speed = this->driveline_speed * this->levers.direction;
         const float force = std::min(this->parameters.maxDriveForceN,
-            this->parameters.drivePowerW / std::max(speed, 0.5f));
+            this->levers.enginePower * this->parameters.drivePowerW / std::max(speed, 0.5f));
         const float governor = std::clamp((this->levers.maxSpeedMps - speed) /
             (0.1f * this->levers.maxSpeedMps), 0.0f, 1.0f);
         this->driveline_speed += this->levers.direction * this->levers.throttle * governor * force *

@@ -169,6 +169,10 @@ speed. Steering alone while stopped adds a little throttle and pivots about
 the braked inside wheels; while rolling it turns under braking. Releasing
 everything coasts to a stop at about 1.2 m/s^2 (using the brakes on a
 descent) and then holds. The opposite direction brakes before changing gear.
+The run modifier boosts: twice the governed speed (18 instead of 9 m/s
+forwards) with three times the engine power, which is beyond the real vehicle.
+Grip and brakes stay the same, so boosted turns are wider; releasing the
+modifier lifts the throttle until the normal speed is reached.
 `parkVehicles()` applies full brakes at once; a parked vehicle ignores empty
 requests until a key is pressed. Requests, lever positions and side speeds
 are available from `World::vehicleDriveState()` for diagnostics.

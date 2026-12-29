@@ -10,6 +10,7 @@ namespace aowis::physics {
 struct VehicleDriverInput {
     double forward = 0.0;
     double turnRight = 0.0;
+    bool boost = false; // faster and stronger than the real vehicle
 };
 
 inline bool validVehicleDriverInput(const VehicleDriverInput &input)
@@ -30,6 +31,7 @@ struct VehicleLevers {
     float throttle = 0.0f;       // 0 .. 1
     float direction = 1.0f;      // +1 forward gear, -1 reverse gear
     float maxSpeedMps = 0.0f;    // governed speed for this throttle
+    float enginePower = 1.0f;    // 1 = the real engine, more while boosting
     float leftClutch = 1.0f;
     float rightClutch = 1.0f;
     float leftBrake = 1.0f;
@@ -62,6 +64,11 @@ inline constexpr double VehicleMaxForwardMps = 9.0;
 inline constexpr double VehicleMaxReverseMps = 5.0;
 // With the steering held at full, the driver eases off to this speed.
 inline constexpr double VehicleCorneringMps = 5.0;
+// Boost: twice the speed. Drag at that speed needs more than the real 44 hp,
+// so the engine gets stronger too; grip, clutches and brakes do not.
+inline constexpr double VehicleBoostSpeedFactor = 2.0;
+inline constexpr double VehicleBoostPowerFactor = 3.0;
+inline constexpr double VehicleBoostCorneringMps = 8.0;
 // Comfortable sideways acceleration; roughly half of the grip on firm soil.
 inline constexpr double VehicleCorneringAccel = 3.5;
 inline constexpr double VehicleMaxYawRate = 1.15;
@@ -117,6 +124,7 @@ public:
             this->lever = 0.0;
             this->lever_trim = 0.0;
         }
+        this->boost = approach(this->boost, input.boost ? 1.0 : 0.0, seconds / 0.5);
         const double speed = std::abs(motion.forwardMps);
         const bool wantsDrive = std::abs(input.forward) >= 0.01;
 
@@ -178,11 +186,18 @@ public:
         }
 
         // --- Throttle --------------------------------------------------
-        double governed = direction > 0.0 ? VehicleMaxForwardMps : VehicleMaxReverseMps;
+        double governed = (direction > 0.0 ? VehicleMaxForwardMps : VehicleMaxReverseMps) *
+            (1.0 + (VehicleBoostSpeedFactor - 1.0) * this->boost);
+        // Too fast for the present gear, for example after a boost: lift off,
+        // so engine drag brings the speed down.
+        const double overspeed = motion.forwardMps * direction - governed;
+        throttle *= std::clamp(1.0 - (overspeed - 0.3) / 0.7, 0.0, 1.0);
+        const double cornering = VehicleCorneringMps +
+            (VehicleBoostCorneringMps - VehicleCorneringMps) * this->boost;
         // The governed speed is that of the outside wheels, which run ahead
         // of the vehicle's centre in a turn.
         const double outsideExtra = std::max(0.0, yaw) * 0.5 * motion.trackWidthM;
-        governed += (std::min(governed, VehicleCorneringMps + outsideExtra + 0.5) - governed) * steer;
+        governed += (std::min(governed, cornering + outsideExtra + 0.5) - governed) * steer;
         if (pivoting) {
             // A steady engine speed turns smoothly; correcting the throttle
             // against the yaw rate would only make the scrubbing tires jerk.
@@ -215,6 +230,7 @@ public:
         levers.throttle = static_cast<float>(this->throttle_pedal);
         levers.direction = static_cast<float>(direction);
         levers.maxSpeedMps = static_cast<float>(governed);
+        levers.enginePower = static_cast<float>(1.0 + (VehicleBoostPowerFactor - 1.0) * this->boost);
         const double clutch = vehicleLeverClutch(this->lever);
         const double insideBrake = std::max(this->brake_pedal, vehicleLeverBrake(this->lever));
         // While slowing down, relieving the outside brake steers as well.
@@ -236,6 +252,7 @@ private:
     bool is_holding = false;
     bool inside_right = true;
     double steering = 0.0;
+    double boost = 0.0;
     double lever = 0.0;
     double lever_trim = 0.0;
     double throttle_pedal = 0.0;

@@ -32,9 +32,11 @@ struct Rig {
     Rig(const VehicleCollisionShape &shape, double slopeDegrees)
     {
         // Uphill is straight ahead (-Z).
-        const double rise = 300.0 * std::tan(slopeDegrees / degrees);
+        // Large enough for half a minute of boosted driving.
+        constexpr double size = 1000.0;
+        const double rise = size * std::tan(slopeDegrees / degrees);
         this->ok = this->world.addTerrainMesh({},
-            {{-300,rise,-300},{-300,-rise,300},{300,-rise,300},{300,rise,-300}}, {0,1,2,0,2,3}) != 0;
+            {{-size,rise,-size},{-size,-rise,size},{size,-rise,size},{size,rise,-size}}, {0,1,2,0,2,3}) != 0;
         BodyState initial;
         initial.center = {0,1.4,0};
         this->vehicle = this->world.addDynamicVehicleBody(shape,initial,1500);
@@ -214,6 +216,34 @@ int main(int argc, char **argv)
             CHECK(std::abs(now.yaw) < 1.6);
         }
         CHECK(heading*degrees < -20);
+        CHECK(rig.ok);
+    }
+
+    // --- Boost: about twice as fast, and still no spin -----------------------
+    {
+        Rig rig(shape,0);
+        const double normal = rig.drive({1,0},8).forward;
+        Sample now = rig.drive({1,0,true},9);
+        std::cerr << "Top speed " << normal*3.6 << " km/h, boosted " << now.forward*3.6 << " km/h\n";
+        CHECK(normal > 8 && normal < 9);
+        CHECK(now.forward > 1.85*normal && now.forward < 2.1*normal);
+        for (int i=0; i<240; ++i) {
+            now = rig.step({1,(i/60)%2 == 0 ? 1.0 : -1.0,true});
+            CHECK(std::abs(now.yaw) < 0.6 && std::abs(now.side) < 4 && now.body.axisY.y > 0.98);
+        }
+        // Releasing the boost slows down without the brakes.
+        rig.drive({1,0,true},4);
+        for (int i=0; i<600; ++i) {
+            now = rig.step({1,0,false});
+            CHECK(now.drive.levers.leftBrake == 0 && now.drive.levers.rightBrake == 0);
+        }
+        CHECK(std::abs(now.forward-normal) < 0.5);
+        now = rig.drive({-1,0,true},9);
+        CHECK(now.forward < -8 && now.forward > -10.5);
+        // Shift by itself is not a drive request.
+        rig.drive({},10);
+        now = rig.drive({0,0,true},2);
+        CHECK(std::abs(now.forward) < 0.02 && now.drive.levers.leftBrake == 1);
         CHECK(rig.ok);
     }
 

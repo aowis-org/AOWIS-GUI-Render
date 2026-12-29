@@ -691,7 +691,7 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advanceWalking(
     if (this->occupied_vehicle_id != 0)
     {
         const auto it = this->impl->vehicle_bodies.find(this->occupied_vehicle_id);
-        const aowis::physics::VehicleDriverInput input{forward,right};
+        const aowis::physics::VehicleDriverInput input{forward,right,running};
         if (it == this->impl->vehicle_bodies.end() || it->second == 0
             || !this->impl->world.setVehicleDriveInput(it->second,input)
             || !this->impl->world.advance(seconds))
