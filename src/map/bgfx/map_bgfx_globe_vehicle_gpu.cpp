@@ -130,7 +130,7 @@ unsigned MapBgfxGlobeVehicleGpu::draw(bgfx::ViewId view, bgfx::ProgramHandle pro
                         enu(this->wheel_rig->steeringAxis));
         steering.translate(-pivot);
         frontSuspension = steering;
-        const auto motion = mapGlobeWheelMotion(this->wheel_rig->collisionShape.wheels[0].radius,(*wheels)[0]);
+        const std::optional<MapGlobeWheelMotion> motion = mapGlobeWheelMotion(this->wheel_rig->collisionShape.wheels[0].radius,(*wheels)[0]);
         if (motion) frontSuspension.translate(0,0,float(motion->up_m));
     }
     if (wheels && this->wheel_rig)
@@ -159,7 +159,9 @@ unsigned MapBgfxGlobeVehicleGpu::draw(bgfx::ViewId view, bgfx::ProgramHandle pro
         for (std::size_t i=0; i<motion.size(); ++i)
         {
             const MapGlobeEntranceTransform &m = motion[i];
-            const auto x = m.rotate({1,0,0}), y = m.rotate({0,1,0}), z = m.rotate({0,0,1});
+            const aowis::physics::Vector x = m.rotate({1,0,0});
+            const aowis::physics::Vector y = m.rotate({0,1,0});
+            const aowis::physics::Vector z = m.rotate({0,0,1});
             const QMatrix4x4 local(float(x.x),float(y.x),float(z.x),float(m.translation.x),
                 float(x.y),float(y.y),float(z.y),float(m.translation.y),
                 float(x.z),float(y.z),float(z.z),float(m.translation.z),

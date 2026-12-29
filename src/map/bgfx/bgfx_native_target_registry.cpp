@@ -2,8 +2,10 @@
 
 #include <utility>
 
-BgfxNativeTargetRegistry::BgfxNativeTargetRegistry(Create create, Bind bind, Destroy destroy)
-    : create_api(std::move(create)), bind_api(std::move(bind)), destroy_api(std::move(destroy))
+BgfxNativeTargetRegistry::BgfxNativeTargetRegistry(Create create, Bind bind, Destroy destroy,
+                                                   Resize resize)
+    : create_api(std::move(create)), bind_api(std::move(bind)), destroy_api(std::move(destroy)),
+      resize_api(std::move(resize))
 {
     if (!this->create_api)
     {
@@ -28,6 +30,21 @@ BgfxNativeTargetRegistry::BgfxNativeTargetRegistry(Create create, Bind bind, Des
         this->destroy_api = [](bgfx::FrameBufferHandle framebuffer)
         {
             bgfx::destroy(framebuffer);
+        };
+    }
+    if (!this->resize_api)
+    {
+        this->resize_api = [](bgfx::FrameBufferHandle framebuffer, const BgfxNativeSurface &surface)
+        {
+            // The pinned bgfx never calls wl_egl_window_resize() for a
+            // secondary window: its buffers would keep their old size.
+            const bgfx::RendererType::Enum renderer = bgfx::getRendererType();
+            if (surface.handle_type == bgfx::NativeWindowHandleType::Wayland
+                && (renderer == bgfx::RendererType::OpenGL
+                    || renderer == bgfx::RendererType::OpenGLES))
+                return false;
+            bgfx::updateSwapChain(framebuffer, surface.swapChain());
+            return true;
         };
     }
 }
@@ -129,15 +146,8 @@ bool BgfxNativeTargetRegistry::resizeWindow(const void *client,
             return false;
         if (target.surface.width == surface.width && target.surface.height == surface.height)
             return true;
-        // Allocate before retiring the old target: an allocation failure
-        // must leave the existing visible window drawable.
-        const bgfx::FrameBufferHandle replacement =
-            this->create_api(surface);
-        if (!bgfx::isValid(replacement))
+        if (!this->resize_api(target.framebuffer, surface))
             return false;
-        this->bind_api(target.view_id, replacement);
-        this->destroy_api(target.framebuffer);
-        target.framebuffer = replacement;
         target.surface = surface;
         return true;
     }

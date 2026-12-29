@@ -22,6 +22,9 @@ MapBgfxMapView  (AOWIS::RenderMap)      frame loop / host frames, device lifecyc
   |             (InterfaceServerMapREST from RenderMapRest, or the host's own)
   +-- BgfxDeviceManager, BgfxFrameCoordinator,
       BgfxNativeTargetRegistry (RenderDevice)
+
+BgfxCanvasView  (AOWIS::RenderMap)      a host's own 2D shapes and text in a native
+                                        window, on the same device
 ```
 
 Everything below `MapBgfxMapView` is toolkit-neutral. Qt Widgets and Qt Quick

@@ -31,6 +31,18 @@ assert "AOWIS::RenderGeometry" in cmake
 for path in (root / "src/map/bgfx").glob("*.cpp"):
     text = path.read_text()
     assert not re.search(r"\bauto\s+\w", text), path
+# Every surface that can own the device starts it in one place, and a host's
+# other 2D drawing needs no bgfx: the canvas view is toolkit-neutral too.
+map_view = (root / "src/map/bgfx/map_bgfx_map_view.cpp").read_text()
+window_device = (root / "src/map/bgfx/bgfx_window_device.cpp").read_text()
+canvas = (root / "src/map/bgfx/bgfx_canvas_view.h").read_text() + \
+    (root / "src/map/bgfx/bgfx_canvas_view.cpp").read_text()
+assert "MapBgfxBackend::usableRenderers()" in window_device
+for text in [map_view, canvas]:
+    assert "BgfxWindowDevice::start(request)" in text
+    assert "usableRenderers()" not in text and "requestedRenderer()" not in text
+assert "class BgfxCanvasViewHost" in canvas
+assert not re.search(r"\bQWidget\b|createWindowContainer|guiConfiguration|\bauto\s+\w", canvas + window_device)
 # Geodesy and terrain data: Render-owned, using only Qt, GeographicLib and
 # MODEL's geodetic value types; never the GUI's headers or services.
 assert "add_library(aowis-render-geo STATIC" in cmake

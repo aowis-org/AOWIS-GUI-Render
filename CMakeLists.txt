@@ -69,6 +69,25 @@ if(AOWIS_RENDER_BUILD_GEOMETRY_TESTS)
         add_test(NAME aowis-render-${AOWIS_GEOMETRY_TEST}
             COMMAND aowis-render-${AOWIS_GEOMETRY_TEST}-tests)
     endforeach()
+    # 2D imagery tiles: continuity across levels, coverage, wrap and clamp,
+    # ancestor and child fallback.
+    add_executable(aowis-render-bgfx-2d-imagery-layout-tests
+        tests/bgfx_2d_imagery_layout_test.cpp)
+    target_link_libraries(aowis-render-bgfx-2d-imagery-layout-tests PRIVATE AOWIS::RenderGeometry)
+    add_test(NAME aowis-render-bgfx-2d-imagery-layout
+        COMMAND aowis-render-bgfx-2d-imagery-layout-tests)
+    set_tests_properties(aowis-render-bgfx-2d-imagery-layout PROPERTIES LABELS "aowis;geometry")
+    # Synthetic 10k/50k/100k editor icon projection and ordering workloads,
+    # apart from GPU, DEM and frame timings. CTest runs tiny workloads with
+    # correctness checks only (--smoke); the full suite is the executable
+    # without arguments.
+    add_executable(aowis-render-map-bgfx-globe-icon-benchmark
+        tests/map_bgfx_globe_icon_benchmark.cpp)
+    target_link_libraries(aowis-render-map-bgfx-globe-icon-benchmark PRIVATE AOWIS::RenderGeometry)
+    add_test(NAME aowis-render-map-bgfx-globe-icon-benchmark-smoke
+        COMMAND aowis-render-map-bgfx-globe-icon-benchmark --smoke)
+    set_tests_properties(aowis-render-map-bgfx-globe-icon-benchmark-smoke PROPERTIES
+        LABELS "aowis;performance")
     add_executable(aowis-render-vehicle-skid-steer-tests tests/render_vehicle_skid_steer_test.cpp)
     target_link_libraries(aowis-render-vehicle-skid-steer-tests PRIVATE AOWIS::RenderGeometry)
     add_test(NAME aowis-render-vehicle-skid-steer COMMAND aowis-render-vehicle-skid-steer-tests)
@@ -820,6 +839,22 @@ target_compile_features(aowis-render-device PUBLIC cxx_std_20)
 target_include_directories(aowis-render-device PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src>)
 target_link_libraries(aowis-render-device PUBLIC bgfx AOWIS::RenderGeometry)
+if(AOWIS_RENDER_BUILD_GEOMETRY_TESTS)
+    # Ownership, view IDs, native targets and two or three views on one device,
+    # with injected bgfx functions: no GPU and no native window.
+    foreach(aowis_device_test IN ITEMS bgfx_device_manager bgfx_frame_coordinator
+            bgfx_native_target_registry bgfx_two_view_coordination bgfx_three_view_camera)
+        string(REPLACE "_" "-" aowis_device_test_name "${aowis_device_test}")
+        add_executable(aowis-render-${aowis_device_test_name}-tests
+            tests/${aowis_device_test}_test.cpp)
+        target_link_libraries(aowis-render-${aowis_device_test_name}-tests
+            PRIVATE AOWIS::RenderDevice)
+        add_test(NAME aowis-render-${aowis_device_test_name}
+            COMMAND aowis-render-${aowis_device_test_name}-tests)
+        set_tests_properties(aowis-render-${aowis_device_test_name} PROPERTIES
+            LABELS "aowis;rendering")
+    endforeach()
+endif()
 endif()
 
 if(AOWIS_RENDER_BUILD_MAP_CORE)
@@ -899,6 +934,13 @@ if(AOWIS_RENDER_BUILD_MAP_CORE)
         add_test(NAME aowis-render-globe-texture-pixels
             COMMAND aowis-render-globe-texture-pixels-tests)
         set_tests_properties(aowis-render-globe-texture-pixels PROPERTIES LABELS "aowis;rendering")
+        # Cell placement, gutters, page sizing, LRU reuse of the imagery pages.
+        add_executable(aowis-render-bgfx-2d-imagery-atlas-tests
+            tests/bgfx_2d_imagery_atlas_test.cpp)
+        target_link_libraries(aowis-render-bgfx-2d-imagery-atlas-tests PRIVATE AOWIS::RenderCore)
+        add_test(NAME aowis-render-bgfx-2d-imagery-atlas
+            COMMAND aowis-render-bgfx-2d-imagery-atlas-tests)
+        set_tests_properties(aowis-render-bgfx-2d-imagery-atlas PROPERTIES LABELS "aowis;rendering")
     endif()
 
     # Parent-hosted link/resource regressions need the selected family too.
@@ -1007,7 +1049,8 @@ endif()
 # symbology / picking / snapshot adapter, decluttered labels and the native
 # HUD (layout, input, legend), and MapBgfxMapView: the toolkit-neutral map
 # view (frame loop, device lifecycle, native-window event routing, picking,
-# terrain queries). Host assets (model textures, HUD images), settings and the
+# terrain queries). BgfxCanvasView draws a host's own 2D shapes and text next
+# to it on the same device. Host assets (model textures, HUD images), settings and the
 # window embedding are injected by the host (MapBgfxMapViewHost: the GUI's Qt
 # Widgets surface, the mobile Qt Quick item); native handles come from
 # AOWIS::RenderQtSurface unless the host overrides the capture.
@@ -1024,6 +1067,10 @@ endif()
 if(AOWIS_RENDER_BUILD_MAP)
     find_package(Qt6 REQUIRED COMPONENTS Core Gui)
     add_library(aowis-render-map STATIC
+        src/map/bgfx/bgfx_window_device.h
+        src/map/bgfx/bgfx_window_device.cpp
+        src/map/bgfx/bgfx_canvas_view.h
+        src/map/bgfx/bgfx_canvas_view.cpp
         src/map/bgfx/map_bgfx_2d_snapshot_adapter.h
         src/map/bgfx/map_bgfx_2d_symbology.h
         src/map/bgfx/map_bgfx_2d_picking.h
@@ -1063,12 +1110,13 @@ if(AOWIS_RENDER_BUILD_MAP)
     endif()
 
     if(AOWIS_RENDER_BUILD_GEOMETRY_TESTS)
-        # CPU sides only, no bgfx device: entity-style texels, 2D picking,
-        # layer visibility, HUD layout/input/legend, label placement, the
-        # map view's host contract (never shown, so never initialized) and
-        # the native-window focus policy.
+        # CPU sides only, no bgfx device: entity-style texels, the 2D scene and
+        # its thick-line mesh, 2D picking, layer visibility, HUD
+        # layout/input/legend, label placement, the host contracts of the map
+        # view (never shown, so never initialized) and the canvas view (no
+        # native handles offscreen) and the native-window focus policy.
         foreach(aowis_render_map_test IN ITEMS
-                bgfx_entity_style bgfx_2d_picking map_bgfx_layer_visibility bgfx_hud bgfx_labels
+                bgfx_entity_style bgfx_2d_scene bgfx_2d_mesh bgfx_canvas_view bgfx_2d_picking map_bgfx_layer_visibility bgfx_hud bgfx_labels
                 map_bgfx_map_view map_input_focus_policy map_benchmark_key_filter bgfx_frame_coordinator_flush
                 terrain_line_mesh)
             string(REPLACE "_" "-" aowis_render_map_test_name "${aowis_render_map_test}")

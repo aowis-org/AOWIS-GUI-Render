@@ -10,7 +10,7 @@ submodule (`external/AOWIS-GUI-Render`) by:
 
 | Host | Toolkit | How it hosts the map |
 | --- | --- | --- |
-| AOWIS-SERVER-GUI | Qt Widgets: native Linux/Windows/macOS, WebAssembly | `MapBgfxMapView` in its own native window (`RenderTarget::NativeWindow`), embedded by the GUI's `MapBgfxSurface` |
+| AOWIS-SERVER-GUI | Qt Widgets: native Linux/Windows/macOS, WebAssembly | `MapBgfxMapView` in its own native window (`RenderTarget::NativeWindow`), embedded by the GUI's `MapBgfxSurface`; the Projects graph in a `BgfxCanvasView` |
 | AOWIS-GUI-Mobile | Qt Quick: Android, Linux desktop | `MapBgfxMapView` inside Qt Quick's OpenGL / OpenGL ES scene graph (`RenderTarget::HostContext`), hosted by Mobile's `MobileMapView` item |
 
 Both hosts get the same map. A host supplies only what is toolkit- or
@@ -79,7 +79,7 @@ A host switches on what it uses; the defaults build everything.
 | `AOWIS::RenderDevice` | bgfx, RenderGeometry (no Qt) | The process's single bgfx device, frame coordinator, native target registry and the native surface descriptor |
 | `AOWIS::RenderCore` | Qt Gui, RenderDevice, RenderNetwork, RenderGlobe | 2D and globe GPU uploads and draws, imagery atlases, terrain buffers and index pools, sky and heatmap GPU, HUD text cache, embedded shaders |
 | `AOWIS::RenderQtSurface` | Qt Gui (GuiPrivate optional), RenderDevice | `BgfxQtNativeSurface`: a `QWindow`'s native window and display handles (X11, Wayland, Windows, macOS) |
-| `AOWIS::RenderMap` | RenderCore, RenderGlobeNetwork, RenderGlobeTerrain, RenderMapData, RenderQtSurface | The map: `MapBgfxMapView` with its renderers (2D symbology and picking, globe network and surface, labels, HUD) |
+| `AOWIS::RenderMap` | RenderCore, RenderGlobeNetwork, RenderGlobeTerrain, RenderMapData, RenderQtSurface | The map: `MapBgfxMapView` with its renderers (2D symbology and picking, globe network and surface, labels, HUD); `BgfxCanvasView` for a host's own 2D drawing |
 
 The host builds `MapBgfxMapView` and links `AOWIS::RenderMap`, plus
 `AOWIS::RenderMapRest` when it loads tiles from aowis-server-map.

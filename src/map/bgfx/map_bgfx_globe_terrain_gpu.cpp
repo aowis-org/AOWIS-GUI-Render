@@ -160,7 +160,7 @@ bool MapBgfxGlobeTerrainGpu::drawTile(bgfx::ViewId view,
     bgfx::setTexture(0, this->tile_sampler, imagery, std::uint32_t(kTileSamplerFlags));
     bindSurface(frame, tile_rect);
     bgfx::setState(kSurfaceState);
-    const auto heatmap_sampler_flags = std::uint32_t(kTileSamplerFlags |
+    const std::uint32_t heatmap_sampler_flags = std::uint32_t(kTileSamplerFlags |
         ((heatmap && heatmap->point_sampling) ? BGFX_SAMPLER_MIN_POINT | BGFX_SAMPLER_MAG_POINT : 0));
     if (shadow != nullptr && shadowReady() && bgfx::isValid(shadow->atlas)
         && shadow->sampling.count() > 0 && shadow->sampling.count() <= MapGlobeVehicleShadowAtlas::Slots)

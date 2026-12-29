@@ -1,6 +1,8 @@
 #include "map/bgfx/map_bgfx_map_view.h"
 #include "map/bgfx/map_bgfx_hillshade_light.h"
 #include <functional>
+#include <optional>
+#include <span>
 #include "map/bgfx/map_bgfx_2d_snapshot_adapter.h"
 #include "map/core/map_input_focus_policy.h"
 #include "map/core/map_benchmark_key_filter.h"
@@ -8,6 +10,7 @@
 #include "map/bgfx/bgfx_antialiasing.h"
 #include "map/bgfx/bgfx_device_manager.h"
 #include "map/bgfx/bgfx_qt_native_surface.h"
+#include "map/bgfx/bgfx_window_device.h"
 #include "map/bgfx/map_bgfx_backend.h"
 #include "map/core/map_model.h"
 #include "map/data/map_terrain_repository.h"
@@ -126,23 +129,14 @@ int imageryUploadBudget(bool globe, bool camera_moving)
     return MapTileStreamingPolicy::uploadBudget(
         globe, camera_moving, globe ? globe_override : two_d_override);
 }
-// VSYNC: presentation pacing (see MapFramePacer). MSAA is not a reset flag
-// in the pinned bgfx: the user's level goes in SwapChain::flags
-// (currentSwapChainFlags(), bgfx_antialiasing.h).
-// FLIP_AFTER_RENDER: with BGFX_CONFIG_MULTITHREADED=0 bgfx by default
-// presents (swaps) the frame rendered by the previous bgfx::frame() call at
-// the start of the next one. The map renders on demand, so the last frame
-// before it goes idle was never shown: a released selection rectangle, a
-// cleared tile selection or a just arrived tile stayed on screen as the
-// frame before, until anything else asked for a redraw. Presenting right
-// after rendering shows every frame (and one frame earlier).
+// The back buffer's reset flags are BgfxWindowDevice::ResetFlags; the user's
+// MSAA level goes in SwapChain::flags (currentSwapChainFlags()).
 // MSAA is NOT used on WebGL: bgfx's OpenGL ES MSAA back buffer calls
 // glFramebufferTexture2DMultisampleEXT (EXT_multisampled_render_to_texture),
 // which WebGL does not provide. The function pointer stays NULL and the first
 // frame traps with "RuntimeError: null function" inside
 // RendererContextGL::submit(). The browser multisamples the canvas instead:
 // the WebGL context is created with antialias=true (createBrowserContext()).
-constexpr uint32_t kMapBgfxResetFlags = BGFX_RESET_VSYNC | BGFX_RESET_FLIP_AFTER_RENDER;
 // Fallback when the platform reports no usable refresh rate.
 constexpr double kFallbackRefreshHz = 60.0;
 #ifdef Q_OS_WASM
@@ -806,7 +800,7 @@ void MapBgfxMapView::setTerrainRepository(MapTerrainRepository *terrain_reposito
         if (this->globe_ready && this->map_model->viewMode() == MapViewMode::Globe)
             requestRedraw();
     });
-    const auto redrawNative=[this](const QString &) {
+    const std::function<void(const QString &)> redrawNative=[this](const QString &) {
         if (this->globe_ready && this->map_model->viewMode()==MapViewMode::Globe) requestRedraw();
     };
     connect(this->terrain_repository,&MapTerrainRepository::signalNativeDemGridAvailable,this,redrawNative);
@@ -923,7 +917,7 @@ MapGlobeWalkingStep MapBgfxMapView::advanceWalkingPhysics(
     }
     const bool camera_mode_changed = previous_cockpit != walking.cockpitCamera();
     const std::uint64_t boardingBefore = this->terrain_physics.boardingVehicleId();
-    const auto previousBoarding = this->terrain_physics.boardingSample();
+    const std::optional<MapGlobeBoarding::Sample> previousBoarding = this->terrain_physics.boardingSample();
     const bool drivingBefore = walking.drivingVehicle();
     if (drivingBefore && boardingBefore == 0)
         for (const MapGlobeVehiclePlacement &vehicle : this->vehicles)
@@ -934,7 +928,7 @@ MapGlobeWalkingStep MapBgfxMapView::advanceWalkingPhysics(
             }
     const MapGlobeWalkingStep step = this->terrain_physics.advanceWalking(this->globe_surface->preparation(),
         walking, right, forward, seconds, running);
-    const auto boarding = this->terrain_physics.boardingSample();
+    const std::optional<MapGlobeBoarding::Sample> boarding = this->terrain_physics.boardingSample();
     const double now = double(this->hud_clock.elapsed())/1000.0;
     for (MapGlobeVehiclePlacement &vehicle : this->vehicles)
     {
@@ -2252,7 +2246,7 @@ void MapBgfxMapView::renderGlobe(const QSizeF &logical, bool camera_moving)
             vehicle_poses.reserve(std::size_t(this->vehicles.size()));
             const double now = double(this->hud_clock.elapsed()) / 1000.0;
             const bool walking = this->map_model->globeEyePose() && this->map_model->globeEyePose()->ground_walk;
-            const auto boarding = this->terrain_physics.boardingSample();
+            const std::optional<MapGlobeBoarding::Sample> boarding = this->terrain_physics.boardingSample();
             for (MapGlobeVehiclePlacement &vehicle : this->vehicles)
             {
                 if (vehicle.kind!=MapGlobeVehicleKind::Sherp) continue;
@@ -2348,7 +2342,7 @@ void MapBgfxMapView::renderGlobe(const QSizeF &logical, bool camera_moving)
                 if (bike.physical_state)
                 {
                     const auto &state = *bike.physical_state;
-                    const auto model_origin = mapGlobeVehicleModelOrigin(state,*this->motorbike_bounds);
+                    const aowis::physics::Vector model_origin = mapGlobeVehicleModelOrigin(state,*this->motorbike_bounds);
                     origin = {model_origin.x,model_origin.y,model_origin.z};
                     basis.setColumn(0,QVector4D(state.axisX.x,state.axisX.y,state.axisX.z,0));
                     basis.setColumn(1,QVector4D(-state.axisZ.x,-state.axisZ.y,-state.axisZ.z,0));
@@ -2357,7 +2351,7 @@ void MapBgfxMapView::renderGlobe(const QSizeF &logical, bool camera_moving)
                 else
                 {
                     origin = GeoWgs84Ellipsoid::geodeticToEcefD(bike.longitude,bike.latitude,bike.height);
-                    const auto frame = GeoWgs84Ellipsoid::localFrameAtGeodetic(bike.longitude,bike.latitude,bike.height);
+                    const GeoWgs84Ellipsoid::LocalFrame frame = GeoWgs84Ellipsoid::localFrameAtGeodetic(bike.longitude,bike.latitude,bike.height);
                     basis.setColumn(0,QVector4D(frame.east,0));
                     basis.setColumn(1,QVector4D(frame.north,0));
                     basis.setColumn(2,QVector4D(frame.up,0));
@@ -2365,7 +2359,7 @@ void MapBgfxMapView::renderGlobe(const QSizeF &logical, bool camera_moving)
                 }
                 double lon=bike.longitude,lat=bike.latitude;
                 GeoWgs84Ellipsoid::ecefToGeodetic(origin,&lon,&lat);
-                const auto frame = GeoWgs84Ellipsoid::localFrameAtGeodetic(lon,lat,0);
+                const GeoWgs84Ellipsoid::LocalFrame frame = GeoWgs84Ellipsoid::localFrameAtGeodetic(lon,lat,0);
                 const QVector3D enu = mapBgfxHillshadeLightEnu();
                 const QVector3D lightEcef = frame.east * enu.x() + frame.north * enu.y() + frame.up * enu.z();
                 vehicle_poses.push_back({origin,basis,lightEcef,frame.up,
@@ -2696,7 +2690,8 @@ void MapBgfxMapView::renderGlobeOverlay(const QSizeF &logical)
     frustum.highest_m = 9000.0 * vertical_exaggeration;
     const int side_axis[4] = {0, 0, 1, 1};
     const double side_sign[4] = {1.0, -1.0, 1.0, -1.0};
-    const auto side_plane = [&](int side, double margin) -> MapBgfxGlobeIconIndex::Plane
+    const std::function<MapBgfxGlobeIconIndex::Plane(int, double)> side_plane =
+        [&](int side, double margin) -> MapBgfxGlobeIconIndex::Plane
     {
         const int row = side_axis[side];
         const double sign = side_sign[side];
@@ -2871,7 +2866,7 @@ void MapBgfxMapView::renderHud(const QSizeF &logical, const MapBgfx2d::Camera &c
     const std::optional<MapGlobeEyePose> &eye_pose = this->map_model->globeEyePose();
     this->hud.setWalkingActive(eye_pose && eye_pose->ground_walk);
     this->hud.setDrivingActive(this->terrain_physics.drivingVehicle(),this->terrain_physics.occupiedMotorbike());
-    const auto boarding = this->terrain_physics.boardingSample();
+    const std::optional<MapGlobeBoarding::Sample> boarding = this->terrain_physics.boardingSample();
     this->hud.setBoardingStage(boarding ? std::optional(boarding->stage) : std::nullopt);
     MapBgfxHud::FrameInputs inputs;
     inputs.viewport = logical;
@@ -3237,7 +3232,7 @@ void MapBgfxMapView::synchronizeGeometry()
         static_cast<std::uint32_t>(pixels.width()),
         static_cast<std::uint32_t>(pixels.height()));
     swap_chain.flags = swap_chain_flags;
-    bgfx::reset(kMapBgfxResetFlags, &swap_chain);
+    bgfx::reset(BgfxWindowDevice::ResetFlags, &swap_chain);
     this->last_swap_chain_flags = swap_chain_flags;
     // An antialiasing change alone moves no camera: present it.
     if (antialiasing_changed)
@@ -3309,70 +3304,27 @@ bool MapBgfxMapView::initializeBackend()
     const QSize pixels = physicalSize();
     settings.swapChain.width = static_cast<uint32_t>(pixels.width());
     settings.swapChain.height = static_cast<uint32_t>(pixels.height());
-    settings.reset = kMapBgfxResetFlags;
+    settings.reset = BgfxWindowDevice::ResetFlags;
     settings.swapChain.flags = currentSwapChainFlags();
     this->last_swap_chain_flags = settings.swapChain.flags;
 
-    // Renderer choice is delegated to bgfx (RendererType::Count ranks the
-    // platform's renderers and falls through when one fails to initialise).
-    // AOWIS only adds two things on top: an optional diagnostic override, and
-    // a retry when bgfx picks a renderer for which this build embeds no
-    // shaders (e.g. D3D shaders need a Windows-hosted shaderc).
-    QVector<bgfx::RendererType::Enum> attempts;
-#ifdef Q_OS_WASM
-    // WebGL 2 is the only renderer compiled for the browser build.
-    attempts.append(bgfx::RendererType::OpenGLES);
-#else
-    const bgfx::RendererType::Enum requested = MapBgfxBackend::requestedRenderer();
-    if (requested != bgfx::RendererType::Count)
-        attempts.append(requested);
-    attempts.append(bgfx::RendererType::Count);
-    const QVector<bgfx::RendererType::Enum> usable = MapBgfxBackend::usableRenderers();
-    for (const bgfx::RendererType::Enum renderer : usable)
-    {
-        if (!attempts.contains(renderer))
-            attempts.append(renderer);
-    }
-#endif
-
-    for (const bgfx::RendererType::Enum attempt : attempts)
-    {
-        settings.type = attempt;
-        this->startup_step = "bgfx::init()";
-        qInfo() << "bgfx map: bgfx::init() for"
-                << (attempt == bgfx::RendererType::Count
-                    ? "automatic selection" : bgfx::getRendererName(attempt));
-        if (!BgfxDeviceManager::shared().initialize(
-                this, settings,
-                [this]() { return this->host->mapViewVisible(); },
-                [this]() { shutdownBackend(); }))
-        {
-            qWarning() << "bgfx init failed for"
-                       << (attempt == bgfx::RendererType::Count
-                           ? "automatic selection" : bgfx::getRendererName(attempt));
-            continue;
-        }
-        if (!adoptInitializedDevice())
-            continue;
-        return true;
-    }
-    return false;
+    BgfxWindowDevice::Request request;
+    request.owner = this;
+    request.name = "bgfx map";
+    request.settings = settings;
+    request.visibility = [this]() { return this->host->mapViewVisible(); };
+    request.retire = [this]() { shutdownBackend(); };
+    request.attempting = [this]() { this->startup_step = "bgfx::init()"; };
+    request.adopt = [this]() { return adoptInitializedDevice(); };
+    return BgfxWindowDevice::start(request);
 }
 
-// After a successful bgfx::init(): the renderer has shaders in this build,
-// the map's views and default target are reserved, and every GPU part is
-// created. On false the device is shut down again (the caller may try the
-// next renderer).
+// After a successful bgfx::init() with a renderer this build has shaders for:
+// reserves the map's views and default target and creates every GPU part. On
+// false the device is shut down again (the caller may try the next renderer).
 bool MapBgfxMapView::adoptInitializedDevice()
 {
     const bgfx::RendererType::Enum selected = bgfx::getRendererType();
-    if (!MapBgfxBackend::shadersAvailable(selected))
-    {
-        qWarning() << "bgfx selected" << bgfx::getRendererName(selected)
-                   << "but this build has no shaders for it; trying the next renderer";
-        BgfxDeviceManager::shared().shutdown(this);
-        return false;
-    }
     const BgfxFrameCoordinator::ViewRange views =
         BgfxDeviceManager::shared().frames().reserve(this, kMapBgfxViewCount);
     if (!views.valid())
@@ -3480,7 +3432,7 @@ bool MapBgfxMapView::initializeHostContext(const HostContext &context)
         return false;
     }
     this->last_physical_size = pixels;
-    if (!adoptInitializedDevice())
+    if (!BgfxWindowDevice::acceptRenderer(this, "bgfx map") || !adoptInitializedDevice())
     {
         fail(QStringLiteral("bgfx map GPU resources could not be created in the host's graphics context"));
         return false;
@@ -4999,9 +4951,9 @@ bool MapBgfxMapView::toggleVehicleDriving(MapGlobeWalking &walking)
         && this->map_model->globeEyePose() && this->map_model->globeEyePose()->ground_walk;
     this->vehicle_camera_toggle_pending = false;
     const std::uint64_t boardingBefore = this->terrain_physics.boardingVehicleId();
-    const auto previousBoarding = this->terrain_physics.boardingSample();
+    const std::optional<MapGlobeBoarding::Sample> previousBoarding = this->terrain_physics.boardingSample();
     bool changed = false;
-    const auto placements = std::span(this->vehicles.constData(),std::size_t(this->vehicles.size()));
+    const std::span<const MapGlobeVehiclePlacement> placements(this->vehicles.constData(),std::size_t(this->vehicles.size()));
     const bool bikeOccupied = this->terrain_physics.occupiedMotorbike();
     if (ready && this->motorbike_ready && this->motorbike_bounds
         && (bikeOccupied || !this->terrain_physics.drivingVehicle()))
@@ -5015,7 +4967,7 @@ bool MapBgfxMapView::toggleVehicleDriving(MapGlobeWalking &walking)
         parkSherpVehicles();
     else
     {
-        const auto boarding = this->terrain_physics.boardingSample();
+        const std::optional<MapGlobeBoarding::Sample> boarding = this->terrain_physics.boardingSample();
         const double now = double(this->hud_clock.elapsed())/1000.0;
         for (MapGlobeVehiclePlacement &vehicle : this->vehicles)
         {
@@ -5034,7 +4986,7 @@ bool MapBgfxMapView::toggleVehicleDriving(MapGlobeWalking &walking)
 
 bool MapBgfxMapView::toggleSherpEntrancePreview(const MapGlobeWalking &walking)
 {
-    const auto fail = [this]() {
+    const std::function<bool()> fail = [this]() {
         this->hud.setVehicleEntrancePreviewFailed(true);
         requestRedraw();
         return false;
@@ -5046,9 +4998,9 @@ bool MapBgfxMapView::toggleSherpEntrancePreview(const MapGlobeWalking &walking)
         || walking.drivingVehicle() || walking.boardingVehicle()
         || this->terrain_physics.drivingVehicle() || this->terrain_physics.boardingVehicleId()!=0)
         return fail();
-    const auto extent = mapGlobeVehicleHalfExtent(*this->vehicle_bounds);
+    const std::optional<aowis::physics::Vector> extent = mapGlobeVehicleHalfExtent(*this->vehicle_bounds);
     if (!extent) return fail();
-    const auto feet = walking.feetPosition();
+    const GeoWgs84Ellipsoid::EcefPositionD feet = walking.feetPosition();
     const aowis::physics::Vector player{feet.x,feet.y,feet.z};
     MapGlobeVehiclePlacement *selected = nullptr;
     double nearest = 2.0;

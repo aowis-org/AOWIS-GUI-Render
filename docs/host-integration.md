@@ -512,6 +512,21 @@ Qt Quick's OpenGL / OpenGL ES scene graph:
 - The item's geometry is the view's size (`handleHostResized()`); every host
   frame redraws completely, since Qt Quick clears the framebuffer.
 
+### Other 2D drawing: `BgfxCanvasView`
+
+A host view that is not a map (the GUI's Projects graph) uses
+`BgfxCanvasView` instead of calling bgfx. The host implements
+`BgfxCanvasViewHost`: visibility, logical size, antialiasing samples,
+embedding or hiding the native `window()`, input, and `buildCanvas()`, which
+fills a shape canvas and a text canvas in logical pixels. It calls `show()`,
+`hide()` and `requestRedraw()`.
+
+The canvas starts the device when it is the first visible surface, through
+the same `BgfxWindowDevice::start()` as the map, and otherwise attaches a
+secondary swapchain. Hiding it releases everything, including an owned
+device. When the GPU path is not usable, `unavailable()` is true and the host
+draws its own fallback.
+
 ### Tiles and terrain from aowis-server-map
 
 ```cpp

@@ -18,8 +18,11 @@ public:
     using Create = std::function<bgfx::FrameBufferHandle(const BgfxNativeSurface &)>;
     using Bind = std::function<void(std::uint16_t, bgfx::FrameBufferHandle)>;
     using Destroy = std::function<void(bgfx::FrameBufferHandle)>;
+    // false: this backend cannot resize the swapchain in place.
+    using Resize = std::function<bool(bgfx::FrameBufferHandle, const BgfxNativeSurface &)>;
 
-    explicit BgfxNativeTargetRegistry(Create create = {}, Bind bind = {}, Destroy destroy = {});
+    explicit BgfxNativeTargetRegistry(Create create = {}, Bind bind = {}, Destroy destroy = {},
+                                      Resize resize = {});
 
     BgfxNativeTargetRegistry(const BgfxNativeTargetRegistry &) = delete;
     BgfxNativeTargetRegistry &operator=(const BgfxNativeTargetRegistry &) = delete;
@@ -33,8 +36,13 @@ public:
     // physical size). No global reset is performed for secondary windows.
     bool attachWindow(const void *client, std::uint16_t view_id,
                       const BgfxNativeSurface &surface, bool swap_chain_supported);
-    // Resize replaces only the secondary framebuffer. If a toolkit has
-    // replaced the native surface, release first and attach a new target.
+    // Resizes the secondary swapchain in place; its framebuffer and view
+    // binding stay. Never by creating a second one first: a native window can
+    // have only one swapchain (OpenGL refuses the second, Vulkan and D3D11
+    // retire the first, which a later destroy would then free twice).
+    // On false (the toolkit replaced the native surface, or OpenGL on
+    // Wayland, see the .cpp) release the target, present one frame so that
+    // bgfx really destroys it, and attach the window again.
     bool resizeWindow(const void *client, const BgfxNativeSurface &surface);
     bool release(const void *client);
     bool contains(const void *client) const;
@@ -58,6 +66,7 @@ private:
     Create create_api;
     Bind bind_api;
     Destroy destroy_api;
+    Resize resize_api;
     std::vector<Target> targets;
 };
 
