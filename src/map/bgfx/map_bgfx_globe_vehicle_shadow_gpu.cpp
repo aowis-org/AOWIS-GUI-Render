@@ -152,7 +152,6 @@ bool MapBgfxGlobeVehicleShadowFrame::affectsTile(const MapGlobeSurfaceTile &tile
 
 MapBgfxGlobeVehicleShadowFrame MapBgfxGlobeVehicleShadowGpu::bake(
     bgfx::ViewId maskView,const MapBgfxGlobeGpu::Input &resources,
-    const MapBgfxGlobeVehicleGpu &vehicle,const MapGlobeVehicleBounds &bounds,
     const MapGlobeCamera &camera,std::span<const MapBgfxGlobeVehicleDrawPose> poses)
 {
     MapBgfxGlobeVehicleShadowFrame result;
@@ -169,6 +168,7 @@ MapBgfxGlobeVehicleShadowFrame MapBgfxGlobeVehicleShadowGpu::bake(
     struct Candidate { std::size_t index; double distance; };
     std::vector<Candidate> candidates;
     for (std::size_t i=0;i<poses.size();++i) {
+        if (poses[i].gpu == nullptr || poses[i].bounds == nullptr) continue;
         const GeoWgs84Ellipsoid::EcefPositionD &p = poses[i].origin;
         const double distance = std::hypot(p.x-eye.x,p.y-eye.y,p.z-eye.z);
         if (std::isfinite(distance) && distance<=MaxCameraDistanceM)
@@ -199,6 +199,8 @@ MapBgfxGlobeVehicleShadowFrame MapBgfxGlobeVehicleShadowGpu::bake(
         if (!frame) continue;
         double lon=0,lat=0;
         if (!GeoWgs84Ellipsoid::ecefToGeodetic(pose.origin,&lon,&lat)) continue;
+        const MapBgfxGlobeVehicleGpu &vehicle = *pose.gpu;
+        const MapGlobeVehicleBounds &bounds = *pose.bounds;
         const MapGlobeVehicleBounds casterBounds = vehicle.entranceRig()
             ? mapGlobeVehicleEntranceBounds(bounds,*vehicle.entranceRig(),pose.entrance) : bounds;
         const double radius = maskRadius(casterBounds,vehicle.wheelRig());

@@ -202,6 +202,7 @@ public:
     // Returns false if walking is inactive, terrain height is unavailable,
     // or the temporary vehicle inventory is full.
     bool spawnSherpAhead(double distance_m = 8.0);
+    bool spawnVehicleAhead(MapGlobeVehicleKind kind, double distance_m = 8.0);
     // The future driver/seat selection supplies the stable placement ID.
     // Input is ignored when the local physics world cannot support it.
     bool setSherpDriveInput(std::uint64_t id, aowis::physics::VehicleDriverInput input);
@@ -216,6 +217,11 @@ public:
         if (open)
             parkSherpVehicles();
         this->hud.setVehicleMenu(open, failed);
+        requestRedraw();
+    }
+    void setVehicleMenuImages(const QImage &sherp, const QImage &motorbike)
+    {
+        this->hud.setVehicleMenuImages(sherp, motorbike);
         requestRedraw();
     }
     void clearVehicles();
@@ -650,6 +656,17 @@ private:
     // hitTest() (const) applies pending inputs before picking (slice 4).
     static constexpr qsizetype MaximumVehicles = 256;
     QVector<MapGlobeVehiclePlacement> vehicles;
+    // Motorcycle is parked geometry, never passed to the SHERP Jolt rig,
+    // doors or occupancy logic. It has its own GPU asset and bounds.
+    struct ParkedMotorbike
+    {
+        double longitude = 0.0, latitude = 0.0, height = 0.0, heading = 0.0, pitch = 0.0;
+    };
+    QVector<ParkedMotorbike> motorbikes;
+    std::optional<MapGlobeVehicleBounds> motorbike_bounds;
+    MapBgfxGlobeVehicleGpu motorbike_gpu;
+    bool motorbike_upload_attempted = false;
+    bool motorbike_ready = false;
     std::uint64_t next_vehicle_id = 1;
     std::optional<MapGlobeVehicleBounds> vehicle_bounds;
     MapBgfxGlobeVehicleGpu vehicle_gpu;

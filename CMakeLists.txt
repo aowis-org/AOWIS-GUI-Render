@@ -346,6 +346,7 @@ if(AOWIS_RENDER_BUILD_GLOBE_MODELS)
         src/map/render/map_globe_tank_model.cpp
         src/map/render/map_globe_reservoir_model.h
         src/map/render/map_globe_vehicle_collision.h
+        src/map/render/map_globe_vehicle_kind.h
         src/map/render/map_globe_vehicle_asset.h
         src/map/render/map_globe_vehicle_asset.cpp
         src/map/render/map_globe_reservoir_model.cpp)

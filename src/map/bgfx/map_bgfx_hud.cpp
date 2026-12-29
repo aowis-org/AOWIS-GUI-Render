@@ -222,6 +222,30 @@ void MapBgfxHud::setFont(const QFont &font)
     }
 }
 
+void MapBgfxHud::setVehicleMenuImages(const QImage &sherp, const QImage &motorbike)
+{
+    this->sherp_menu_image = sherp;
+    this->motorbike_menu_image = motorbike;
+}
+
+void MapBgfxHud::setVehicleMenu(bool open, bool failed)
+{
+    if (this->vehicle_menu_open != open)
+    {
+        // The last frame's buttons must not answer clicks after closing or
+        // before the menu has actually been drawn again.
+        this->hit_boxes.clear();
+        this->blocking_panels.clear();
+        this->armed = Target();
+        this->hovered = Target();
+        this->press_consumed = false;
+    }
+    this->vehicle_menu_open = open;
+    this->vehicle_spawn_failed = failed;
+    this->vehicle_interaction_failed = false;
+    this->vehicle_entrance_preview_failed = false;
+}
+
 void MapBgfxHud::setImages(const QImage &crosshair, const QImage &fullscreen,
                            const QImage &fullscreen_exit, const QImage &zoom_in, const QImage &zoom_out)
 {
@@ -578,7 +602,7 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
     const double ratio = cache->devicePixelRatio();
 
     // Crosshair (MapRenderHudWidget: :/icon/crosshair.png, 60x60 keep aspect).
-    if (!this->crosshair_image.isNull())
+    if (!this->crosshair_image.isNull() && !this->vehicle_menu_open)
     {
         QSizeF size = QSizeF(this->crosshair_image.size());
         size.scale(CrosshairExtentPx, CrosshairExtentPx, Qt::KeepAspectRatio);
@@ -592,8 +616,8 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
 
     if (this->walking_active)
     {
-        // Captured FPS input: display only a crosshair and useful controls,
-        // never leave interactive map controls under the hidden cursor.
+        // Walking hides the ordinary map controls. The vehicle menu is the
+        // only interactive HUD while the walking pointer is released.
         QStringList move_keys;
         for (const QString &key : {this->navigation_keys.pan_up, this->navigation_keys.pan_left,
                                    this->navigation_keys.pan_down, this->navigation_keys.pan_right})
@@ -607,7 +631,7 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
                 : tr("Boarding SHERP — Enter: cancel · Esc: return to map"))
             : this->driving_active
             ? tr("Driving SHERP — C: camera · M: map · Enter: exit · Esc: return to map")
-            : this->vehicle_menu_open ? tr("Vehicles — SHERP")
+            : this->vehicle_menu_open ? tr("Vehicles")
             : tr("Walking — M: map · Tab: vehicles · Enter: board · Esc: return to map");
         const QString keys = move_keys.isEmpty()
             ? tr("Arrow keys") : tr("%1 or arrows").arg(move_keys.join(QStringLiteral(" / ")));
@@ -641,17 +665,31 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
             detail = this->vehicle_entrance_preview_failed
                 ? tr("Entrance test unavailable — approach a stopped SHERP · Tab / Esc: close")
                 : this->vehicle_spawn_failed
-                    ? tr("Spawn failed — Enter: retry · 2: test entrance · Tab / Esc: close")
-                    : tr("Enter: spawn SHERP · 2: test entrance · Tab / Esc: close");
+                    ? tr("Spawn failed — select a vehicle to retry · Tab / Esc: close")
+                    : tr("Click to spawn · Enter: SHERP · 2: test entrance · Tab / Esc: close");
         else if (this->vehicle_interaction_failed)
             detail = tr("Cannot board — approach the front or rear entrance of a stopped SHERP");
+        const bool menu = this->vehicle_menu_open && !this->driving_active && !this->boarding_stage;
+        const double gap = 8.0;
+        // Limit texture-atlas cost on high-DPI displays. Both cards use
+        // the same 6:5 frame, with source image aspect ratios preserved.
+        const double max_card_width = std::min({240.0, 400.0 / std::max(1.0, ratio),
+            (viewport_width - 2.0 * MarginPx - 2.0 * FramePaddingPx - gap) * 0.5,
+            (viewport_height - 105.0) * 1.2});
+        const double card_width = menu ? std::max(0.0, std::floor(max_card_width)) : 0.0;
+        const double image_height = std::floor(card_width * 5.0 / 6.0);
+        const double card_label_height = std::ceil(cache->measure(tr("Motorbike"), this->bold_font).height() + 8.0);
+        const double card_height = image_height + card_label_height + 6.0;
+        const bool cards_visible = menu && card_width >= 28.0;
         const int available = std::max(1, int(viewport_width - 2.0 * MarginPx - 2.0 * FramePaddingPx));
         const QString visible_title = QFontMetricsF(this->bold_font).elidedText(title, Qt::ElideRight, available);
         const QString visible_detail = QFontMetricsF(this->font).elidedText(detail, Qt::ElideRight, available);
         const QSizeF title_size = cache->measure(visible_title, this->bold_font);
         const QSizeF detail_size = cache->measure(visible_detail, this->font);
-        const double width = std::ceil(std::max(title_size.width(), detail_size.width()) + 2.0 * FramePaddingPx);
-        const double height = std::ceil(title_size.height() + detail_size.height() + 2.0 * FramePaddingPx + 3.0);
+        const double width = std::ceil(std::max({title_size.width(), detail_size.width(),
+            cards_visible ? 2.0 * card_width + gap : 0.0}) + 2.0 * FramePaddingPx);
+        const double header_height = std::ceil(title_size.height() + detail_size.height() + 2.0 * FramePaddingPx + 3.0);
+        const double height = header_height + (cards_visible ? card_height + gap : 0.0);
         const MapBgfxHudRect panel{std::floor((viewport_width - width) * 0.5), MarginPx, width, height};
         canvas->fillRoundedRect(panel, PanelRadiusPx, palette.panel);
         canvas->strokeRoundedRect(panel, PanelRadiusPx, 1.0, palette.border);
@@ -659,6 +697,43 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
                  visible_title, this->bold_font, palette.text);
         drawText(canvas, cache, panel.x + (width - detail_size.width()) * 0.5,
                  panel.y + FramePaddingPx + title_size.height() + 3.0, visible_detail, this->font, palette.text);
+        if (menu)
+            this->blocking_panels.append(panel);
+        if (cards_visible)
+        {
+            const double x0 = panel.x + (width - 2.0 * card_width - gap) * 0.5;
+            const double y = panel.y + header_height;
+            const QString labels[] = {tr("SHERP"), tr("Motorbike")};
+            const QString keys[] = {QStringLiteral("vehicle-sherp"), QStringLiteral("vehicle-motorbike")};
+            const QImage *const images[] = {&this->sherp_menu_image, &this->motorbike_menu_image};
+            const MapGlobeVehicleKind kinds[] = {MapGlobeVehicleKind::Sherp, MapGlobeVehicleKind::Motorbike};
+            for (int i = 0; i < 2; ++i)
+            {
+                const int column = this->right_to_left ? 1 - i : i;
+                const MapBgfxHudRect card{x0 + column * (card_width + gap), y, card_width, card_height};
+                const Target target{Element::VehicleSpawn, -1, static_cast<int>(kinds[i])};
+                const bool hovered = this->hovered == target;
+                canvas->fillRoundedRect(card, ButtonRadiusPx, hovered ? lighter(palette.button, 106) : palette.button);
+                const QImage &image = *images[i];
+                if (!image.isNull())
+                {
+                    QSizeF size(image.size());
+                    size.scale(card.width - 6.0, image_height - 3.0, Qt::KeepAspectRatio);
+                    const MapBgfxHudSprite sprite = cache->image(keys[i], image, size);
+                    canvas->sprite(card.x + (card.width - size.width()) * 0.5,
+                                   card.y + 3.0 + (image_height - 3.0 - size.height()) * 0.5, sprite, 0xffffffffu);
+                }
+                const QString label = QFontMetricsF(this->bold_font).elidedText(labels[i], Qt::ElideRight,
+                    std::max(1, int(card.width - 6.0)));
+                const QSizeF size = cache->measure(label, this->bold_font);
+                drawText(canvas, cache, card.x + (card.width - size.width()) * 0.5,
+                    card.y + image_height + (card_label_height - size.height()) * 0.5 + 3.0,
+                    label, this->bold_font, palette.button_text);
+                canvas->strokeRoundedRect(card, ButtonRadiusPx, hovered ? 2.0 : 1.0,
+                    hovered ? palette.highlight : palette.border);
+                addHitBox(card, target, true, Cursor::PointingHand);
+            }
+        }
         return;
     }
 
@@ -2129,6 +2204,8 @@ bool MapBgfxHud::hitBoxLive(const HitBox &box) const
     // next frame, or a quick second click would land on a vanished entry.
     switch (box.target.element)
     {
+        case Element::VehicleSpawn:
+            return this->walking_active && this->vehicle_menu_open && !this->driving_active && !this->boarding_stage;
         case Element::LegendComboItem:
         case Element::LegendComboScroll:
             return this->open_combo == box.target.group;
@@ -2214,6 +2291,7 @@ bool MapBgfxHud::isClickable(Element element)
         case Element::ViewMode2d:
         case Element::ViewMode3d:
         case Element::EnterWalkingMode:
+        case Element::VehicleSpawn:
         case Element::Fullscreen:
         case Element::ZoomIn:
         case Element::ZoomOut:
@@ -2246,6 +2324,8 @@ MapBgfxHud::Action MapBgfxHud::actionFor(Element element)
             return Action::ViewMode3d;
         case Element::EnterWalkingMode:
             return Action::EnterWalkingMode;
+        case Element::VehicleSpawn:
+            return Action::SpawnVehicle;
         case Element::Fullscreen:
             return Action::ToggleFullscreen;
         case Element::ZoomIn:
@@ -2282,7 +2362,7 @@ MapBgfxHud::Command MapBgfxHud::commandFor(const Target &target)
         // Not a legend element (6a buttons, globe buttons): the action and
         // the underground mode.
         command.group = -1;
-        if (target.element == Element::GlobeUnderground)
+        if (target.element == Element::GlobeUnderground || target.element == Element::VehicleSpawn)
             command.value = target.index;
         return command;
     }

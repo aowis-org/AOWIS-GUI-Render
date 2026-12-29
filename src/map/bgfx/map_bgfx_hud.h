@@ -11,6 +11,7 @@
 #include <QColor>
 #include <QFont>
 #include <QImage>
+#include "map/render/map_globe_vehicle_kind.h"
 #include <QPalette>
 #include <QPointF>
 #include <QSizeF>
@@ -96,7 +97,8 @@ public:
         // HUD does not hold the press, moves and the release go on to the
         // map, which reports the deflection back (setJoystick()).
         JoystickDrag,
-        EnterWalkingMode
+        EnterWalkingMode,
+        SpawnVehicle // Command::value is MapGlobeVehicleKind
     };
 
     // Continuous interactions (sliders, compass) report their course.
@@ -275,6 +277,8 @@ public:
     void setScaleProvider(ScaleProvider provider) { this->scale_provider = std::move(provider); }
     void setImages(const QImage &crosshair, const QImage &fullscreen, const QImage &fullscreen_exit,
                    const QImage &zoom_in, const QImage &zoom_out);
+    void setVehicleMenuImages(const QImage &sherp, const QImage &motorbike);
+    bool vehicleMenuOpen() const { return this->vehicle_menu_open; }
     void setGps(bool valid, double longitude_deg, double latitude_deg);
     void setDownloadActivity(int tiles_active, int tiles_queued,
                              int terrain_active, int terrain_queued);
@@ -282,7 +286,7 @@ public:
     // The 2D/3D switch (default shown). The map editor has none.
     void setViewSwitchVisible(bool visible) { this->view_switch_visible = visible; }
     void setWalkingAvailable(bool available) { this->walking_available = available; }
-    void setVehicleMenu(bool open, bool failed) { this->vehicle_menu_open = open; this->vehicle_spawn_failed = failed; this->vehicle_interaction_failed = false; this->vehicle_entrance_preview_failed = false; }
+    void setVehicleMenu(bool open, bool failed);
     void setVehicleEntrancePreviewFailed(bool failed) { this->vehicle_entrance_preview_failed = failed; }
     void setWalkingActive(bool active)
     {
@@ -473,6 +477,7 @@ private:
         LegendPaletteReset,
         // Globe (index = toggle / underground mode / slider).
         EnterWalkingMode,
+        VehicleSpawn,
         GlobeWireframe,
         GlobeMapTiles,
         GlobeHillshade,
@@ -611,6 +616,8 @@ private:
     QImage fullscreen_exit_image;
     QImage zoom_in_image;
     QImage zoom_out_image;
+    QImage sherp_menu_image;
+    QImage motorbike_menu_image;
     bool gps_valid = false;
     double gps_longitude_deg = 0.0;
     double gps_latitude_deg = 0.0;

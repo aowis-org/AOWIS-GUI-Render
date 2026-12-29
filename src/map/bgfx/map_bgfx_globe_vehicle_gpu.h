@@ -14,7 +14,7 @@ public:
     ~MapBgfxGlobeVehicleGpu();
     MapBgfxGlobeVehicleGpu(const MapBgfxGlobeVehicleGpu &) = delete;
     MapBgfxGlobeVehicleGpu &operator=(const MapBgfxGlobeVehicleGpu &) = delete;
-    bool upload(const MapGlobeVehicleAsset &asset);
+    bool upload(const MapGlobeVehicleAsset &asset, bool articulateSherp = true);
     void clear();
     const std::optional<MapGlobeVehicleWheelRig> &wheelRig() const { return this->wheel_rig; }
     const std::optional<MapGlobeVehicleEntranceRig> &entranceRig() const { return this->entrance_rig; }

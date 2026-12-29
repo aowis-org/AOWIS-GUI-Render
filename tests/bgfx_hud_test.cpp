@@ -15,6 +15,7 @@
 #include <QVector>
 
 #include <algorithm>
+#include <array>
 #include <functional>
 #include <cmath>
 #include <cstdio>
@@ -1616,6 +1617,56 @@ void testWalkingHud()
             && !hud.blocksInput(walk_x, 20.0), "walking HUD does not intercept captured input");
     req(walk_button_x() < 0.0, "no map navigation actions while walking");
 
+    QImage sherp(480, 400, QImage::Format_ARGB32);
+    QImage motorbike(480, 400, QImage::Format_ARGB32);
+    sherp.fill(Qt::darkYellow);
+    motorbike.fill(Qt::darkGray);
+    hud.setVehicleMenuImages(sherp, motorbike);
+    hud.setVehicleMenu(true, false);
+    hud.build(&canvas, &cache, frameInputs(false), palette);
+    req(!canvas.overflowed(), "photo vehicle menu fits the draw budget");
+
+    const auto findCards = [&](const QSizeF &viewport)
+    {
+        std::array<QPointF, 2> cards{QPointF(-1,-1), QPointF(-1,-1)};
+        for (double y = 0.0; y < viewport.height(); y += 8.0)
+        {
+            for (double x = 0.0; x < viewport.width(); x += 8.0)
+            {
+                hud.mousePress(x,y);
+                bool consumed = false;
+                MapBgfxHud::Command command;
+                if (hud.mouseRelease(x,y,&consumed,&command) == MapBgfxHud::Action::SpawnVehicle)
+                {
+                    req(consumed && command.value >= 0 && command.value < 2,
+                        "vehicle card consumes click and returns a vehicle kind");
+                    if (command.value >= 0 && command.value < 2)
+                        cards[command.value] = QPointF(x,y);
+                }
+            }
+        }
+        return cards;
+    };
+    const auto cards = findCards(frameInputs(false).viewport);
+    req(cards[0].x() >= 0.0 && cards[1].x() > cards[0].x(),
+        "SHERP and motorbike have independent clickable images");
+    hud.mousePress(cards[0].x(), cards[0].y());
+    bool consumed = false;
+    req(hud.mouseRelease(cards[1].x(), cards[1].y(), &consumed) == MapBgfxHud::Action::None,
+        "drag between vehicle cards does not activate either");
+    hud.mousePress(cards[1].x(), cards[1].y());
+    hud.setVehicleMenu(false, false);
+    req(hud.mouseRelease(cards[1].x(), cards[1].y(), &consumed) == MapBgfxHud::Action::None,
+        "closing the chooser cancels an armed vehicle card");
+    hud.setVehicleMenu(true, false);
+    auto rtl = frameInputs(false);
+    rtl.layout_direction = Qt::RightToLeft;
+    rtl.viewport = QSizeF(320, 240);
+    hud.build(&canvas, &cache, rtl, palette);
+    const auto mirrored = findCards(rtl.viewport);
+    req(mirrored[1].x() >= 0.0 && mirrored[0].x() > mirrored[1].x(),
+        "both cards remain clickable in a compact RTL viewport");
+    hud.setVehicleMenu(false, false);
     hud.setWalkingActive(false);
     hud.build(&canvas, &cache, frameInputs(false), palette);
     req(walk_button_x() > 0.0, "Walk is available again after returning to orbit");

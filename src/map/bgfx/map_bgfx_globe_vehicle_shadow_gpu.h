@@ -19,6 +19,8 @@ struct MapBgfxGlobeVehicleDrawPose
     QVector3D vertical;
     const aowis::physics::VehicleWheelStates *wheels = nullptr;
     MapGlobeEntrancePose entrance{};
+    const MapBgfxGlobeVehicleGpu *gpu = nullptr;
+    const MapGlobeVehicleBounds *bounds = nullptr;
 };
 
 // Information shared with the main terrain pass. Regions are just a
@@ -44,8 +46,7 @@ public:
     void release();
     // Mask view executes before the terrain's main view.
     MapBgfxGlobeVehicleShadowFrame bake(bgfx::ViewId maskView,
-        const MapBgfxGlobeGpu::Input &resources, const MapBgfxGlobeVehicleGpu &vehicle,
-        const MapGlobeVehicleBounds &bounds, const MapGlobeCamera &camera,
+        const MapBgfxGlobeGpu::Input &resources, const MapGlobeCamera &camera,
         std::span<const MapBgfxGlobeVehicleDrawPose> poses);
 
 private:

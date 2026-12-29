@@ -685,7 +685,8 @@ bool MapBgfxMapView::eventFilter(QObject *watched, QEvent *event)
             // A click (on the map or a HUD element) must also bring keyboard
             // focus back to the map, otherwise zoom/pan keys keep going to
             // the previous widget.
-            this->host->mapViewFocusNavigationInput(Qt::MouseFocusReason);
+            if (!this->hud.vehicleMenuOpen())
+                this->host->mapViewFocusNavigationInput(Qt::MouseFocusReason);
             return this->navigation_mouse_press(static_cast<QMouseEvent *>(event));
         }
         if (event->type() == QEvent::MouseButtonRelease && this->navigation_mouse_release)
@@ -1240,6 +1241,10 @@ void MapBgfxMapView::releaseGpuResources()
     this->vehicle_bounds.reset();
     this->vehicle_upload_attempted = false;
     this->vehicle_ready = false;
+    this->motorbike_gpu.clear();
+    this->motorbike_bounds.reset();
+    this->motorbike_upload_attempted = false;
+    this->motorbike_ready = false;
     this->globe_network.release();
     this->globe_network_ready = false;
     this->globe_surface->release();
@@ -1869,7 +1874,7 @@ bool MapBgfxMapView::handleHudWheelEvent(QWheelEvent *event)
     if (!this->host->mapViewHudEnabled() || event == nullptr || !this->initialized)
         return false;
     const auto &pose = this->map_model->globeEyePose();
-    if (pose && pose->transition_distance_m > 0.0)
+    if (this->hud.vehicleMenuOpen() || (pose && pose->transition_distance_m > 0.0))
         return true;
     const QPointF position = event->position();
     if (this->hud.wheelZoomsAtCrosshair(position.x(), position.y()) && this->navigation_wheel)
@@ -1913,6 +1918,8 @@ bool MapBgfxMapView::handleHudKeyPress(QKeyEvent *event)
         return false;
     if (eye_pose && eye_pose->ground_walk)
     {
+        if (this->hud.vehicleMenuOpen())
+            return false;
         if (event && event->key() == Qt::Key_M)
         {
             if (!event->isAutoRepeat())
@@ -2295,7 +2302,52 @@ void MapBgfxMapView::renderGlobe(const QSizeF &logical, bool camera_moving)
                 const QVector3D enu = mapBgfxHillshadeLightEnu();
                 const QVector3D lightEcef = frame.east * enu.x() + frame.north * enu.y() + frame.up * enu.z();
                 vehicle_poses.push_back({origin,basis,lightEcef,frame.up,
-                    vehicle.wheel_states ? &*vehicle.wheel_states : nullptr,vehicle.entrancePose()});
+                    vehicle.wheel_states ? &*vehicle.wheel_states : nullptr,vehicle.entrancePose(),
+                    &this->vehicle_gpu,this->vehicle_bounds ? &*this->vehicle_bounds : nullptr});
+            }
+        }
+    }
+    // Parked motorcycles share the model shader and shadow atlas, but not
+    // the four-wheel physics, boarding anchors, or SHERP animations.
+    if (!this->motorbikes.isEmpty() && this->globe_network_ready)
+    {
+        if (!this->motorbike_upload_attempted)
+        {
+            this->motorbike_upload_attempted = true;
+            MapGlobeVehicleAsset asset;
+            QString error;
+            if (!mapGlobeLoadVehicleAsset(QStringLiteral(":/vehicles/motorbike.glb"), asset, error))
+                qWarning() << "Motorbike asset loading failed:" << error;
+            else
+            {
+                this->motorbike_bounds = mapGlobeVehicleBounds(asset);
+                this->motorbike_ready = this->motorbike_bounds
+                    && mapGlobeVehicleHalfExtent(*this->motorbike_bounds)
+                    && this->motorbike_gpu.upload(asset, false);
+                if (!this->motorbike_ready)
+                    qWarning() << "Motorbike bounds or GPU upload failed";
+            }
+        }
+        if (this->motorbike_ready)
+        {
+            vehicle_resources = this->globe_network.vehicleDrawResources();
+            for (const ParkedMotorbike &bike : this->motorbikes)
+            {
+                const double height = bike.height - this->motorbike_bounds->minimum.y;
+                const GeoWgs84Ellipsoid::EcefPositionD origin = GeoWgs84Ellipsoid::geodeticToEcefD(
+                    bike.longitude, bike.latitude, height);
+                const GeoWgs84Ellipsoid::LocalFrame frame = GeoWgs84Ellipsoid::localFrameAtGeodetic(
+                    bike.longitude, bike.latitude, height);
+                QMatrix4x4 basis;
+                basis.setColumn(0, QVector4D(frame.east, 0.0f));
+                basis.setColumn(1, QVector4D(frame.north, 0.0f));
+                basis.setColumn(2, QVector4D(frame.up, 0.0f));
+                basis.rotate(-float(bike.heading), 0.0f, 0.0f, 1.0f);
+                basis.rotate(float(bike.pitch), 1.0f, 0.0f, 0.0f);
+                const QVector3D enu = mapBgfxHillshadeLightEnu();
+                const QVector3D lightEcef = frame.east * enu.x() + frame.north * enu.y() + frame.up * enu.z();
+                vehicle_poses.push_back({origin,basis,lightEcef,frame.up,nullptr,{},
+                    &this->motorbike_gpu,&*this->motorbike_bounds});
             }
         }
     }
@@ -2303,10 +2355,10 @@ void MapBgfxMapView::renderGlobe(const QSizeF &logical, bool camera_moving)
     // normal material, independently of the engineering heatmap.
     MapBgfxGlobeVehicleShadowFrame shadows;
     if (this->globe_surface->mapVisible() && this->globe_surface->vehicleShadowsReady()
-        && this->vehicle_bounds && !vehicle_poses.empty())
+        && !vehicle_poses.empty())
     {
         shadows = this->vehicle_shadow_gpu.bake(this->vehicle_shadow_view_id,
-            vehicle_resources,this->vehicle_gpu,*this->vehicle_bounds,this->globe_camera,vehicle_poses);
+            vehicle_resources,this->globe_camera,vehicle_poses);
         if (shadows.draw_calls>0)
             inputs.vehicle_shadows = &shadows;
     }
@@ -2367,7 +2419,7 @@ void MapBgfxMapView::renderGlobe(const QSizeF &logical, bool camera_moving)
             const QMatrix4x4 correction(1,0,0,0, 0,1,0,0, 0,0,0.5f,0.5f, 0,0,0,1);
             clip = correction * clip;
         }
-        this->network_frame_stats.draw_calls += this->vehicle_gpu.draw(this->map_view_id,
+        this->network_frame_stats.draw_calls += pose.gpu->draw(this->map_view_id,
             vehicle_resources.programs[static_cast<std::size_t>(MapBgfxGlobeProgram::Model)],
             vehicle_resources.uniforms.view_projection,vehicle_resources.albedo_sampler,clip,
             pose.wheels,vehicle_resources.uniforms.model_light,lightLocal,BGFX_INVALID_HANDLE,pose.entrance);
@@ -3736,7 +3788,7 @@ void MapBgfxMapView::renderFrameAt(double elapsed_seconds)
         renderHud(logical, MapBgfx2d::cameraFor(
             this->camera_state.center_lon_deg, this->camera_state.center_lat_deg,
             this->camera_state.continuous_2d_zoom, logical.width(), logical.height()));
-    if (minimap_active)
+    if (minimap_active && !this->hud.vehicleMenuOpen())
         renderMinimap(logical, pixels);
     if (this->debug_overlay_enabled && !this->globe_benchmark.active())
         renderDebugOverlay();
@@ -4821,7 +4873,7 @@ bool MapBgfxMapView::addSherpVehicle(double longitude_deg, double latitude_deg, 
     if (!std::isfinite(longitude_deg) || !std::isfinite(latitude_deg) || !std::isfinite(height_m)
         || !std::isfinite(heading_deg) || longitude_deg < -180.0 || longitude_deg > 180.0
         || latitude_deg < -90.0 || latitude_deg > 90.0
-        || this->vehicles.size() >= MaximumVehicles)
+        || this->vehicles.size() + this->motorbikes.size() >= MaximumVehicles)
         return false;
     this->vehicles.append(MapGlobeVehiclePlacement{this->next_vehicle_id++, longitude_deg,
         latitude_deg, height_m, std::fmod(heading_deg, 360.0)});
@@ -4831,8 +4883,14 @@ bool MapBgfxMapView::addSherpVehicle(double longitude_deg, double latitude_deg, 
 
 bool MapBgfxMapView::spawnSherpAhead(double distance_m)
 {
+    return spawnVehicleAhead(MapGlobeVehicleKind::Sherp, distance_m);
+}
+
+bool MapBgfxMapView::spawnVehicleAhead(MapGlobeVehicleKind kind, double distance_m)
+{
     if (!this->map_model || this->map_model->viewMode() != MapViewMode::Globe
-        || !std::isfinite(distance_m) || distance_m <= 0.0)
+        || !std::isfinite(distance_m) || distance_m <= 0.0
+        || this->vehicles.size() + this->motorbikes.size() >= MaximumVehicles)
         return false;
 
     const std::optional<MapGlobeEyePose> &pose = this->map_model->globeEyePose();
@@ -4851,8 +4909,39 @@ bool MapBgfxMapView::spawnSherpAhead(double distance_m)
     if (!walkingGroundHeightAtCoordinate(coordinate, &height_m, true))
         return false;
 
-    return addSherpVehicle(coordinate.longitude_deg, coordinate.latitude_deg,
-                           height_m, spawn->heading_deg);
+    if (kind == MapGlobeVehicleKind::Sherp)
+        return addSherpVehicle(coordinate.longitude_deg, coordinate.latitude_deg,
+                               height_m, spawn->heading_deg);
+    if (kind != MapGlobeVehicleKind::Motorbike
+        || !QFile::exists(QStringLiteral(":/vehicles/motorbike.glb"))
+        || (this->motorbike_upload_attempted && !this->motorbike_ready)
+        || !std::isfinite(height_m))
+        return false;
+
+    // Sample the two real axle positions. The rigid parked model follows
+    // the longitudinal grade without inventing a motorcycle physics rig.
+    constexpr double front = 0.805, rear = -0.795;
+    const double heading = qDegreesToRadians(spawn->heading_deg);
+    const auto axleHeight = [&](double distance, double &height) {
+        CoordinateWGS84 axle;
+        return GeoWgs84Ellipsoid::offsetGeodetic(coordinate.longitude_deg, coordinate.latitude_deg,
+            std::sin(heading) * distance, std::cos(heading) * distance,
+            &axle.longitude_deg, &axle.latitude_deg)
+            && walkingGroundHeightAtCoordinate(axle, &height, true)
+            && std::isfinite(height);
+    };
+    double front_height = height_m, rear_height = height_m;
+    double pitch = 0.0;
+    if (axleHeight(front, front_height) && axleHeight(rear, rear_height))
+    {
+        pitch = qRadiansToDegrees(std::atan2(front_height - rear_height, front - rear));
+        // At the ground-centred root, linearly interpolate the axle heights.
+        height_m = (front_height * -rear + rear_height * front) / (front - rear);
+    }
+    this->motorbikes.append(ParkedMotorbike{coordinate.longitude_deg, coordinate.latitude_deg,
+        height_m, spawn->heading_deg, pitch});
+    requestRedraw();
+    return true;
 }
 
 bool MapBgfxMapView::setSherpDriveInput(std::uint64_t id, aowis::physics::VehicleDriverInput input)
@@ -4961,6 +5050,7 @@ bool MapBgfxMapView::toggleSherpEntrancePreview(const MapGlobeWalking &walking)
 void MapBgfxMapView::clearVehicles()
 {
     this->vehicles.clear();
+    this->motorbikes.clear();
     this->terrain_physics.clearVehicleColliders();
     requestRedraw();
 }

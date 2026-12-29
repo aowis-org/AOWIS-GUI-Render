@@ -349,6 +349,14 @@ int main(int argc, char **argv)
         expect(gpu.draw(1,{1},{2},{3},QMatrix4x4{},nullptr,{4},QVector3D(0,0,1),{5},rearPose)==batches,
             "rear shadow geometry submitted");
         expect(bgfx::mock::captured_matrices==rearMatrices,"rear visible and shadow transforms match");
+        expect(gpu.upload(rearModel, false) && !gpu.entranceRig() && !gpu.wheelRig(),
+            "visual-only vehicle upload does not create SHERP articulation");
+        bgfx::mock::captured_matrices.clear();
+        expect(gpu.draw(0,{1},{2},{3},QMatrix4x4{},nullptr,{4},QVector3D(0,0,1),BGFX_INVALID_HANDLE,rearPose)>0,
+            "visual-only vehicle draws");
+        for (const auto &m : bgfx::mock::captured_matrices)
+            expect(m[0]==1 && m[5]==1 && m[10]==1 && m[12]==0 && m[13]==0 && m[14]==0,
+                "visual-only vehicle ignores SHERP entrance motion");
         gpu.clear();
         expect(!gpu.entranceRig(),"clear releases entrance rig");
         balanced();

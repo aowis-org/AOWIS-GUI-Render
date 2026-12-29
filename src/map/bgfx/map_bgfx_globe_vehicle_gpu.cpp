@@ -51,11 +51,14 @@ void MapBgfxGlobeVehicleGpu::clear()
     this->wheel_rig.reset();
     this->entrance_rig.reset();
 }
-bool MapBgfxGlobeVehicleGpu::upload(const MapGlobeVehicleAsset &asset)
+bool MapBgfxGlobeVehicleGpu::upload(const MapGlobeVehicleAsset &asset, bool articulateSherp)
 {
     clear();
-    this->wheel_rig = mapGlobeVehicleWheelRig(asset);
-    this->entrance_rig = mapGlobeVehicleEntranceRig(asset);
+    if (articulateSherp)
+    {
+        this->wheel_rig = mapGlobeVehicleWheelRig(asset);
+        this->entrance_rig = mapGlobeVehicleEntranceRig(asset);
+    }
     bgfx::VertexLayout layout;
     layout.begin().add(bgfx::Attrib::Position,3,bgfx::AttribType::Float)
         .add(bgfx::Attrib::Normal,3,bgfx::AttribType::Float)
