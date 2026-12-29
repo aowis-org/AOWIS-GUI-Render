@@ -144,50 +144,40 @@ assets lacking a complete valid rig retain the bounds-based approximation. The t
 axles run along the model's right axis, leaving clearance beneath the
 central hull and space between the axles. Each wheel has radius-scaled
 travel (0.10 to 0.32 times tire radius), with provisional 2.6 Hz springs
-and 0.8 damping ratio. The Jolt tracked-vehicle controller couples the
-front and rear tires on each side, without adding a metal track mesh.
-Forward and reverse share a transmission direction; steering slows the inside
-side. Opposite signed drive demands are rejected. Steering alone does not
-move the vehicle. Demands in [-1, 1] are not target speeds. Zero/zero applies the parking
-brake. Because Jolt's tracked controller mechanically couples the two
-side speeds rather than simulating independent wet clutches, the input
-mapping deliberately limits the inside side to a minimum 0.60 ratio and
-reduces throttle progressively to 65% at full steering. This conservative
-temporary mapping avoids the former extreme 10:1 speed split. It has no
-speed-dependent or retained steering state; releasing steering restores
-equal side ratios immediately. The native tests showed that reapplying
-full throttle while the chassis was still rotating prolonged the original
-turn. A fixed-step recovery aid therefore reduces the straight-drive
-throttle when at least two wheels are grounded and chassis-local yaw or
-sideways speed remains significant. It progressively lifts off between
-0.10 and 0.30 rad/s of yaw or 0.25 and 0.80 m/s of lateral speed. At larger
-motion it applies symmetric track braking (full brake at 0.70 rad/s or
-1.60 m/s), without engine torque against the brakes. The requested throttle
-returns as the motion settles. Active steering, parking, terrain friction,
-and the actual steering ratios are not changed by this aid, which neither
-injects yaw torque nor overrides rigid-body velocities. It is a provisional
-keyboard-driving aid, not a physical wet-clutch model. Requested and
-applied commands are independently available for diagnostics.
-The larger minimum turning circle is a trade-off until dedicated clutch
-and brake steering is modeled. The wheels retain longitudinal friction
-2.0. A constant lateral coefficient of 1.8 locked steering in the native
-drive test, so the Jolt contact-friction callback distinguishes intentional
-steering scrub from unwanted sideways translation. For full steering
-with little sideways motion, the scrub coefficient depends on axle
-geometry: a provisional friction-moment ratio of 0.60 limits the lateral
-scrub coefficient to 2.0 * (0.60 * track width / wheelbase)^2, clamped to
-0.20–0.80. This gives about 0.35 for the long-wheelbase test fixture
-(1.8 m track, 2.6 m wheelbase), and 0.80 for the compact SHERP wheel rig
-(approximately 1.9 m track, 1.8 m wheelbase). It recovers progressively
-toward 1.8 between 0.5 and 1.8 m/s of lateral slip or between 0.9 and
-1.7 rad/s of actual chassis yaw, and uses 1.8 when driving straight or
-parked. Higher friction at excessive yaw resists a spin rather than
-increasing differential steering as forward velocity falls. Jolt's
-geometric-mean rule combines these coefficients with actual surface
-friction. The contact-grip rule itself does not override torque, chassis
-velocity, steering ratio or terrain friction.
-This is a provisional contact approximation, not a measured pneumatic
-tire model or dedicated wet-clutch controller.
+and 0.8 damping ratio. The front
+and rear tires on each side are chained together, without a metal track mesh.
+
+Driving is split into a realistic machine and a virtual driver:
+
+- `SkidSteerController` (a Jolt `VehicleController`) models one engine and
+  shared transmission direction, a steering clutch and brake per side, and
+  independent side speeds. A clutch or brake only removes a speed difference,
+  up to the force it can carry, so slowing the inside side cannot drive the
+  outside side faster and the sides can never counter-rotate. Every tire has
+  one grip budget (friction ellipse) shared between traction and cornering,
+  and builds up force with slip like a soft pneumatic tire.
+- `VehicleDriver` turns the digital keys into gradual lever, throttle and
+  brake movements on the fixed step. It feathers the inside lever until the
+  vehicle turns at a rate that suits its speed (pivoting about the inside
+  wheels at walking pace, about 3.5 m/s^2 of cornering at speed, less when
+  turning uphill), eases off to about 5 m/s in a held turn, and limits
+  wheelspin. It only moves the controls; neither part applies yaw torque or
+  velocity to the chassis.
+
+A drive request is forward/reverse and right/left in [-1, 1], not a target
+speed. Steering alone while stopped adds a little throttle and pivots about
+the braked inside wheels; while rolling it turns under braking. Releasing
+everything coasts to a stop at about 1.2 m/s^2 (using the brakes on a
+descent) and then holds. The opposite direction brakes before changing gear.
+`parkVehicles()` applies full brakes at once; a parked vehicle ignores empty
+requests until a key is pressed. Requests, lever positions and side speeds
+are available from `World::vehicleDriveState()` for diagnostics.
+
+Static ground has an explicit friction coefficient of 0.60. Combined with the
+tire by geometric mean this gives about 0.69 g of traction. Engine power
+corresponds to the SHERP's 44 hp diesel, but the driveline, clutch, brake and
+tire values in `SkidSteerParameters` and `vehicle_tire_grip.h` are provisional
+approximations, not measurements.
 Terrain changes wake parked vehicles so support is recomputed, and removal
 detaches both constraint and step listener.
 Wheel casts still handle tire/terrain and tire/body support. Each simulated

@@ -4855,7 +4855,7 @@ bool MapBgfxMapView::spawnSherpAhead(double distance_m)
                            height_m, spawn->heading_deg);
 }
 
-bool MapBgfxMapView::setSherpDriveInput(std::uint64_t id, aowis::physics::VehicleDriveInput input)
+bool MapBgfxMapView::setSherpDriveInput(std::uint64_t id, aowis::physics::VehicleDriverInput input)
 {
     if (!this->initialized || !this->globe_ready || !this->vehicle_ready
         || !this->globe_network_ready || !this->globe_surface

@@ -200,9 +200,9 @@ int main()
     // Repeated inventory sync must retain exactly one nearby body.
     physics.syncVehicleColliders(surface, vehicles, bounds, eye);
     CHECK(physics.vehicleColliderCount() == 1);
-    CHECK(!physics.setVehicleDriveInput(2, {1,1})); // outside local world
-    CHECK(!physics.setVehicleDriveInput(1, {2,1})); // invalid demand
-    CHECK(physics.setVehicleDriveInput(1, {1,1}));
+    CHECK(!physics.setVehicleDriveInput(2, {1,0})); // outside local world
+    CHECK(!physics.setVehicleDriveInput(1, {2,0})); // invalid demand
+    CHECK(physics.setVehicleDriveInput(1, {1,0}));
     // Do not advance this command before the rebase. The interruption
     // must park the vehicle; otherwise it will drive away on resume.
     // A render-origin rebase drops stale terrain geometry, not the
@@ -211,7 +211,7 @@ int main()
     CHECK(surface.setRenderOriginEcef({eye.eye.x + 5.0, eye.eye.y, eye.eye.z}));
     CHECK(!physics.sync(surface, eye) && !physics.coverageReady());
     CHECK(physics.vehicleColliderCount() == 1);
-    CHECK(!physics.setVehicleDriveInput(1, {1,1})); // cannot queue drive
+    CHECK(!physics.setVehicleDriveInput(1, {1,0})); // cannot queue drive
     const auto paused_vehicle = *vehicles[0].physical_state;
     CHECK(physics.advanceWalking(surface, walking, 0, 0, 1.0, false) == Step::Waiting);
     CHECK(!physics.captureVehicleStates(vehicles));
@@ -232,7 +232,7 @@ int main()
     // Clearing the placement removes the blocking body before the next step.
     physics.clearVehicleColliders();
     CHECK(physics.vehicleColliderCount() == 0);
-    CHECK(!physics.setVehicleDriveInput(1, {1,1}));
+    CHECK(!physics.setVehicleDriveInput(1, {1,0}));
     for (int i = 0; i < 90; ++i)
         CHECK(physics.advanceWalking(surface, walking, 0, 1, 1.0/60.0, true) != Step::Waiting);
     CHECK(distance(before_vehicle, walking.feetPosition()) > 7.5);
@@ -348,7 +348,8 @@ int main()
     }
     CHECK(distance(boarded.center,vehicles[0].physical_state->center) > 0.5);
     CHECK(spun);
-    for (int i=0; i<240; ++i)
+    // Released controls coast to a stop instead of applying the parking brake.
+    for (int i=0; i<360; ++i)
     {
         CHECK(physics.advanceWalking(surface,driver,0,0,1.0/60.0,false) != Step::Waiting);
         physics.captureVehicleStates(vehicles);
@@ -359,7 +360,7 @@ int main()
     CHECK(physics.drivingVehicle() && driver.drivingVehicle() && driver.boardingVehicle() && driver.cockpitCamera());
     CHECK(physics.boardingSample() && !physics.boardingSample()->rear
         && physics.boardingSample()->stage == MapGlobeBoarding::Stage::ExitOpen);
-    CHECK(!physics.setVehicleDriveInput(vehicles[0].id,{1,1}));
+    CHECK(!physics.setVehicleDriveInput(vehicles[0].id,{1,0}));
     for (int i=0;i<30;++i)
         CHECK(physics.advanceWalking(surface,driver,0,1,1.0/60.0,false) == Step::Moved);
     CHECK(physics.toggleDriving(surface,driver,bounds,true,vehicles,true));

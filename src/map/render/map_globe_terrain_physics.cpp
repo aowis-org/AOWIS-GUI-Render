@@ -691,9 +691,9 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advanceWalking(
     if (this->occupied_vehicle_id != 0)
     {
         const auto it = this->impl->vehicle_bodies.find(this->occupied_vehicle_id);
-        const auto input = aowis::physics::vehicleDriveFromAxes(forward,right);
-        if (!input || it == this->impl->vehicle_bodies.end() || it->second == 0
-            || !this->impl->world.setVehicleDriveInput(it->second,*input)
+        const aowis::physics::VehicleDriverInput input{forward,right};
+        if (it == this->impl->vehicle_bodies.end() || it->second == 0
+            || !this->impl->world.setVehicleDriveInput(it->second,input)
             || !this->impl->world.advance(seconds))
         {
             parkVehicles();
@@ -1225,7 +1225,7 @@ bool MapGlobeTerrainPhysics::toggleDriving(const MapGlobeSurfacePreparation &sur
 #endif
 }
 
-bool MapGlobeTerrainPhysics::setVehicleDriveInput(std::uint64_t id, aowis::physics::VehicleDriveInput input)
+bool MapGlobeTerrainPhysics::setVehicleDriveInput(std::uint64_t id, aowis::physics::VehicleDriverInput input)
 {
 #ifdef AOWIS_RENDER_HAS_PHYSICS
     if (!this->impl || !this->coverage_ready || this->boarding)

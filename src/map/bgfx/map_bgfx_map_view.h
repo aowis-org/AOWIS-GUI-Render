@@ -204,7 +204,7 @@ public:
     bool spawnSherpAhead(double distance_m = 8.0);
     // The future driver/seat selection supplies the stable placement ID.
     // Input is ignored when the local physics world cannot support it.
-    bool setSherpDriveInput(std::uint64_t id, aowis::physics::VehicleDriveInput input);
+    bool setSherpDriveInput(std::uint64_t id, aowis::physics::VehicleDriverInput input);
     void parkSherpVehicles();
     // Enter/exit from the same host walking state and physics session.
     bool toggleSherpDriving(MapGlobeWalking &walking);

@@ -46,7 +46,7 @@ public:
     // Send normalized drive demand to one active placement (not a raw Jolt
     // handle). Parked on coverage loss or recreation; never queue commands
     // for missing bodies. The host must submit fresh input on resume.
-    bool setVehicleDriveInput(std::uint64_t id, aowis::physics::VehicleDriveInput input);
+    bool setVehicleDriveInput(std::uint64_t id, aowis::physics::VehicleDriverInput input);
     void parkVehicles();
     // Board at the closest available front/rear entrance. Exit reserves
     // a safe front landing first, then tries the rear; no instant access.

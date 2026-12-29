@@ -59,11 +59,15 @@ struct VehicleWheelState {
     bool grounded = false;
 };
 using VehicleWheelStates = std::array<VehicleWheelState, 4>;
-// Requested driver command and the command actually passed to Jolt. The
-// recovery aid can lift off or brake while straight travel is requested.
+// Driver request, the lever positions the virtual driver chose for it, and
+// the resulting tread speeds (m/s, positive forwards) for diagnostics.
 struct VehicleDriveState {
-    VehicleTrackedDrive requested;
-    VehicleTrackedDrive applied;
+    VehicleDriverInput requested;
+    VehicleLevers levers;
+    bool parked = true;
+    double drivelineMps = 0;
+    double leftMps = 0;
+    double rightMps = 0;
 };
 enum class CharacterGroundState { OnGround, OnSteepGround, NotSupported, InAir };
 struct CharacterState {
@@ -97,14 +101,13 @@ public:
     // Returns false for a non-vehicle or removed body. Contact is a snapshot
     // of the last physics step, not a new collision query.
     bool vehicleWheelStates(Body body, VehicleWheelStates &result) const;
-    // Signed normalized left/right drive demand, held until replaced.
-    // Zero/zero applies the parking brake immediately. The fixed-step
-    // recovery aid may reduce throttle or apply symmetric brakes when
-    // straight drive is requested on the ground but the chassis is
-    // still yawing/sliding. Invalid input leaves the request unchanged.
-    bool setVehicleDriveInput(Body body, VehicleDriveInput input);
+    // Driver request, held until replaced and carried out by a virtual
+    // driver on the fixed step. Releasing everything coasts to a stop and
+    // then holds; a parked vehicle stays parked until it gets a nonzero
+    // request. Invalid input leaves the previous request unchanged.
+    bool setVehicleDriveInput(Body body, VehicleDriverInput input);
     bool vehicleDriveState(Body body, VehicleDriveState &result) const;
-    // Brake every vehicle (on an input/coverage/session interruption).
+    // Full brakes on every vehicle at once (on an input/coverage/session interruption).
     void parkVehicles();
     // Static triangle mesh, local metres relative to origin; winding faces the collidable side.
     Body addTerrainMesh(Vector origin, const std::vector<Vector> &vertices,

@@ -1,5 +1,6 @@
 #include "physics_world.h"
 #include "vehicle_tire_grip.h"
+#include "skid_steer_controller.h"
 #include <Jolt/Jolt.h>
 #include <Jolt/RegisterTypes.h>
 #include <Jolt/Core/Factory.h>
@@ -21,7 +22,6 @@
 #include <Jolt/Physics/Body/BodyLock.h>
 #include <Jolt/Physics/Vehicle/VehicleConstraint.h>
 #include <Jolt/Physics/Vehicle/VehicleCollisionTester.h>
-#include <Jolt/Physics/Vehicle/TrackedVehicleController.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
@@ -92,7 +92,9 @@ struct World::Impl {
     // step listeners; detach both before removing/destroying a body.
     struct VehicleRecord {
         JPH::Ref<JPH::VehicleConstraint> constraint;
-        VehicleTrackedDrive requested;
+        VehicleDriverInput requested;
+        VehicleDriver driver;
+        double trackWidthM = 0;
         std::array<WheelCollisionShape, 4> wheels;
         std::array<JPH::BodyID, 4> wheelProxies;
         JPH::BodyID fenderProxy;
@@ -148,43 +150,47 @@ struct World::Impl {
             interface.ActivateBody(this->bodies.at(entry.first));
         this->vehicleContactsDirty = false;
     }
-    static VehicleTrackedDrive appliedDriver(const JPH::TrackedVehicleController &controller) {
-        return {controller.GetForwardInput(), controller.GetLeftRatio(),
-                controller.GetRightRatio(), controller.GetBrakeInput()};
+    static SkidSteerController &controllerOf(const VehicleRecord &vehicle) {
+        return *static_cast<SkidSteerController *>(vehicle.constraint->GetController());
     }
-    void updateVehicleDriver(Body handle, VehicleRecord &vehicle) {
-        JPH::TrackedVehicleController *controller =
-            static_cast<JPH::TrackedVehicleController *>(vehicle.constraint->GetController());
-        VehicleTrackedDrive command = vehicle.requested;
+    // One fixed step of the virtual driver: feel the motion, move the levers.
+    void advanceVehicleDriver(Body handle, VehicleRecord &vehicle, double seconds) {
+        // Leave parked vehicles alone, so they can sleep.
+        if (vehicle.driver.parked() && vehicleDriverIdle(vehicle.requested)) return;
+        SkidSteerController &controller = controllerOf(vehicle);
         JPH::BodyInterface &interface = this->system.GetBodyInterface();
         const JPH::BodyID id = this->bodies.at(handle);
-        // Only intervene on equal-ratio driving on the ground. Keep the
-        // new, now-working steering mapping and emergency parking intact.
-        if (command.brake == 0.0f && command.throttle != 0.0f &&
-            std::abs(command.leftRatio-command.rightRatio) <= 0.001f) {
-            unsigned grounded = 0;
-            for (JPH::uint i=0; i<4; ++i)
-                if (vehicle.constraint->GetWheel(i)->HasContact()) ++grounded;
-            if (grounded >= 2) {
-                JPH::RVec3 position;
-                JPH::Quat rotation;
-                JPH::Vec3 linear, angular;
-                interface.GetPositionAndRotation(id, position, rotation);
-                interface.GetLinearAndAngularVelocity(id, linear, angular);
-                const double yaw = angular.Dot(rotation * JPH::Vec3::sAxisY());
-                const double side = linear.Dot(rotation * JPH::Vec3::sAxisX());
-                command = vehicleStraightRecovery(vehicle.requested,yaw,side,true);
-            }
-        }
-        if (sameVehicleDrive(appliedDriver(*controller), command)) return;
-        controller->SetDriverInput(command.throttle, command.leftRatio,
-            command.rightRatio, command.brake);
-        interface.ActivateBody(id);
+        JPH::RVec3 position;
+        JPH::Quat rotation;
+        JPH::Vec3 linear, angular;
+        interface.GetPositionAndRotation(id, position, rotation);
+        interface.GetLinearAndAngularVelocity(id, linear, angular);
+        unsigned grounded = 0;
+        for (JPH::uint i = 0; i < 4; ++i)
+            if (vehicle.constraint->GetWheel(i)->HasContact()) ++grounded;
+        VehicleMotion motion;
+        motion.forwardMps = -linear.Dot(rotation * JPH::Vec3::sAxisZ());
+        motion.yawRightRadPerSec = -angular.Dot(rotation * JPH::Vec3::sAxisY());
+        motion.drivelineMps = controller.drivelineSpeed();
+        motion.sideGravityMps2 = this->system.GetGravity().Dot(rotation * JPH::Vec3::sAxisX());
+        motion.trackWidthM = vehicle.trackWidthM;
+        motion.grounded = grounded >= 2;
+        controller.setLevers(vehicle.driver.advance(vehicle.requested, motion, seconds));
+        controller.setAllowSleep(vehicle.driver.holding());
+        if (!vehicle.driver.holding()) interface.ActivateBody(id);
     }
-    void advanceVehicleDrivers() {
-        for (auto &entry : this->vehicles)
-            if (entry.second.requested.brake == 0.0f)
-                updateVehicleDriver(entry.first, entry.second);
+    void advanceVehicleDrivers(double seconds) {
+        for (std::pair<const Body, VehicleRecord> &entry : this->vehicles)
+            advanceVehicleDriver(entry.first, entry.second, seconds);
+    }
+    void parkVehicle(Body handle, VehicleRecord &vehicle) {
+        const bool wasParked = vehicle.driver.parked();
+        vehicle.requested = {};
+        vehicle.driver.park();
+        SkidSteerController &controller = controllerOf(vehicle);
+        controller.setLevers({});
+        controller.setAllowSleep(true);
+        if (!wasParked) this->system.GetBodyInterface().ActivateBody(this->bodies.at(handle));
     }
     JPH::Ref<JPH::CharacterVirtual> character;
     Character characterHandle = 0;
@@ -250,6 +256,7 @@ World::Body World::addBox(Vector center, Vector halfExtent, bool dynamic, double
     const JPH::Quat rotation = JPH::Quat::sRotation(JPH::Vec3::sAxisY(),
         static_cast<float>(std::remainder(yawRadians, 6.2831853071795864769)));
     JPH::BodyCreationSettings settings(new JPH::BoxShape(extent, std::min(0.05f, 0.5f * std::min({extent.GetX(), extent.GetY(), extent.GetZ()}))), JPH::RVec3(center.x, center.y, center.z), rotation, dynamic ? JPH::EMotionType::Dynamic : JPH::EMotionType::Static, dynamic ? 1 : 0);
+    if (!dynamic) settings.mFriction = VehicleGroundFriction;
     JPH::BodyInterface &interface = this->impl->system.GetBodyInterface();
     const JPH::BodyID id = interface.CreateAndAddBody(settings, dynamic ? JPH::EActivation::Activate : JPH::EActivation::DontActivate);
     if (id.IsInvalid()) return 0;
@@ -355,39 +362,22 @@ World::Body World::addDynamicVehicleBody(const VehicleCollisionShape &shape, con
     JPH::VehicleConstraintSettings settings;
     settings.mUp = JPH::Vec3::sAxisY();
     settings.mForward = -JPH::Vec3::sAxisZ();
-    // A SHERP has no steerable axles. Use Jolt's tracked controller as
-    // two coupled wheel groups, without adding any physical track shape.
-    JPH::Ref<JPH::TrackedVehicleControllerSettings> controllerSettings = new JPH::TrackedVehicleControllerSettings();
-    controllerSettings->mEngine.mMaxTorque = static_cast<float>(0.12 * massKg);
-    controllerSettings->mEngine.mMinRPM = 800.0f;
-    controllerSettings->mEngine.mMaxRPM = 3200.0f;
-    // A low-range prototype transmission, not a measured SHERP gearbox.
-    controllerSettings->mTransmission.mGearRatios = {5.0f};
-    controllerSettings->mTransmission.mReverseGearRatios = {-6.0f};
-    controllerSettings->mTransmission.mShiftUpRPM = 2800.0f;
-    controllerSettings->mTransmission.mShiftDownRPM = 1200.0f;
-    for (JPH::uint side = 0; side < 2; ++side) {
-        JPH::VehicleTrackSettings &track = controllerSettings->mTracks[side];
-        track.mDrivenWheel = side;
-        track.mWheels = {side, side + 2};
-        const double radius = shape.wheels[side].radius;
-        // Two wheels per side, each approximated as 5% of total mass.
-        // Inertia is reflected to the directly driven wheel.
-        track.mInertia = static_cast<float>(0.05 * massKg * radius * radius);
-        track.mMaxBrakeTorque = static_cast<float>(0.5 * massKg * 9.81 * radius);
-        track.mDifferentialRatio = 6.0f;
-    }
-    settings.mController = controllerSettings.GetPtr();
-    // Lateral scrub moment scales with wheelbase, whereas longitudinal
-    // traction's turning moment scales with track width. Compute the
-    // coefficient from the actual axle centres rather than chassis bounds.
+    // A SHERP has no steerable axles: each side is chained together and has
+    // its own steering clutch and brake. Forces scale with the mass.
+    SkidSteerParameters parameters;
+    const float scale = static_cast<float>(massKg / 1500.0);
+    parameters.sideInertiaKg *= scale;
+    parameters.drivelineInertiaKg *= scale;
+    parameters.maxDriveForceN *= scale;
+    parameters.drivePowerW *= scale;
+    parameters.clutchForceN *= scale;
+    parameters.brakeForceN *= scale;
+    parameters.engineDragN *= scale;
+    settings.mController = new SkidSteerControllerSettings(parameters);
     const double trackWidth = 0.5 * (std::abs(shape.wheels[1].center.x-shape.wheels[0].center.x) +
                                     std::abs(shape.wheels[3].center.x-shape.wheels[2].center.x));
-    const double wheelbase = 0.5 * (std::abs(shape.wheels[2].center.z-shape.wheels[0].center.z) +
-                                   std::abs(shape.wheels[3].center.z-shape.wheels[1].center.z));
-    const float scrubGrip = vehicleScrubGripForGeometry(trackWidth, wheelbase);
     for (const WheelCollisionShape &part : shape.wheels) {
-        JPH::Ref<JPH::WheelSettingsTV> wheel = new JPH::WheelSettingsTV();
+        JPH::Ref<JPH::WheelSettings> wheel = new JPH::WheelSettings();
         // Scale suspension travel to the tire size, with nominal ride
         // height near the original GLB wheel centre at equilibrium.
         const WheelSuspensionGeometry suspension = vehicleWheelSuspension(part.radius);
@@ -401,10 +391,6 @@ World::Body World::addDynamicVehicleBody(const VehicleCollisionShape &shape, con
         wheel->mSuspensionMinLength = static_cast<float>(suspension.minLength);
         wheel->mSuspensionMaxLength = static_cast<float>(suspension.maxLength);
         wheel->mSuspensionSpring = JPH::SpringSettings(JPH::ESpringMode::FrequencyAndDamping, 2.6f, 0.8f);
-        // Baseline tire coefficients. The per-contact friction callback
-        // below allows steering scrub without sacrificing straight-line grip.
-        wheel->mLongitudinalFriction = VehicleLongitudinalGrip;
-        wheel->mLateralFriction = scrubGrip;
         settings.mWheels.push_back(wheel.GetPtr());
     }
 
@@ -434,34 +420,13 @@ World::Body World::addDynamicVehicleBody(const VehicleCollisionShape &shape, con
     constraint->SetVehicleCollisionTester(new JPH::VehicleCollisionTesterCastCylinder(1));
     constraint->SetNumStepsBetweenCollisionTestActive(1);
     constraint->SetNumStepsBetweenCollisionTestInactive(1);
-    JPH::TrackedVehicleController *controller =
-        static_cast<JPH::TrackedVehicleController *>(constraint->GetController());
-    controller->SetDriverInput(0.0f, 1.0f, 1.0f, 1.0f);
-    // Jolt invokes its friction-combination callback for each contacted
-    // wheel during the simulation step. This only changes friction limits;
-    // the solver applies contact impulses, never a synthetic yaw/velocity
-    // correction. Capture non-owning pointers whose lifetime is the
-    // constraint's own lifetime (detached before the body is destroyed).
-    const JPH::Body *chassisBody = constraint->GetVehicleBody();
-    constraint->SetCombineFriction([chassisBody, controller, scrubGrip](
-        JPH::uint, float &longitudinal, float &lateral,
-        const JPH::Body &surfaceBody, const JPH::SubShapeID &) {
-        const JPH::Quat rotation = chassisBody->GetRotation();
-        const JPH::Vec3 right = rotation * JPH::Vec3::sAxisX();
-        const JPH::Vec3 up = rotation * JPH::Vec3::sAxisY();
-        const JPH::Vec3 surfaceVelocity = surfaceBody.IsStatic() ? JPH::Vec3::sZero()
-                                                               : surfaceBody.GetLinearVelocity();
-        const double sideSpeed = (chassisBody->GetLinearVelocity() - surfaceVelocity).Dot(right);
-        const double yawRate = chassisBody->GetAngularVelocity().Dot(up);
-        const float surfaceGrip = surfaceBody.GetFriction();
-        longitudinal = vehicleCombinedGrip(longitudinal, surfaceGrip);
-        lateral = vehicleCombinedGrip(vehicleLateralGrip(controller->GetLeftRatio(),
-            controller->GetRightRatio(), sideSpeed, yawRate, scrubGrip), surfaceGrip);
-    });
     // The rigid chassis still owns the only simulated mass. Separate
     // kinematic query bodies are visible to CharacterVirtual, but not to
     // rigid-body broad/narrow phase pairs, wheel casts or chase-camera casts.
-    Impl::VehicleRecord record{constraint, {}, shape.wheels, {}, {}};
+    Impl::VehicleRecord record;
+    record.constraint = constraint;
+    record.trackWidthM = trackWidth;
+    record.wheels = shape.wheels;
     JPH::BodyInterface &interface = this->impl->system.GetBodyInterface();
     const auto addProxy = [&](const JPH::Shape *proxyShape) {
         const JPH::BodyCreationSettings proxy(proxyShape,
@@ -564,31 +529,29 @@ bool World::vehicleWheelStates(Body body, VehicleWheelStates &result) const {
     return true;
 }
 
-bool World::setVehicleDriveInput(Body body, VehicleDriveInput input) {
-    const auto command = vehicleTrackedDrive(input);
-    const auto it = this->impl->vehicles.find(body);
-    if (!command || it == this->impl->vehicles.end()) return false;
-    Impl::VehicleRecord &vehicle = it->second;
-    if (sameVehicleDrive(vehicle.requested,*command)) return true;
-    vehicle.requested = *command;
-    // Apply changed requests immediately, including parking. Later fixed
-    // steps recompute only the actual command, not the driver's request.
-    this->impl->updateVehicleDriver(body,vehicle);
+bool World::setVehicleDriveInput(Body body, VehicleDriverInput input) {
+    const std::unordered_map<Body, Impl::VehicleRecord>::iterator it = this->impl->vehicles.find(body);
+    if (!validVehicleDriverInput(input) || it == this->impl->vehicles.end()) return false;
+    it->second.requested = input;
     return true;
 }
 
 bool World::vehicleDriveState(Body body, VehicleDriveState &result) const {
-    const auto it = this->impl->vehicles.find(body);
+    const std::unordered_map<Body, Impl::VehicleRecord>::const_iterator it = this->impl->vehicles.find(body);
     if (it == this->impl->vehicles.end()) return false;
-    const JPH::TrackedVehicleController *controller =
-        static_cast<const JPH::TrackedVehicleController *>(it->second.constraint->GetController());
-    result = {it->second.requested, Impl::appliedDriver(*controller)};
+    const SkidSteerController &controller = Impl::controllerOf(it->second);
+    result.requested = it->second.requested;
+    result.levers = controller.currentLevers();
+    result.parked = it->second.driver.parked();
+    result.drivelineMps = controller.drivelineSpeed();
+    result.leftMps = controller.sideSpeed(0);
+    result.rightMps = controller.sideSpeed(1);
     return true;
 }
 
 void World::parkVehicles() {
-    for (const auto &entry : this->impl->vehicles)
-        setVehicleDriveInput(entry.first, {});
+    for (std::pair<const Body, Impl::VehicleRecord> &entry : this->impl->vehicles)
+        this->impl->parkVehicle(entry.first, entry.second);
 }
 
 World::Body World::addTerrainMesh(Vector origin, const std::vector<Vector> &vertices,
@@ -616,6 +579,7 @@ World::Body World::addTerrainMesh(Vector origin, const std::vector<Vector> &vert
     if (shape.HasError()) return 0;
     JPH::BodyCreationSettings settings(shape.Get().GetPtr(), JPH::RVec3(origin.x, origin.y, origin.z),
                                        JPH::Quat::sIdentity(), JPH::EMotionType::Static, 0);
+    settings.mFriction = VehicleGroundFriction;
     JPH::BodyInterface &interface = this->impl->system.GetBodyInterface();
     const JPH::BodyID id = interface.CreateAndAddBody(settings, JPH::EActivation::DontActivate);
     if (id.IsInvalid()) return 0;
@@ -737,7 +701,7 @@ bool World::advance(double seconds) {
     for (int i = 0; i < 8 && this->impl->accumulator + 1e-12 >= step; ++i) {
         this->impl->accumulator = std::max(0.0, this->impl->accumulator - step);
         this->impl->wakeVehiclesAfterGeometryChange();
-        this->impl->advanceVehicleDrivers();
+        this->impl->advanceVehicleDrivers(step);
         this->impl->advanceCharacter(static_cast<float>(step));
         if (this->impl->system.Update(static_cast<float>(step), 1, &this->impl->allocator, &this->impl->jobs) != JPH::EPhysicsUpdateError::None) return false;
         for (auto &entry : this->impl->vehicles)
