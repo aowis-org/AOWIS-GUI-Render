@@ -8,7 +8,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <type_traits>
 #include <unordered_map>
+#include <utility>
 
 // Body lifetime reconciliation without any Qt or Jolt implementation
 // dependency. The caller supplies unique tile keys in nearest-first order.
@@ -35,9 +37,9 @@ public:
         desired = desired.first(std::min(desired.size(), MaximumBodies));
         // Remove absent or outdated bodies first. A failed replacement must
         // not leave stale terrain, and transient duplicates are not created.
-        for (auto it = this->entries.begin(); it != this->entries.end();)
+        for (std::unordered_map<std::uint64_t, Entry>::iterator it = this->entries.begin(); it != this->entries.end();)
         {
-            const auto match = std::find_if(desired.begin(), desired.end(),
+            const typename std::span<const Tile>::iterator match = std::find_if(desired.begin(), desired.end(),
                 [&](const Tile &tile) { return tile.key == it->first && tile.revision == it->second.revision; });
             if (match == desired.end())
             {
@@ -64,8 +66,8 @@ public:
                 continue;
             }
             ++builds;
-            const auto mesh = meshFor(tile.source_index);
-            const auto body = mesh ? world.addTerrainMesh(mesh->origin, mesh->vertices, mesh->indices) : 0;
+            const std::invoke_result_t<MeshFor &, std::size_t> mesh = meshFor(tile.source_index);
+            const std::uint64_t body = mesh ? world.addTerrainMesh(mesh->origin, mesh->vertices, mesh->indices) : 0;
             this->entries.emplace(tile.key, Entry{tile.revision, body});
             if (body != 0)
                 ++this->generation;
@@ -76,7 +78,7 @@ public:
     template <typename WorldLike>
     void clear(WorldLike &world)
     {
-        for (const auto &entry : this->entries)
+        for (const std::pair<const std::uint64_t, Entry> &entry : this->entries)
             if (entry.second.body != 0)
             {
                 world.remove(entry.second.body);
@@ -91,7 +93,7 @@ public:
     std::size_t bodyCount() const
     {
         return std::count_if(this->entries.begin(), this->entries.end(),
-            [](const auto &entry) { return entry.second.body != 0; });
+            [](const std::pair<const std::uint64_t, Entry> &entry) { return entry.second.body != 0; });
     }
 
 private:

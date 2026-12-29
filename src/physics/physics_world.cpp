@@ -32,6 +32,7 @@
 #include <Jolt/Physics/Character/CharacterVirtual.h>
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <mutex>
 #include <stdexcept>
 #include <unordered_map>
@@ -123,10 +124,10 @@ struct World::Impl {
         // Jolt cylinders use the Y axis; the tires' axle is along body X.
         const JPH::Quat axle = rotation * JPH::Quat::sRotation(JPH::Vec3::sAxisZ(), -1.57079632679f);
         for (std::size_t i = 0; i < vehicle.wheelCount(); ++i) {
-            const auto &wheel = vehicle.wheels[i];
+            const WheelCollisionShape &wheel = vehicle.wheels[i];
             Vector center = wheel.center;
             if (!nominal) {
-                const auto suspension = vehicleWheelSuspension(wheel.radius,vehicle.buggy);
+                const aowis::physics::WheelSuspensionGeometry suspension = vehicleWheelSuspension(wheel.radius,vehicle.buggy);
                 const double length = vehicle.constraint->GetWheel(static_cast<JPH::uint>(i))->GetSuspensionLength();
                 if (std::isfinite(length))
                     center.y += suspension.nominalLength - std::clamp(length, suspension.minLength, suspension.maxLength);
@@ -147,7 +148,7 @@ struct World::Impl {
             interface.SetPositionAndRotation(vehicle.fenderProxy, origin, rotation, JPH::EActivation::DontActivate);
     }
     void detachVehicle(Body handle) {
-        const auto it = this->vehicles.find(handle);
+        const std::unordered_map<Body, VehicleRecord>::iterator it = this->vehicles.find(handle);
         if (it == this->vehicles.end()) return;
         this->system.RemoveStepListener(it->second.constraint.GetPtr());
         this->system.RemoveConstraint(it->second.constraint.GetPtr());
@@ -166,7 +167,7 @@ struct World::Impl {
     void wakeVehiclesAfterGeometryChange() {
         if (!this->vehicleContactsDirty) return;
         JPH::BodyInterface &interface = this->system.GetBodyInterface();
-        for (const auto &entry : this->vehicles)
+        for (const std::pair<const Body, VehicleRecord> &entry : this->vehicles)
             interface.ActivateBody(this->bodies.at(entry.first));
         this->vehicleContactsDirty = false;
     }
@@ -372,7 +373,7 @@ struct World::Impl {
         this->character = nullptr;
         while (!this->vehicles.empty()) detachVehicle(this->vehicles.begin()->first);
         JPH::BodyInterface &interface = this->system.GetBodyInterface();
-        for (const auto &entry : this->bodies) { interface.RemoveBody(entry.second); interface.DestroyBody(entry.second); }
+        for (const std::pair<const Body, JPH::BodyID> &entry : this->bodies) { interface.RemoveBody(entry.second); interface.DestroyBody(entry.second); }
     }
 };
 World::World() : impl(std::make_unique<Impl>()) {}
@@ -401,7 +402,7 @@ World::Body World::Impl::addDynamicBody(const JPH::Shape *shape, const BodyState
         std::hypot(initial.angularVelocity.x, initial.angularVelocity.y, initial.angularVelocity.z) > 20.01 ||
         !std::isfinite(massKg) || massKg < 0.1 || massKg > 1e6) return 0;
 
-    const auto vec3 = [](Vector v) {
+    JPH::Vec3 (*const vec3)(Vector) = [](Vector v) {
         return JPH::Vec3(static_cast<float>(v.x), static_cast<float>(v.y), static_cast<float>(v.z));
     };
     const JPH::Vec3 x = vec3(initial.axisX), y = vec3(initial.axisY), z = vec3(initial.axisZ);
@@ -452,11 +453,11 @@ World::Body World::addDynamicVehicleBody(const VehicleCollisionShape &shape, con
     if (previousWheels)
         for (const VehicleWheelState &wheel : *previousWheels)
             if (!std::isfinite(wheel.rotationAngle)) return 0;
-    const auto validPart = [](Vector v) {
+    bool (*const validPart)(Vector) = [](Vector v) {
         return valid(v) && std::min({v.x, v.y, v.z}) >= 0.001 &&
             std::max({v.x, v.y, v.z}) <= 50.0;
     };
-    const auto validOffset = [](Vector v) {
+    bool (*const validOffset)(Vector) = [](Vector v) {
         return valid(v) && std::max({std::abs(v.x), std::abs(v.y), std::abs(v.z)}) <= 50.0;
     };
     if (shape.motorcycle && shape.buggy) return 0;
@@ -469,7 +470,7 @@ World::Body World::addDynamicVehicleBody(const VehicleCollisionShape &shape, con
     for (const VehicleCharacterBox &part : shape.characterBoxes)
         if (!validOffset(part.center) || !validPart(part.halfExtent) ||
             !std::isfinite(part.pitchRadians)) return 0;
-    const auto vec3 = [](Vector v) {
+    JPH::Vec3 (*const vec3)(Vector) = [](Vector v) {
         return JPH::Vec3(static_cast<float>(v.x), static_cast<float>(v.y), static_cast<float>(v.z));
     };
     if (!std::isfinite(massKg) || massKg < 0.1 || massKg > 1e6) return 0;
@@ -645,13 +646,13 @@ World::Body World::addDynamicVehicleBody(const VehicleCollisionShape &shape, con
     }
     record.wheels = shape.wheels;
     JPH::BodyInterface &interface = this->impl->system.GetBodyInterface();
-    const auto addProxy = [&](const JPH::Shape *proxyShape) {
+    const std::function<JPH::BodyID(const JPH::Shape *)> addProxy = [&](const JPH::Shape *proxyShape) {
         const JPH::BodyCreationSettings proxy(proxyShape,
             JPH::RVec3(initial.center.x, initial.center.y, initial.center.z),
             JPH::Quat::sIdentity(), JPH::EMotionType::Kinematic, CharacterObstacleLayer);
         return interface.CreateAndAddBody(proxy, JPH::EActivation::DontActivate);
     };
-    const auto rollbackProxies = [&]() {
+    const std::function<void()> rollbackProxies = [&]() {
         for (const JPH::BodyID &id : record.wheelProxies) {
             if (id.IsInvalid()) continue;
             interface.RemoveBody(id);
@@ -703,7 +704,7 @@ World::Body World::addDynamicVehicleBody(const VehicleCollisionShape &shape, con
 }
 
 bool World::bodyState(Body body, BodyState &result) const {
-    const auto it = this->impl->bodies.find(body);
+    const std::unordered_map<Body, JPH::BodyID>::iterator it = this->impl->bodies.find(body);
     if (it == this->impl->bodies.end()) return false;
     const JPH::BodyInterface &interface = this->impl->system.GetBodyInterface();
     JPH::RVec3 position;
@@ -711,7 +712,7 @@ bool World::bodyState(Body body, BodyState &result) const {
     JPH::Vec3 linear, angular;
     interface.GetPositionAndRotation(it->second, position, rotation);
     interface.GetLinearAndAngularVelocity(it->second, linear, angular);
-    const auto vector = [](JPH::Vec3 value) {
+    Vector (*const vector)(JPH::Vec3) = [](JPH::Vec3 value) {
         return Vector{value.GetX(), value.GetY(), value.GetZ()};
     };
     BodyState state;
@@ -728,7 +729,7 @@ bool World::bodyState(Body body, BodyState &result) const {
 }
 
 bool World::vehicleWheelStates(Body body, VehicleWheelStates &result) const {
-    const auto it = this->impl->vehicles.find(body);
+    const std::unordered_map<Body, Impl::VehicleRecord>::iterator it = this->impl->vehicles.find(body);
     if (it == this->impl->vehicles.end()) return false;
     VehicleWheelStates states{};
     for (std::size_t i = 0; i < it->second.wheelCount(); ++i) {
@@ -808,7 +809,7 @@ World::Body World::addTerrainMesh(Vector origin, const std::vector<Vector> &vert
     return handle;
 }
 bool World::remove(Body body) {
-    const auto it = this->impl->bodies.find(body);
+    const std::unordered_map<Body, JPH::BodyID>::iterator it = this->impl->bodies.find(body);
     if (it == this->impl->bodies.end()) return false;
     this->impl->detachVehicle(body);
     JPH::BodyInterface &interface = this->impl->system.GetBodyInterface();
@@ -833,7 +834,7 @@ double World::cameraCastFraction(Vector start, Vector end, double radius, Body i
     JPH::ShapeCastSettings settings;
     settings.mBackFaceModeTriangles = JPH::EBackFaceMode::CollideWithBackFaces;
     JPH::ClosestHitCollisionCollector<JPH::CastShapeCollector> collector;
-    const auto it = this->impl->bodies.find(ignored);
+    const std::unordered_map<Body, JPH::BodyID>::iterator it = this->impl->bodies.find(ignored);
     const JPH::IgnoreSingleBodyFilter filter(it == this->impl->bodies.end() ? JPH::BodyID() : it->second);
     this->impl->system.GetNarrowPhaseQuery().CastShape(cast, settings, origin, collector,
         this->impl->system.GetDefaultBroadPhaseLayerFilter(1),
@@ -842,7 +843,7 @@ double World::cameraCastFraction(Vector start, Vector end, double radius, Body i
 }
 
 bool World::position(Body body, Vector &result) const {
-    const auto it = this->impl->bodies.find(body);
+    const std::unordered_map<Body, JPH::BodyID>::iterator it = this->impl->bodies.find(body);
     if (it == this->impl->bodies.end()) return false;
     const JPH::RVec3 p = this->impl->system.GetBodyInterface().GetPosition(it->second);
     result = {p.GetX(), p.GetY(), p.GetZ()};
@@ -922,7 +923,7 @@ bool World::advance(double seconds) {
         this->impl->advanceVehicleDrivers(step);
         this->impl->advanceCharacter(static_cast<float>(step));
         if (this->impl->system.Update(static_cast<float>(step), 1, &this->impl->allocator, &this->impl->jobs) != JPH::EPhysicsUpdateError::None) return false;
-        for (auto &entry : this->impl->vehicles)
+        for (std::pair<const Body, Impl::VehicleRecord> &entry : this->impl->vehicles)
             this->impl->syncVehicleProxies(entry.first, entry.second);
     }
     return true;

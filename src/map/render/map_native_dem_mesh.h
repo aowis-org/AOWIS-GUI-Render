@@ -57,6 +57,30 @@ struct MapNativeDemMesh
 struct MapNativeDemPosition { double x, y, z; };
 struct MapNativeDemUv { float u, v; };
 
+inline MapNativeDemPosition mapNativeDemDelta(MapNativeDemPosition a, MapNativeDemPosition b)
+{
+    return {a.x-b.x,a.y-b.y,a.z-b.z};
+}
+
+// The lattice has a finite elevation at this column and row.
+inline bool mapNativeDemSampleValid(const MapNativeDemGeometry &geometry,
+                                    std::span<const float> elevations, int col, int row)
+{
+    return col >= 0 && col < geometry.columns && row >= 0 && row < geometry.rows
+        && std::isfinite(elevations[std::size_t(row)*geometry.columns+col]);
+}
+
+// Position of a neighbouring sample; without one, that of the sample itself.
+template<class Project>
+MapNativeDemPosition mapNativeDemNeighbour(
+    const MapNativeDemGeometry &geometry, std::span<const float> elevations,
+    const Project &project, int col, int row, MapNativeDemPosition otherwise)
+{
+    if (!mapNativeDemSampleValid(geometry,elevations,col,row)) return otherwise;
+    return project(geometry.longitude(col), geometry.latitude(row),
+                   elevations[std::size_t(row)*geometry.columns+col]);
+}
+
 // Geodetic -> render-relative ECEF and imagery UVs are supplied by the
 // existing globe projection code. Keeping this topology builder independent
 // of Qt/bgfx lets it be tested without initializing a renderer.
@@ -71,39 +95,31 @@ std::optional<MapNativeDemMesh> buildMapNativeDemMesh(
     mesh.vertices.resize(std::size_t(patch.columns * patch.rows));
     mesh.indices.reserve(std::size_t((patch.columns-1)*(patch.rows-1)*6));
 
-    const auto valid = [&](int col, int row) {
-        return col >= 0 && col < geometry.columns && row >= 0 && row < geometry.rows
-            && std::isfinite(elevations[std::size_t(row)*geometry.columns+col]);
-    };
-    const auto position = [&](int col, int row) {
-        return project(geometry.longitude(col), geometry.latitude(row),
-                       elevations[std::size_t(row)*geometry.columns+col]);
-    };
-    const auto delta = [](MapNativeDemPosition a, MapNativeDemPosition b) {
-        return MapNativeDemPosition{a.x-b.x,a.y-b.y,a.z-b.z};
-    };
     for (int row=0; row<patch.rows; ++row)
         for (int col=0; col<patch.columns; ++col)
         {
             const int c=patch.first_column+col, r=patch.first_row+row;
-            if (!valid(c,r)) continue; // never referenced by a triangle
-            const auto p=position(c,r);
-            const auto uv=texture(geometry.longitude(c),geometry.latitude(r));
-            auto &vertex=mesh.vertices[std::size_t(row)*patch.columns+col];
+            if (!mapNativeDemSampleValid(geometry,elevations,c,r)) continue; // never referenced by a triangle
+            const MapNativeDemPosition p=project(geometry.longitude(c),geometry.latitude(r),
+                elevations[std::size_t(r)*geometry.columns+c]);
+            const MapNativeDemUv uv=texture(geometry.longitude(c),geometry.latitude(r));
+            MapGlobeSurfaceVertex &vertex=mesh.vertices[std::size_t(row)*patch.columns+col];
             vertex={float(p.x),float(p.y),float(p.z),uv.u,uv.v,{}};
             // Normals use neighboring samples from the full decoded window,
             // not just this patch, so shared patch edges agree exactly.
-            const auto east=delta(valid(c+1,r)?position(c+1,r):p,
-                                  valid(c-1,r)?position(c-1,r):p);
-            const auto north=delta(valid(c,r-1)?position(c,r-1):p,
-                                   valid(c,r+1)?position(c,r+1):p);
+            const MapNativeDemPosition east=mapNativeDemDelta(
+                mapNativeDemNeighbour(geometry,elevations,project,c+1,r,p),
+                mapNativeDemNeighbour(geometry,elevations,project,c-1,r,p));
+            const MapNativeDemPosition north=mapNativeDemDelta(
+                mapNativeDemNeighbour(geometry,elevations,project,c,r-1,p),
+                mapNativeDemNeighbour(geometry,elevations,project,c,r+1,p));
             double nx=east.y*north.z-east.z*north.y;
             double ny=east.z*north.x-east.x*north.z;
             double nz=east.x*north.y-east.y*north.x;
             if (!(nx*nx+ny*ny+nz*nz>0))
             {
                 // Isolated/no-data edge: geodetic up, not an invented height.
-                const auto up=delta(project(geometry.longitude(c),geometry.latitude(r),
+                const MapNativeDemPosition up=mapNativeDemDelta(project(geometry.longitude(c),geometry.latitude(r),
                               double(elevations[std::size_t(r)*geometry.columns+c])+1),p);
                 nx=up.x; ny=up.y; nz=up.z;
             }
@@ -113,13 +129,15 @@ std::optional<MapNativeDemMesh> buildMapNativeDemMesh(
         for (int col=0; col+1<patch.columns; ++col)
         {
             const int c=patch.first_column+col, r=patch.first_row+row;
-            const auto a=std::uint16_t(row*patch.columns+col);
-            const auto b=std::uint16_t(a+1);
-            const auto d=std::uint16_t(a+patch.columns);
-            const auto e=std::uint16_t(d+1);
-            if (valid(c,r)&&valid(c,r+1)&&valid(c+1,r))
+            const std::uint16_t a=std::uint16_t(row*patch.columns+col);
+            const std::uint16_t b=std::uint16_t(a+1);
+            const std::uint16_t d=std::uint16_t(a+patch.columns);
+            const std::uint16_t e=std::uint16_t(d+1);
+            const bool diagonal=mapNativeDemSampleValid(geometry,elevations,c,r+1)
+                && mapNativeDemSampleValid(geometry,elevations,c+1,r);
+            if (diagonal&&mapNativeDemSampleValid(geometry,elevations,c,r))
                 mesh.indices.insert(mesh.indices.end(),{a,d,b});
-            if (valid(c+1,r)&&valid(c,r+1)&&valid(c+1,r+1))
+            if (diagonal&&mapNativeDemSampleValid(geometry,elevations,c+1,r+1))
                 mesh.indices.insert(mesh.indices.end(),{b,d,e});
         }
     return mesh;

@@ -26,10 +26,10 @@ struct MapGlobeVehicleShadowFrame
         return Vector{v.x/n,v.y/n,v.z/n};
     }
     static std::optional<MapGlobeVehicleShadowFrame> make(Vector towardSun, Vector vertical) {
-        const auto sun = unit(towardSun);
-        const auto zenith = unit(vertical);
+        const std::optional<Vector> sun = unit(towardSun);
+        const std::optional<Vector> zenith = unit(vertical);
         if (!sun || !zenith || dot(*sun,*zenith) < 0.1) return std::nullopt;
-        auto right = unit(cross(*zenith,*sun));
+        std::optional<Vector> right = unit(cross(*zenith,*sun));
         if (!right) right = unit(cross(Vector{1,0,0},*sun));
         if (!right) right = unit(cross(Vector{0,1,0},*sun));
         if (!right) return std::nullopt;
@@ -71,7 +71,7 @@ struct MapGlobeVehicleShadowAtlas
                 (double(slot/Columns)+0.5+0.5*y/radius)/Rows};
     }
     static std::array<double,2> clip(int slot,double x,double y,double radius,bool bottomLeft) {
-        const auto tex = uv(slot,x,y,radius);
+        const std::array<double, 2> tex = uv(slot,x,y,radius);
         return {2*tex[0]-1,(bottomLeft ? 1.0 : -1.0)*(2*tex[1]-1)};
     }
 };

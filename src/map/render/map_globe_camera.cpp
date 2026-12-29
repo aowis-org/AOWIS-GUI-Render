@@ -223,7 +223,7 @@ MapGlobeEyePose MapGlobeCamera::orbitEyePose() const
     pose.eye = GeoWgs84Ellipsoid::orbitCameraEyeEcefD(this->target_lon_deg,
         this->target_lat_deg, this->yaw_deg, pitch, distance,
         this->vertical_offset_m, this->camera_collision_lift_m);
-    const auto basis = GeoWgs84Ellipsoid::orbitCameraBasisRelativeToOrigin(
+    const GeoWgs84Ellipsoid::OrbitCameraBasisRelative basis = GeoWgs84Ellipsoid::orbitCameraBasisRelativeToOrigin(
         this->target_lon_deg, this->target_lat_deg, this->yaw_deg, pitch, distance,
         this->vertical_offset_m, pose.eye, this->camera_collision_lift_m);
     pose.orientation = QQuaternion::fromAxes(basis.right.normalized(), basis.up,

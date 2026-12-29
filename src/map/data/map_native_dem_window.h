@@ -3,6 +3,7 @@
 
 #include "map/data/map_native_dem_geometry.h"
 #include <algorithm>
+#include <functional>
 #include <optional>
 #include <vector>
 
@@ -53,8 +54,8 @@ inline std::vector<MapNativeDemWindowAddress> mapNativeDemWindowsForBounds(MapNa
     if (!std::isfinite(b.west)||!std::isfinite(b.east)||!std::isfinite(b.south)||!std::isfinite(b.north)
         || b.west>=b.east || b.south>=b.north || b.west< -180 || b.east>180
         || b.south< -85 || b.north>85) return {};
-    const auto first=mapNativeDemWindowAt(b.west,b.north);
-    const auto last=mapNativeDemWindowAt(std::nextafter(b.east,b.west),std::nextafter(b.south,b.north));
+    const std::optional<MapNativeDemWindowAddress> first=mapNativeDemWindowAt(b.west,b.north);
+    const std::optional<MapNativeDemWindowAddress> last=mapNativeDemWindowAt(std::nextafter(b.east,b.west),std::nextafter(b.south,b.north));
     if (!first||!last) return {};
     // Native engineering tiles cover a few core windows, not continents.
     if(last->x-first->x>3||last->y-first->y>3) return {};
@@ -67,11 +68,11 @@ inline std::vector<MapNativeDemWindowAddress> mapNativeDemWindowsForBounds(MapNa
 inline bool mapNativeDemCoversWindow(const MapNativeDemGeometry &geometry, MapNativeDemWindowAddress address)
 {
     if (!geometry.valid() || !address.valid()) return false;
-    const auto bounds = mapNativeDemWindowBounds(address);
+    const MapNativeDemBounds bounds = mapNativeDemWindowBounds(address);
     constexpr double tolerance = 1e-8;
     // The returned footprint must cover the requested bounds, with at most
     // one source cell of extra coverage per side (source snapping).
-    const auto aligned = [tolerance](double excess, double step) {
+    const std::function<bool(double, double)> aligned = [tolerance](double excess, double step) {
         return excess >= -tolerance && excess <= step + tolerance;
     };
     return aligned(bounds.west-geometry.westEdge(),geometry.step_lon_deg)

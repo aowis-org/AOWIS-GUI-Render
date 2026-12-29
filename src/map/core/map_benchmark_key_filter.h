@@ -21,11 +21,11 @@ public:
 protected:
     bool eventFilter(QObject *receiver, QEvent *event) override
     {
-        const auto type = event->type();
+        const QEvent::Type type = event->type();
         if (type != QEvent::ShortcutOverride && type != QEvent::KeyPress
             && type != QEvent::KeyRelease)
             return false;
-        auto *key = static_cast<QKeyEvent *>(event);
+        QKeyEvent *key = static_cast<QKeyEvent *>(event);
         if (key->key() != Qt::Key_B || key->modifiers() != Qt::NoModifier
             || !scope_(receiver))
             return false;

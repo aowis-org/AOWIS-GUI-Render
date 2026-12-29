@@ -1153,6 +1153,25 @@ if(AOWIS_RENDER_BUILD_MAP)
     endif()
 endif()
 
+# Source-level contracts: what belongs in Render, what it must not depend on,
+# and its house rules. They read the sources only.
+if(AOWIS_RENDER_BUILD_GEOMETRY_TESTS AND CMAKE_HOST_UNIX)
+    find_package(Python3 COMPONENTS Interpreter)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME aowis-render-extraction-contract
+            COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_extraction_contract.py")
+        set_tests_properties(aowis-render-extraction-contract PROPERTIES LABELS "aowis;contract")
+    else()
+        message(WARNING "Python 3 not found: aowis-render-extraction-contract is not tested")
+    endif()
+    foreach(aowis_contract IN ITEMS render_2d_extraction_boundary render_globe_extraction_boundary)
+        string(REPLACE "_" "-" aowis_contract_name "${aowis_contract}")
+        add_test(NAME aowis-${aowis_contract_name}
+            COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_${aowis_contract}.sh")
+        set_tests_properties(aowis-${aowis_contract_name} PROPERTIES LABELS "aowis;contract")
+    endforeach()
+endif()
+
 # Every Render test carries the "aowis" label; compile_linux_tests.sh runs
 # only that label. A standalone build may also contain foreign tests
 # (GeographicLib registers tools/test programs it never builds here).

@@ -96,20 +96,22 @@ public:
 private:
     struct BoardingSession
     {
+        using AnyPath = std::variant<MapGlobeBoarding::Path, MapGlobeBoarding::RearPath,
+                                     MapGlobeBoarding::ExitPath>;
         std::uint64_t id;
         MapGlobeVehicleBounds bounds;
-        std::variant<MapGlobeBoarding::Path, MapGlobeBoarding::RearPath, MapGlobeBoarding::ExitPath> path;
+        AnyPath path;
         aowis::physics::BodyState initial_ecef;
         double elapsed = 0.0;
         aowis::physics::Vector reserved_feet_ecef{};
         bool exiting() const { return std::holds_alternative<MapGlobeBoarding::ExitPath>(this->path); }
         double duration() const
         {
-            return std::visit([](const auto &p) { return p.duration(); },this->path);
+            return std::visit([]<typename BoardingPath>(const BoardingPath &p) { return p.duration(); },this->path);
         }
         MapGlobeBoarding::Sample sample() const
         {
-            return std::visit([this](const auto &p) { return p.sample(this->elapsed); },this->path);
+            return std::visit([this]<typename BoardingPath>(const BoardingPath &p) { return p.sample(this->elapsed); },this->path);
         }
     };
     void cancelBoarding(MapGlobeWalking &walking, bool interrupted);

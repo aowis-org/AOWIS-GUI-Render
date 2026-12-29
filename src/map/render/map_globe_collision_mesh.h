@@ -109,7 +109,7 @@ inline std::optional<MapGlobeCollisionMesh> mapGlobeBuildCollisionMesh(
     std::span<const std::uint16_t> surface_indices)
 {
     using Vector = aowis::physics::Vector;
-    const auto valid = [](Vector v) {
+    bool (*const valid)(Vector) = [](Vector v) {
         return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z)
             && std::abs(v.x) < 1e6 && std::abs(v.y) < 1e6 && std::abs(v.z) < 1e6;
     };

@@ -185,7 +185,7 @@ bool MapGlobeRasterTiles::update(const QVector<Address> &tiles, double opacity,
         Address tile;
     };
     QVector<Wanted> wanted;
-    const auto want = [&](const Address &tile, bool in_sight)
+    const std::function<void(const Address &, bool)> want = [&](const Address &tile, bool in_sight)
     {
         const quint64 tile_key = key(tile);
         const QHash<quint64, Cell>::iterator cell = this->cells.find(tile_key);

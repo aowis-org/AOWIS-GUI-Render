@@ -4,6 +4,7 @@
 #include <QDebug>
 #include <QStringList>
 #include <QTimer>
+#include <functional>
 #include <utility>
 #ifndef __EMSCRIPTEN__
 #include <QMetaObject>
@@ -153,7 +154,7 @@ void MapTerrainRepository::requestTile(const QString &dataset, int zoom, quint32
 std::shared_ptr<const MapNativeDemGrid> MapTerrainRepository::nativeDemGrid(
     const QString &dataset, MapNativeDemWindowAddress address) const
 {
-    const auto *entry = this->native_dem_cache.object(mapNativeDemWindowKey(dataset,address));
+    const std::shared_ptr<const MapNativeDemGrid> *entry = this->native_dem_cache.object(mapNativeDemWindowKey(dataset,address));
     return entry ? *entry : nullptr;
 }
 
@@ -165,13 +166,13 @@ void MapTerrainRepository::requestNativeDemGrid(const QString &dataset, MapNativ
         return;
 
     // During source deletion do not start requests that can read old data.
-    for (const auto &batch : std::as_const(this->terrain_deletion_batches))
+    for (const MapTerrainRepository::TerrainDeletionBatch &batch : std::as_const(this->terrain_deletion_batches))
         if (batch.source_requested && batch.dataset == dataset) return;
 
-    for (const auto &pending : std::as_const(this->native_dem_pending))
+    for (const MapTerrainRepository::PendingNativeDemRequest &pending : std::as_const(this->native_dem_pending))
         if (pending.key == key && pending.generation == this->native_dem_generation) return;
 
-    const auto *failure = this->native_dem_failures.object(key);
+    const MapTerrainRepository::TerrainFailure *failure = this->native_dem_failures.object(key);
     if (failure && QDateTime::currentMSecsSinceEpoch() < failure->retry_after_msecs) return;
 
     const QString request_id = QStringLiteral("native-dem-request/%1").arg(this->next_native_dem_request++);
@@ -181,17 +182,17 @@ void MapTerrainRepository::requestNativeDemGrid(const QString &dataset, MapNativ
 
 void MapTerrainRepository::nativeDemDataReceived(const QString &request_id, const QByteArray &data)
 {
-    auto it = this->native_dem_pending.find(request_id);
+    QHash<QString, PendingNativeDemRequest>::iterator it = this->native_dem_pending.find(request_id);
     if (it == this->native_dem_pending.end() || it->decoding) return;
     if (it->generation != this->native_dem_generation)
     {
         this->native_dem_pending.erase(it);
         return;
     }
-    const auto request = it.value();
+    const MapTerrainRepository::PendingNativeDemRequest request = it.value();
     it->decoding = true;
-    const auto decode = [data,request](QString *error) -> std::shared_ptr<const MapNativeDemGrid> {
-        auto result = decodeMapNativeDemGrid(data,request.dataset,error);
+    const std::function<std::shared_ptr<const MapNativeDemGrid>(QString *)> decode = [data,request](QString *error) -> std::shared_ptr<const MapNativeDemGrid> {
+        std::optional<MapNativeDemGrid> result = decodeMapNativeDemGrid(data,request.dataset,error);
         if (!result) return {};
         if (!mapNativeDemCoversWindow(result->geometry,request.address))
         {
@@ -203,14 +204,14 @@ void MapTerrainRepository::nativeDemDataReceived(const QString &request_id, cons
 #ifndef __EMSCRIPTEN__
     this->terrain_decode_pool.start(QRunnable::create([this,request_id,decode] {
         QString error;
-        auto grid=decode(&error);
+        std::shared_ptr<const MapNativeDemGrid> grid=decode(&error);
         QMetaObject::invokeMethod(this,[this,request_id,grid,error] {
             finishNativeDemDecode(request_id,grid,error);
         },Qt::QueuedConnection);
     }));
 #else
     QString error;
-    auto grid=decode(&error);
+    std::shared_ptr<const MapNativeDemGrid> grid=decode(&error);
     finishNativeDemDecode(request_id,grid,error);
 #endif
 }
@@ -218,9 +219,9 @@ void MapTerrainRepository::nativeDemDataReceived(const QString &request_id, cons
 void MapTerrainRepository::finishNativeDemDecode(const QString &request_id,
     std::shared_ptr<const MapNativeDemGrid> grid, const QString &error)
 {
-    auto it=this->native_dem_pending.find(request_id);
+    QHash<QString, PendingNativeDemRequest>::iterator it=this->native_dem_pending.find(request_id);
     if (it==this->native_dem_pending.end()) return;
-    const auto request=it.value();
+    const MapTerrainRepository::PendingNativeDemRequest request=it.value();
     if (request.generation!=this->native_dem_generation)
     {
         this->native_dem_pending.erase(it);
@@ -239,7 +240,7 @@ void MapTerrainRepository::finishNativeDemDecode(const QString &request_id,
         nativeDemFailed(request_id,QStringLiteral("Native DEM vertical datum differs from dataset catalog"));
         return;
     }
-    const auto cost=(grid->elevations_m.size()*sizeof(float)+sizeof(MapNativeDemGrid)
+    const std::size_t cost=(grid->elevations_m.size()*sizeof(float)+sizeof(MapNativeDemGrid)
                      +1023)/1024;
     if (!this->native_dem_cache.insert(request.key,
         new std::shared_ptr<const MapNativeDemGrid>(std::move(grid)),qMax(1,int(cost))))
@@ -254,13 +255,13 @@ void MapTerrainRepository::finishNativeDemDecode(const QString &request_id,
 
 void MapTerrainRepository::nativeDemFailed(const QString &request_id,const QString &error)
 {
-    auto it=this->native_dem_pending.find(request_id);
+    QHash<QString, PendingNativeDemRequest>::iterator it=this->native_dem_pending.find(request_id);
     if (it==this->native_dem_pending.end()) return;
-    const auto request=it.value();
+    const MapTerrainRepository::PendingNativeDemRequest request=it.value();
     this->native_dem_pending.erase(it);
     if (request.generation!=this->native_dem_generation) return;
     TerrainFailure failure;
-    if (const auto *previous=this->native_dem_failures.object(request.key))
+    if (const MapTerrainRepository::TerrainFailure *previous=this->native_dem_failures.object(request.key))
         failure=*previous;
     failure.count=qMin(failure.count+1,6);
     const qint64 delay=qMin(TerrainRetryInitialDelayMs*(qint64(1)<<(failure.count-1)),
@@ -271,7 +272,7 @@ void MapTerrainRepository::nativeDemFailed(const QString &request_id,const QStri
     emit signalNativeDemGridFailed(request.key,error);
     QTimer::singleShot(int(delay),this,[this,request,failure] {
         if (request.generation!=this->native_dem_generation) return;
-        const auto *current=this->native_dem_failures.object(request.key);
+        const MapTerrainRepository::TerrainFailure *current=this->native_dem_failures.object(request.key);
         if (current && current->retry_after_msecs==failure.retry_after_msecs)
             emit signalNativeDemGridRetryReady(request.key);
     });

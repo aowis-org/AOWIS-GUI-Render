@@ -169,7 +169,7 @@ bool MapGlobeWalking::setFeetPosition(const GeoWgs84Ellipsoid::EcefPositionD &fe
     if (!GeoWgs84Ellipsoid::ecefToGeodetic(feet, &longitude, &latitude, &height)
         || !std::isfinite(longitude) || !std::isfinite(latitude) || !std::isfinite(height))
         return false;
-    const auto previous = feetPosition();
+    const GeoWgs84Ellipsoid::EcefPositionD previous = feetPosition();
     if (std::hypot(feet.x - previous.x, feet.y - previous.y, feet.z - previous.z) < 0.0001)
         return false;
     this->longitude_deg = longitude;
@@ -202,7 +202,7 @@ bool MapGlobeWalking::setDrivingCamera(const GeoWgs84Ellipsoid::EcefPositionD &e
         || !GeoWgs84Ellipsoid::ecefToGeodetic(eye, &lon, &lat, &height)
         || !std::isfinite(lon) || !std::isfinite(lat) || !std::isfinite(height))
         return false;
-    const auto previous = eyePose().eye;
+    const GeoWgs84Ellipsoid::EcefPositionD previous = eyePose().eye;
     const double heading = std::remainder(heading_deg, 360.0);
     const double elevation = std::clamp(elevation_deg, -MaxElevationDeg, MaxElevationDeg);
     const bool changed = !this->driving_vehicle

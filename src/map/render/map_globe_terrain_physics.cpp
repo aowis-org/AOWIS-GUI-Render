@@ -13,10 +13,12 @@
 #include <algorithm>
 #include <cmath>
 #include <exception>
+#include <functional>
 #include <QDebug>
 #include <vector>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 
 namespace
 {
@@ -34,7 +36,7 @@ bool liftNewVehicleAboveTerrain(const MapGlobeSurfacePreparation &surface,
     aowis::physics::BodyState &state)
 {
     using Vector = aowis::physics::Vector;
-    const auto sample = [&](double sx, double sz, double &lift) {
+    const std::function<bool(double, double, double &)> sample = [&](double sx, double sz, double &lift) {
         const Vector bottom{
             state.center.x + sx * extent.x * state.axisX.x + sz * extent.z * state.axisZ.x - extent.y * state.axisY.x,
             state.center.y + sx * extent.x * state.axisX.y + sz * extent.z * state.axisZ.y - extent.y * state.axisY.y,
@@ -47,7 +49,7 @@ bool liftNewVehicleAboveTerrain(const MapGlobeSurfacePreparation &surface,
                 &coordinate.longitude_deg, &coordinate.latitude_deg, &bottom_height))
             return false;
         constexpr double ray_start = 9000.0 * MapModel::MaxView3dVerticalExaggeration + 1000.0;
-        const auto kind = surface.drawnSurfaceHeightAt(coordinate, ray_start, &ground_height);
+        const MapGlobeSurfacePreparation::DrawnSurfaceHeight kind = surface.drawnSurfaceHeightAt(coordinate, ray_start, &ground_height);
         if (kind == MapGlobeSurfacePreparation::DrawnSurfaceHeight::Unknown ||
             !std::isfinite(bottom_height) || !std::isfinite(ground_height))
             return false;
@@ -87,7 +89,7 @@ std::optional<BoardingEye> boardingEye(const MapGlobePhysicsFrame &frame,
     const GeoWgs84Ellipsoid::EcefPositionD eye{ecef.x,ecef.y,ecef.z};
     if (!finite(ecef) || !finite(forward) || !GeoWgs84Ellipsoid::ecefToGeodetic(eye,&lon,&lat))
         return std::nullopt;
-    const auto tangent = GeoWgs84Ellipsoid::localFrameAtGeodetic(lon,lat,0.0);
+    const GeoWgs84Ellipsoid::LocalFrame tangent = GeoWgs84Ellipsoid::localFrameAtGeodetic(lon,lat,0.0);
     const double east = dot(forward,{tangent.east.x(),tangent.east.y(),tangent.east.z()});
     const double north = dot(forward,{tangent.north.x(),tangent.north.y(),tangent.north.z()});
     const double up = dot(forward,{tangent.up.x(),tangent.up.y(),tangent.up.z()});
@@ -109,11 +111,11 @@ std::optional<GeoWgs84Ellipsoid::EcefPositionD> stagingGround(
         &coordinate.longitude_deg,&coordinate.latitude_deg)) return std::nullopt;
     double height = 0.0;
     constexpr double ray_start = 9000.0 * MapModel::MaxView3dVerticalExaggeration + 1000.0;
-    const auto kind = surface.drawnSurfaceHeightAt(coordinate,ray_start,&height);
+    const MapGlobeSurfacePreparation::DrawnSurfaceHeight kind = surface.drawnSurfaceHeightAt(coordinate,ray_start,&height);
     if (kind == MapGlobeSurfacePreparation::DrawnSurfaceHeight::Unknown || !std::isfinite(height))
         return std::nullopt;
     if (kind == MapGlobeSurfacePreparation::DrawnSurfaceHeight::Flat) height = 0.0;
-    const auto feet = GeoWgs84Ellipsoid::geodeticToEcefD(coordinate.longitude_deg,coordinate.latitude_deg,height);
+    const GeoWgs84Ellipsoid::EcefPositionD feet = GeoWgs84Ellipsoid::geodeticToEcefD(coordinate.longitude_deg,coordinate.latitude_deg,height);
     const Vector localFeet = toModel(body,bounds,frame.toLocal({feet.x,feet.y,feet.z}));
     if (std::abs(localFeet.y) > .35) return std::nullopt;
     return feet;
@@ -136,12 +138,12 @@ std::optional<MapGlobeWalking> exitWalking(const MapGlobePhysicsFrame &frame,
     const aowis::physics::BodyState &body,const MapGlobeVehicleBounds &bounds,
     aowis::physics::Vector feet,bool rear)
 {
-    const auto ecef = frame.toEcef(feet);
+    const aowis::physics::Vector ecef = frame.toEcef(feet);
     double lon = 0.0, lat = 0.0, height = 0.0;
     if (!GeoWgs84Ellipsoid::ecefToGeodetic(GeoWgs84Ellipsoid::EcefPositionD{ecef.x,ecef.y,ecef.z},
         &lon,&lat,&height) || !std::isfinite(lon) || !std::isfinite(lat) || !std::isfinite(height))
         return std::nullopt;
-    const auto outward = boardingEye(frame,body,bounds,{MapGlobeBoarding::toModel(body,bounds,feet),MapGlobeBoarding::exitOutwardYaw(rear),0});
+    const std::optional<BoardingEye> outward = boardingEye(frame,body,bounds,{MapGlobeBoarding::toModel(body,bounds,feet),MapGlobeBoarding::exitOutwardYaw(rear),0});
     if (!outward)
         return std::nullopt;
     return MapGlobeWalking(lon,lat,height,outward->heading+MapGlobeBoarding::ExitLookBackDegrees);
@@ -187,7 +189,7 @@ std::optional<BoardingPath> buildBoardingPath(
     const MapGlobeWalking &walking,double initialDoor,bool rear)
 {
     using namespace MapGlobeBoarding;
-    const auto feet = stagingGround(surface,frame,body,bounds,rear);
+    const std::optional<GeoWgs84Ellipsoid::EcefPositionD> feet = stagingGround(surface,frame,body,bounds,rear);
     if (!feet) return std::nullopt;
     const Vector localFeet = toModel(body,bounds,frame.toLocal({feet->x,feet->y,feet->z}));
     const Camera initial = modelCamera(frame,body,bounds,walking.eyePose());
@@ -213,19 +215,19 @@ bool updateDrivingCamera(const MapGlobeSurfacePreparation &surface,
     diagnostics = {};
     diagnostics.mode = MapGlobeChaseMode::Waiting;
     diagnostics.coverage_ready = coverage_ready;
-    const auto ecef = mapGlobeVehicleBodyToEcef(physics_frame, local);
+    const aowis::physics::BodyState ecef = mapGlobeVehicleBodyToEcef(physics_frame, local);
     double lon = 0.0, lat = 0.0;
     if (!GeoWgs84Ellipsoid::ecefToGeodetic(GeoWgs84Ellipsoid::EcefPositionD{ecef.center.x,ecef.center.y,ecef.center.z}, &lon, &lat))
         return false;
-    const auto tangent = MapGlobePhysicsFrame::fromEcefOrigin(ecef.center, lon, lat);
+    const std::optional<MapGlobePhysicsFrame> tangent = MapGlobePhysicsFrame::fromEcefOrigin(ecef.center, lon, lat);
     if (!tangent)
         return false;
-    const auto body = mapGlobeVehicleBodyToLocal(*tangent,ecef);
-    auto extent = mapGlobeVehicleHalfExtent(bounds);
+    const aowis::physics::BodyState body = mapGlobeVehicleBodyToLocal(*tangent,ecef);
+    std::optional<aowis::physics::Vector> extent = mapGlobeVehicleHalfExtent(bounds);
     if (!extent) return false;
     if (motorcycle) extent->y = std::max(extent->y,1.05); // include seated rider
     const MapGlobeWalking previous = walking;
-    const auto publish = [&](const MapGlobeVehicleChase &pose) {
+    const std::function<bool(const MapGlobeVehicleChase &)> publish = [&](const MapGlobeVehicleChase &pose) {
         diagnostics.published_distance_m = std::hypot(pose.eye.x-body.center.x,
             pose.eye.y-body.center.y,pose.eye.z-body.center.z);
         diagnostics.published_orbit_deg = -pose.elevation_deg;
@@ -249,13 +251,13 @@ bool updateDrivingCamera(const MapGlobeSurfacePreparation &surface,
             if (diagnostics.sweep_unknown_terrain)
                 add(Counter::GlobeChaseUnknownSweep);
         }
-        const auto eye = tangent->toEcef(pose.eye);
+        const aowis::physics::Vector eye = tangent->toEcef(pose.eye);
         const bool changed = walking.setDrivingCamera({eye.x,eye.y,eye.z},
                                                        pose.heading_deg,pose.elevation_deg);
         return changed || (previous.drivingVehicle() && walking.chaseStateChanged(previous));
     };
     walking.setChaseDefaultAngle(mapGlobeVehicleChaseDefaultAngle(*extent));
-    auto chase = walking.cockpitCamera()
+    MapGlobeVehicleChase chase = walking.cockpitCamera()
         ? mapGlobeVehicleCockpitCamera(body,bounds,walking.drivingYaw(),walking.drivingPitch(),motorcycle,buggy)
         : mapGlobeVehicleChaseCamera(body,*extent,walking.drivingYaw(),walking.drivingPitch(),walking.chaseDistanceScale());
     if (!walking.cockpitCamera())
@@ -268,9 +270,9 @@ bool updateDrivingCamera(const MapGlobeSurfacePreparation &surface,
             chase.eye.y-body.center.y,chase.eye.z-body.center.z);
         diagnostics.requested_orbit_deg = -chase.elevation_deg;
         using Vector = aowis::physics::Vector;
-        const auto surfaceClearance = [&](Vector point) -> std::optional<double> {
+        const std::function<std::optional<double>(Vector)> surfaceClearance = [&](Vector point) -> std::optional<double> {
             ++diagnostics.terrain_samples;
-            const auto ecef_point = physics_frame.toEcef(point);
+            const Vector ecef_point = physics_frame.toEcef(point);
             CoordinateWGS84 coordinate;
             double height = 0.0, ground = 0.0;
             if (!GeoWgs84Ellipsoid::ecefToGeodetic(
@@ -281,7 +283,7 @@ bool updateDrivingCamera(const MapGlobeSurfacePreparation &surface,
                 return std::nullopt;
             }
             constexpr double ray_start = 9000.0 * MapModel::MaxView3dVerticalExaggeration + 1000.0;
-            const auto kind = surface.drawnSurfaceHeightAt(coordinate, ray_start, &ground);
+            const MapGlobeSurfacePreparation::DrawnSurfaceHeight kind = surface.drawnSurfaceHeightAt(coordinate, ray_start, &ground);
             if (kind == MapGlobeSurfacePreparation::DrawnSurfaceHeight::Unknown ||
                 !std::isfinite(height) || !std::isfinite(ground))
             {
@@ -292,8 +294,8 @@ bool updateDrivingCamera(const MapGlobeSurfacePreparation &surface,
                 ground = 0.0;
             return height-ground;
         };
-        const auto permittedDistance = [&](Vector candidate) {
-            const auto desired = physics_frame.toLocal(tangent->toEcef(candidate));
+        const std::function<double(Vector)> permittedDistance = [&](Vector candidate) {
+            const Vector desired = physics_frame.toLocal(tangent->toEcef(candidate));
             const double distance = std::hypot(desired.x-local.center.x, desired.y-local.center.y,
                                                desired.z-local.center.z);
             ++diagnostics.radial_casts;
@@ -312,15 +314,15 @@ bool updateDrivingCamera(const MapGlobeSurfacePreparation &surface,
                         local.center.z + (desired.z-local.center.z)*t});
                 });
         };
-        const auto publishExterior = [&](MapGlobeVehicleChase target, double emergency_yaw) {
+        const std::function<bool(MapGlobeVehicleChase, double)> publishExterior = [&](MapGlobeVehicleChase target, double emergency_yaw) {
             diagnostics.emergency_yaw_deg = emergency_yaw;
             if (walking.chaseTransitionNeeded(emergency_yaw))
             {
                 // Use the actually published Earth-fixed eye, not last
                 // frame's local coordinates (the world may have rebased).
-                const auto old_eye = previous.eyePose().eye;
-                const auto old_local = tangent->toLocal({old_eye.x,old_eye.y,old_eye.z});
-                const auto intermediate = mapGlobeChaseTransition(body.center, old_local,
+                const GeoWgs84Ellipsoid::EcefPositionD old_eye = previous.eyePose().eye;
+                const Vector old_local = tangent->toLocal({old_eye.x,old_eye.y,old_eye.z});
+                const std::optional<MapGlobeVehicleChase> intermediate = mapGlobeChaseTransition(body.center, old_local,
                     target, minimum, seconds,
                     [&](Vector point) {
                         const double distance = std::hypot(point.x-body.center.x,
@@ -328,8 +330,8 @@ bool updateDrivingCamera(const MapGlobeSurfacePreparation &surface,
                         return permittedDistance(point) + 1e-6 >= distance;
                     },
                     [&](Vector from, Vector to) {
-                        const auto a = physics_frame.toLocal(tangent->toEcef(from));
-                        const auto b = physics_frame.toLocal(tangent->toEcef(to));
+                        const Vector a = physics_frame.toLocal(tangent->toEcef(from));
+                        const Vector b = physics_frame.toLocal(tangent->toEcef(to));
                         ++diagnostics.sweep_casts;
                         if (world.cameraCastFraction(a,b,radius+clearance,ignored) < 1.0)
                         {
@@ -341,8 +343,8 @@ bool updateDrivingCamera(const MapGlobeSurfacePreparation &surface,
                         // Unlike the destination fallback, do not animate
                         // across unknown terrain while physics is streaming.
                         const double distance = std::hypot(b.x-a.x,b.y-a.y,b.z-a.z);
-                        const auto sweepSample = [&](Vector point) {
-                            const auto height = surfaceClearance(point);
+                        const std::function<double(Vector)> sweepSample = [&](Vector point) {
+                            const std::optional<double> height = surfaceClearance(point);
                             if (!height)
                                 diagnostics.sweep_unknown_terrain = true;
                             return height.value_or(0.0);
@@ -374,7 +376,7 @@ bool updateDrivingCamera(const MapGlobeSurfacePreparation &surface,
         {
             for (double angle = std::min(89.0, requested + 5.0); angle > requested; )
             {
-                const auto candidate = mapGlobeVehicleChaseCamera(body, *extent,
+                const MapGlobeVehicleChase candidate = mapGlobeVehicleChaseCamera(body, *extent,
                     walking.drivingYaw(), neutral - angle, walking.chaseDistanceScale());
                 const double available = permittedDistance(candidate.eye);
                 if (available >= minimum)
@@ -398,7 +400,7 @@ bool updateDrivingCamera(const MapGlobeSurfacePreparation &surface,
             {
                 if (offset == 0.0 || (retain_emergency && offset != previous_offset))
                     continue;
-                auto candidate = mapGlobeVehicleChaseCamera(body, *extent,
+                MapGlobeVehicleChase candidate = mapGlobeVehicleChaseCamera(body, *extent,
                     walking.drivingYaw() + offset, neutral - 75.0, walking.chaseDistanceScale());
                 const double available = permittedDistance(candidate.eye);
                 if (available < minimum)
@@ -428,7 +430,7 @@ bool updateDrivingCamera(const MapGlobeSurfacePreparation &surface,
                 walking.holdChaseEmergency(0.0);
                 // No safe exterior orbit: follow the driver seat temporarily.
                 // Do not toggle the user's selected camera mode.
-                const auto fallback = mapGlobeVehicleCockpitCamera(body,bounds,0.0,0.0,motorcycle,buggy);
+                const MapGlobeVehicleChase fallback = mapGlobeVehicleCockpitCamera(body,bounds,0.0,0.0,motorcycle,buggy);
                 walking.clearChaseTransition();
                 walking.setChaseCorrection(0.0);
                 walking.resolveChaseDistance(0.0, seconds);
@@ -443,7 +445,7 @@ bool updateDrivingCamera(const MapGlobeSurfacePreparation &surface,
             walking.chaseRecoveryAngle(required, seconds));
         if (recovering > required)
         {
-            const auto candidate = mapGlobeVehicleChaseCamera(body, *extent,
+            const MapGlobeVehicleChase candidate = mapGlobeVehicleChaseCamera(body, *extent,
                 walking.drivingYaw(), neutral - requested - recovering, walking.chaseDistanceScale());
             const double available = permittedDistance(candidate.eye);
             if (available >= minimum)
@@ -472,7 +474,7 @@ bool updateDrivingCamera(const MapGlobeSurfacePreparation &surface,
 
 bool poseChanged(const aowis::physics::BodyState &a, const aowis::physics::BodyState &b)
 {
-    const auto distance = [](aowis::physics::Vector x, aowis::physics::Vector y) {
+    double (*const distance)(aowis::physics::Vector, aowis::physics::Vector) = [](aowis::physics::Vector x, aowis::physics::Vector y) {
         return std::hypot(x.x-y.x, x.y-y.y, x.z-y.z);
     };
     return distance(a.center,b.center) > 1e-5 || distance(a.axisX,b.axisX) > 1e-6 ||
@@ -524,7 +526,7 @@ bool MapGlobeTerrainPhysics::sync(const MapGlobeSurfacePreparation &surface, con
         return false;
     if (this->impl)
     {
-        const auto local = this->impl->frame.toLocal(ecef);
+        const aowis::physics::Vector local = this->impl->frame.toLocal(ecef);
         if (std::hypot(local.x, local.y, local.z) > PhysicsFrameRadiusM)
             this->impl.reset();
     }
@@ -538,7 +540,7 @@ bool MapGlobeTerrainPhysics::sync(const MapGlobeSurfacePreparation &surface, con
         return false;
     }
 
-    const auto coverage = MapGlobeWalkCoverage::fromMercator(
+    const std::optional<MapGlobeWalkCoverage> coverage = MapGlobeWalkCoverage::fromMercator(
         GeoWebMercator::lonToTileX(lon, 0), GeoWebMercator::latToTileY(lat, 0),
         GeoWebMercator::metersPerPixel(lat, 0) * GeoWebMercator::TileSize);
     if (!coverage)
@@ -586,7 +588,7 @@ bool MapGlobeTerrainPhysics::sync(const MapGlobeSurfacePreparation &surface, con
 
     if (!this->impl && !desired.empty())
     {
-        const auto frame = MapGlobePhysicsFrame::fromEcefOrigin(ecef, lon, lat);
+        const std::optional<MapGlobePhysicsFrame> frame = MapGlobePhysicsFrame::fromEcefOrigin(ecef, lon, lat);
         if (!frame)
             return false;
         try
@@ -602,7 +604,7 @@ bool MapGlobeTerrainPhysics::sync(const MapGlobeSurfacePreparation &surface, con
     }
     if (!this->impl)
         return false;
-    const auto body_generation = this->impl->cache.bodyGeneration();
+    const std::uint64_t body_generation = this->impl->cache.bodyGeneration();
     const bool pending = this->impl->cache.sync(this->impl->world, desired, [&](std::size_t index) {
         return surface.collisionMeshForWindowTile(qsizetype(index), this->impl->frame);
     });
@@ -647,7 +649,7 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advanceWalking(
         cancelBoarding(walking,true);
         return Step::Moved;
     }
-    const auto waiting = [&]() {
+    const std::function<Step()> waiting = [&]() {
         if (this->chase_diagnostics.mode == MapGlobeChaseMode::Waiting)
             MapRenderDiagnostics::add(MapRenderDiagnostics::Counter::GlobeChaseWaiting);
         return Step::Waiting;
@@ -672,7 +674,7 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advanceWalking(
             return waiting();
         if (this->occupied_vehicle_id != 0)
         {
-            const auto it = this->impl->vehicle_bodies.find(this->occupied_vehicle_id);
+            const std::unordered_map<std::uint64_t, aowis::physics::World::Body>::iterator it = this->impl->vehicle_bodies.find(this->occupied_vehicle_id);
             aowis::physics::BodyState body;
             if (it != this->impl->vehicle_bodies.end() && it->second != 0 &&
                 this->impl->world.bodyState(it->second, body))
@@ -693,7 +695,7 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advanceWalking(
         return advanceBoarding(walking,seconds);
     if (this->occupied_vehicle_id != 0)
     {
-        const auto it = this->impl->vehicle_bodies.find(this->occupied_vehicle_id);
+        const std::unordered_map<std::uint64_t, aowis::physics::World::Body>::iterator it = this->impl->vehicle_bodies.find(this->occupied_vehicle_id);
         const aowis::physics::VehicleDriverInput input{forward,right,running};
         if (it == this->impl->vehicle_bodies.end() || it->second == 0
             || !this->impl->world.setVehicleDriveInput(it->second,input)
@@ -731,7 +733,7 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advanceWalking(
         coordinate.latitude_deg = walking.latitudeDeg();
         double height = 0.0;
         constexpr double ray_start = 9000.0 * MapModel::MaxView3dVerticalExaggeration + 1000.0;
-        const auto kind = surface.drawnSurfaceHeightAt(coordinate, ray_start, &height);
+        const MapGlobeSurfacePreparation::DrawnSurfaceHeight kind = surface.drawnSurfaceHeightAt(coordinate, ray_start, &height);
         if (kind == MapGlobeSurfacePreparation::DrawnSurfaceHeight::Unknown || !std::isfinite(height))
         {
             parkVehicles();
@@ -745,7 +747,7 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advanceWalking(
         if (relocate || this->impl->character == 0)
         {
             const double feet_height = relocate ? height + 0.05 : walking.groundHeightM();
-            const auto feet = GeoWgs84Ellipsoid::geodeticToEcefD(
+            const GeoWgs84Ellipsoid::EcefPositionD feet = GeoWgs84Ellipsoid::geodeticToEcefD(
                 walking.longitudeDeg(), walking.latitudeDeg(), feet_height);
             if (this->impl->character != 0)
                 this->impl->world.removeCharacter(this->impl->character);
@@ -770,10 +772,10 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advanceWalking(
     // Reuse the existing configurable controls' speed/heading convention.
     // Project the current geographic tangent onto the fixed Jolt frame,
     // which remains independent of the frequently rebased render origin.
-    const auto motion = MapGlobeWalkingMotion::offset(walking.headingDeg(), right, forward, 1.0, running);
+    const std::optional<MapGlobeWalkingMotion::Offset> motion = MapGlobeWalkingMotion::offset(walking.headingDeg(), right, forward, 1.0, running);
     if (motion)
     {
-        const auto frame = GeoWgs84Ellipsoid::localFrameAtGeodetic(
+        const GeoWgs84Ellipsoid::LocalFrame frame = GeoWgs84Ellipsoid::localFrameAtGeodetic(
             walking.longitudeDeg(), walking.latitudeDeg(), walking.groundHeightM());
         velocity = this->impl->frame.projectDirection({
             motion->east_m * frame.east.x() + motion->north_m * frame.north.x(),
@@ -833,25 +835,25 @@ void MapGlobeTerrainPhysics::syncVehicleColliders(
         return;
     }
 
-    const auto player = this->impl->frame.toLocal({eye.eye.x, eye.eye.y, eye.eye.z});
+    const aowis::physics::Vector player = this->impl->frame.toLocal({eye.eye.x, eye.eye.y, eye.eye.z});
     std::unordered_set<std::uint64_t> desired;
     desired.reserve(vehicles.size());
     for (const MapGlobeVehiclePlacement &vehicle : vehicles)
     {
         const bool bike = vehicle.kind == MapGlobeVehicleKind::Motorbike;
         const bool buggy = vehicle.kind == MapGlobeVehicleKind::Buggy;
-        const auto &assetBounds = buggy ? buggyBounds : bike ? motorbikeBounds : bounds;
+        const std::optional<MapGlobeVehicleBounds> &assetBounds = buggy ? buggyBounds : bike ? motorbikeBounds : bounds;
         if (!assetBounds) continue;
-        const auto extent = mapGlobeVehicleHalfExtent(*assetBounds);
-        const auto shape = buggy ? (buggyShape ? std::optional(*buggyShape) : std::nullopt)
+        const std::optional<aowis::physics::Vector> extent = mapGlobeVehicleHalfExtent(*assetBounds);
+        const std::optional<aowis::physics::VehicleCollisionShape> shape = buggy ? (buggyShape ? std::optional(*buggyShape) : std::nullopt)
             : bike ? (motorbikeShape ? std::optional(*motorbikeShape) : std::nullopt)
             : (rigShape ? std::optional(*rigShape) : mapGlobeSherpCollisionShape(*assetBounds));
         if (!extent || !shape || shape->motorcycle != bike || shape->buggy != buggy) continue;
-        auto collision_extent = *extent;
+        aowis::physics::Vector collision_extent = *extent;
         double droop = 0.0;
         for (std::size_t i=0;i<shape->wheelCount();++i)
         {
-            const auto suspension = aowis::physics::vehicleWheelSuspension(shape->wheels[i].radius,buggy);
+            const aowis::physics::WheelSuspensionGeometry suspension = aowis::physics::vehicleWheelSuspension(shape->wheels[i].radius,buggy);
             droop = std::max(droop,suspension.maxLength-suspension.nominalLength);
         }
         collision_extent.y += droop;
@@ -860,9 +862,9 @@ void MapGlobeTerrainPhysics::syncVehicleColliders(
             initial = mapGlobeVehicleBodyToLocal(this->impl->frame, *vehicle.physical_state);
         else
         {
-            const auto ecef = GeoWgs84Ellipsoid::geodeticToEcefD(
+            const GeoWgs84Ellipsoid::EcefPositionD ecef = GeoWgs84Ellipsoid::geodeticToEcefD(
                 vehicle.longitude, vehicle.latitude, vehicle.height);
-            const auto box = mapGlobeVehicleCollisionBox(this->impl->frame, {ecef.x, ecef.y, ecef.z},
+            const std::optional<MapGlobeVehicleCollisionBox> box = mapGlobeVehicleCollisionBox(this->impl->frame, {ecef.x, ecef.y, ecef.z},
                 vehicle.longitude, vehicle.latitude, vehicle.heading, *assetBounds);
             if (!box)
                 continue;
@@ -871,7 +873,7 @@ void MapGlobeTerrainPhysics::syncVehicleColliders(
 
         // Use the live body centre if present; never stream according to the
         // original spawn point after a vehicle has moved under gravity.
-        const auto existing = this->impl->vehicle_bodies.find(vehicle.id);
+        const std::unordered_map<std::uint64_t, aowis::physics::World::Body>::iterator existing = this->impl->vehicle_bodies.find(vehicle.id);
         if (existing != this->impl->vehicle_bodies.end() && existing->second != 0)
             this->impl->world.bodyState(existing->second, initial);
         if (std::hypot(initial.center.x - player.x, initial.center.y - player.y,
@@ -885,14 +887,14 @@ void MapGlobeTerrainPhysics::syncVehicleColliders(
         if (!vehicle.physical_state && !liftNewVehicleAboveTerrain(surface, this->impl->frame, collision_extent, initial))
             continue;
 
-        const auto body = this->impl->world.addDynamicVehicleBody(*shape, initial, buggy ? 900.0 : bike ? 320.0 : VehicleMassKg,
+        const aowis::physics::World::Body body = this->impl->world.addDynamicVehicleBody(*shape, initial, buggy ? 900.0 : bike ? 320.0 : VehicleMassKg,
             vehicle.wheel_states ? &*vehicle.wheel_states : nullptr);
         this->impl->vehicle_bodies.emplace(vehicle.id, body);
         if (body == 0)
             qWarning() << (buggy ? "Buggy dynamic body creation failed" : bike ? "Motorcycle dynamic body creation failed" : "SHERP dynamic body creation failed");
     }
 
-    for (auto it = this->impl->vehicle_bodies.begin(); it != this->impl->vehicle_bodies.end();)
+    for (std::unordered_map<std::uint64_t, aowis::physics::World::Body>::iterator it = this->impl->vehicle_bodies.begin(); it != this->impl->vehicle_bodies.end();)
     {
         if (desired.contains(it->first))
         {
@@ -924,13 +926,13 @@ bool MapGlobeTerrainPhysics::captureVehicleStates(std::span<MapGlobeVehiclePlace
     bool changed = false;
     for (MapGlobeVehiclePlacement &vehicle : vehicles)
     {
-        const auto it = this->impl->vehicle_bodies.find(vehicle.id);
+        const std::unordered_map<std::uint64_t, aowis::physics::World::Body>::iterator it = this->impl->vehicle_bodies.find(vehicle.id);
         if (it == this->impl->vehicle_bodies.end() || it->second == 0)
             continue;
         aowis::physics::BodyState local;
         if (!this->impl->world.bodyState(it->second, local))
             continue;
-        const auto ecef = mapGlobeVehicleBodyToEcef(this->impl->frame, local);
+        const aowis::physics::BodyState ecef = mapGlobeVehicleBodyToEcef(this->impl->frame, local);
         if (!vehicle.physical_state || poseChanged(*vehicle.physical_state, ecef))
             changed = true;
         vehicle.physical_state = ecef;
@@ -976,7 +978,7 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advanceBoarding(MapGlobeWalking &wal
 #ifdef AOWIS_RENDER_HAS_PHYSICS
     using namespace MapGlobeBoarding;
     using Step = MapGlobeWalkingStep;
-    const auto abort = [&]() {
+    const std::function<Step()> abort = [&]() {
         cancelBoarding(walking,true);
         return Step::Moved;
     };
@@ -984,7 +986,7 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advanceBoarding(MapGlobeWalking &wal
         return abort();
     BoardingSession &session = *this->boarding;
     const bool exiting = session.exiting();
-    const auto it = this->impl->vehicle_bodies.find(session.id);
+    const std::unordered_map<std::uint64_t, aowis::physics::World::Body>::iterator it = this->impl->vehicle_bodies.find(session.id);
     parkVehicles();
     if (it == this->impl->vehicle_bodies.end() || it->second == 0 ||
         exiting != walking.drivingVehicle() || (exiting && this->occupied_vehicle_id != session.id))
@@ -1005,7 +1007,7 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advanceBoarding(MapGlobeWalking &wal
     std::optional<MapGlobeWalking> landing;
     if (exiting)
     {
-        auto &path = std::get<ExitPath>(session.path);
+        MapGlobeBoarding::ExitPath &path = std::get<ExitPath>(session.path);
         // The reserved capsule may settle the initial 5 cm while the
         // entrance opens, but cannot move away or stand on a steep slope.
         if (length(subtract(feet,session.reserved_feet_ecef)) > .20
@@ -1032,12 +1034,12 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advanceBoarding(MapGlobeWalking &wal
             return abort();
     }
     const Sample sample = session.sample();
-    const auto previous = walking.eyePose().eye;
+    const GeoWgs84Ellipsoid::EcefPositionD previous = walking.eyePose().eye;
     const Vector start = this->impl->frame.toLocal({previous.x,previous.y,previous.z});
     const Vector end = fromModel(body,session.bounds,sample.camera.eye);
     if (this->impl->world.cameraCastFraction(start,end,.12,it->second) < .999)
         return abort();
-    const auto eye = boardingEye(this->impl->frame,body,session.bounds,sample.camera);
+    const std::optional<BoardingEye> eye = boardingEye(this->impl->frame,body,session.bounds,sample.camera);
     if (!eye || !walking.setBoardingCamera(eye->eye,eye->heading,eye->pitch))
         return abort();
     if (sample.stage == Stage::Complete)
@@ -1094,7 +1096,7 @@ bool MapGlobeTerrainPhysics::toggleDriving(const MapGlobeSurfacePreparation &sur
         return true;
     }
     parkVehicles();
-    const auto extent = mapGlobeVehicleHalfExtent(bounds);
+    const std::optional<aowis::physics::Vector> extent = mapGlobeVehicleHalfExtent(bounds);
     if (!this->impl || !this->coverage_ready || surface.windowDirty() || !extent)
         return false;
     if (this->occupied_vehicle_id == 0)
@@ -1110,7 +1112,7 @@ bool MapGlobeTerrainPhysics::toggleDriving(const MapGlobeSurfacePreparation &sur
         double nearest = 2.0;
         BodyState selected_body;
         bool rear = false;
-        for (const auto &entry : this->impl->vehicle_bodies)
+        for (const std::pair<const std::uint64_t, aowis::physics::World::Body> &entry : this->impl->vehicle_bodies)
         {
             if (!placements.empty() && std::none_of(placements.begin(),placements.end(),[&](const MapGlobeVehiclePlacement &p) {
                 return p.id==entry.first && p.kind==MapGlobeVehicleKind::Sherp;
@@ -1118,7 +1120,7 @@ bool MapGlobeTerrainPhysics::toggleDriving(const MapGlobeSurfacePreparation &sur
             BodyState body;
             if (entry.second == 0 || !this->impl->world.bodyState(entry.second,body) || !stable(body))
                 continue;
-            const auto side = boardingSide(toModel(body,bounds,player),bounds,entranceAvailable,rearEntranceAvailable);
+            const std::optional<MapGlobeEntranceSide> side = boardingSide(toModel(body,bounds,player),bounds,entranceAvailable,rearEntranceAvailable);
             if (!side) continue;
             const double distance = mapGlobeVehicleAccessDistance(player,body,*extent);
             if (distance < nearest || (distance == nearest && (selected == 0 || entry.first < selected)))
@@ -1138,8 +1140,9 @@ bool MapGlobeTerrainPhysics::toggleDriving(const MapGlobeSurfacePreparation &sur
                 initialDoor = placement.entranceMotion(rear).positionSeconds();
                 break;
             }
-        const auto initialBody = mapGlobeVehicleBodyToEcef(this->impl->frame,selected_body);
-        const auto start = [&](const auto &path) {
+        const aowis::physics::BodyState initialBody = mapGlobeVehicleBodyToEcef(this->impl->frame,selected_body);
+        const std::function<bool(const std::optional<BoardingSession::AnyPath> &)> start =
+            [&](const std::optional<BoardingSession::AnyPath> &path) {
             if (!path || !this->impl->world.setCharacterVelocity(this->impl->character,{}))
                 return false;
             walking.takeJumpRequest();
@@ -1147,7 +1150,7 @@ bool MapGlobeTerrainPhysics::toggleDriving(const MapGlobeSurfacePreparation &sur
             this->boarding = BoardingSession{selected,bounds,*path,initialBody,0.0};
             return true;
         };
-        const auto bodyHandle = this->impl->vehicle_bodies.at(selected);
+        const aowis::physics::World::Body bodyHandle = this->impl->vehicle_bodies.at(selected);
         if (rear)
         {
             if (!start(buildBoardingPath<RearPath>(surface,this->impl->frame,this->impl->world,
@@ -1162,25 +1165,25 @@ bool MapGlobeTerrainPhysics::toggleDriving(const MapGlobeSurfacePreparation &sur
     // Before changing any camera or reservation, try the front exit.
     // If any of its clearance checks fail, try the rear on the same Enter.
     using namespace MapGlobeBoarding;
-    const auto current = this->impl->vehicle_bodies.find(this->occupied_vehicle_id);
+    const std::unordered_map<std::uint64_t, aowis::physics::World::Body>::iterator current = this->impl->vehicle_bodies.find(this->occupied_vehicle_id);
     BodyState body;
     if (!walking.drivingVehicle() || this->impl->character != 0
         || current == this->impl->vehicle_bodies.end() || current->second == 0
         || !this->impl->world.bodyState(current->second,body) || !stable(body))
         return false;
     return tryExit(entranceAvailable,rearEntranceAvailable,[&](bool rear) {
-        const auto ground = stagingGround(surface,this->impl->frame,body,bounds,rear);
+        const std::optional<GeoWgs84Ellipsoid::EcefPositionD> ground = stagingGround(surface,this->impl->frame,body,bounds,rear);
         if (!ground)
             return false;
         double lon = 0.0, lat = 0.0, height = 0.0;
         if (!GeoWgs84Ellipsoid::ecefToGeodetic(*ground,&lon,&lat,&height))
             return false;
-        const auto spawn = GeoWgs84Ellipsoid::geodeticToEcefD(lon,lat,height+.05);
+        const GeoWgs84Ellipsoid::EcefPositionD spawn = GeoWgs84Ellipsoid::geodeticToEcefD(lon,lat,height+.05);
         const Vector feet = this->impl->frame.toLocal({spawn.x,spawn.y,spawn.z});
         if (!landingClear(this->impl->world,feet))
             return false;
         const double radius = std::hypot(extent->x,extent->y,extent->z);
-        for (const auto &entry : this->impl->vehicle_bodies)
+        for (const std::pair<const std::uint64_t, aowis::physics::World::Body> &entry : this->impl->vehicle_bodies)
         {
             if (entry.first == this->occupied_vehicle_id || entry.second == 0)
                 continue;
@@ -1189,7 +1192,7 @@ bool MapGlobeTerrainPhysics::toggleDriving(const MapGlobeSurfacePreparation &sur
                 && std::hypot(feet.x-other.center.x,feet.z-other.center.z) < radius+.8)
                 return false;
         }
-        const auto landing = exitWalking(this->impl->frame,body,bounds,feet,rear);
+        const std::optional<MapGlobeWalking> landing = exitWalking(this->impl->frame,body,bounds,feet,rear);
         if (!landing)
             return false;
         const Camera target = modelCamera(this->impl->frame,body,bounds,landing->eyePose());
@@ -1208,7 +1211,7 @@ bool MapGlobeTerrainPhysics::toggleDriving(const MapGlobeSurfacePreparation &sur
         if (!visual.cockpitCamera())
             visual.toggleDrivingCamera();
         const Camera initial{DriverEye.eye,visual.drivingYaw(),visual.drivingPitch()};
-        const auto eye = boardingEye(this->impl->frame,body,bounds,initial);
+        const std::optional<BoardingEye> eye = boardingEye(this->impl->frame,body,bounds,initial);
         if (!eye)
             return false;
         visual.setDrivingCamera(eye->eye,eye->heading,eye->pitch);
@@ -1223,7 +1226,7 @@ bool MapGlobeTerrainPhysics::toggleDriving(const MapGlobeSurfacePreparation &sur
         const ExitPath path(initial,target,initialDoor,rear);
         if (!transferPathClear(path,this->impl->world,current->second,body,bounds))
             return false;
-        const auto character = this->impl->world.addCharacter(feet);
+        const aowis::physics::World::Character character = this->impl->world.addCharacter(feet);
         if (character == 0)
             return false;
         this->impl->character = character;
@@ -1277,7 +1280,7 @@ bool MapGlobeTerrainPhysics::toggleSideEntryDriving(const MapGlobeSurfacePrepara
         for (const MapGlobeVehiclePlacement &placement : placements)
         {
             if (placement.kind != kind) continue;
-            const auto it = this->impl->vehicle_bodies.find(placement.id);
+            const std::unordered_map<std::uint64_t, aowis::physics::World::Body>::iterator it = this->impl->vehicle_bodies.find(placement.id);
             BodyState body;
             if (it == this->impl->vehicle_bodies.end() || it->second == 0
                 || !this->impl->world.bodyState(it->second,body) || !stable(body))
@@ -1287,14 +1290,14 @@ bool MapGlobeTerrainPhysics::toggleSideEntryDriving(const MapGlobeSurfacePrepara
             const double distance = std::hypot(localFeet.x,localFeet.z+(buggy ? .12 : .45));
             if (distance < nearest)
             {
-                const auto eye = walking.eyePose().eye;
+                const GeoWgs84Ellipsoid::EcefPositionD eye = walking.eyePose().eye;
                 if (this->impl->world.cameraCastFraction(this->impl->frame.toLocal({eye.x,eye.y,eye.z}),
                     fromModel(body,bounds,seatEye),.12,it->second) < .999) continue;
                 selected = placement.id; selectedBody = body; nearest = distance;
             }
         }
         if (selected == 0) return false;
-        const auto seat = boardingEye(this->impl->frame,selectedBody,bounds,{seatEye,0,0});
+        const std::optional<BoardingEye> seat = boardingEye(this->impl->frame,selectedBody,bounds,{seatEye,0,0});
         if (!seat) return false;
         MapGlobeWalking seated = walking;
         if (!seated.setDrivingCamera(seat->eye,seat->heading,seat->pitch)) return false;
@@ -1314,7 +1317,7 @@ bool MapGlobeTerrainPhysics::toggleSideEntryDriving(const MapGlobeSurfacePrepara
     if (this->occupied_kind != kind || !walking.drivingVehicle() || this->impl->character != 0)
         return false;
     parkVehicles();
-    const auto it = this->impl->vehicle_bodies.find(this->occupied_vehicle_id);
+    const std::unordered_map<std::uint64_t, aowis::physics::World::Body>::iterator it = this->impl->vehicle_bodies.find(this->occupied_vehicle_id);
     BodyState body;
     if (it == this->impl->vehicle_bodies.end() || it->second == 0
         || !this->impl->world.bodyState(it->second,body) || !stable(body))
@@ -1328,15 +1331,15 @@ bool MapGlobeTerrainPhysics::toggleSideEntryDriving(const MapGlobeSurfacePrepara
             &coordinate.longitude_deg,&coordinate.latitude_deg)) continue;
         double height = 0;
         constexpr double ray_start = 9000.0 * MapModel::MaxView3dVerticalExaggeration + 1000.0;
-        const auto kind = surface.drawnSurfaceHeightAt(coordinate,ray_start,&height);
+        const MapGlobeSurfacePreparation::DrawnSurfaceHeight kind = surface.drawnSurfaceHeightAt(coordinate,ray_start,&height);
         if (kind == MapGlobeSurfacePreparation::DrawnSurfaceHeight::Unknown || !std::isfinite(height)) continue;
         if (kind == MapGlobeSurfacePreparation::DrawnSurfaceHeight::Flat) height = 0;
-        const auto spawn = GeoWgs84Ellipsoid::geodeticToEcefD(coordinate.longitude_deg,coordinate.latitude_deg,height+.05);
+        const GeoWgs84Ellipsoid::EcefPositionD spawn = GeoWgs84Ellipsoid::geodeticToEcefD(coordinate.longitude_deg,coordinate.latitude_deg,height+.05);
         const Vector feet = this->impl->frame.toLocal({spawn.x,spawn.y,spawn.z});
         if (std::abs(toModel(body,bounds,feet).y)>.55 || !landingClear(this->impl->world,feet)) continue;
         // Nearby wheel and body detail proxies are not part of rigid camera casts.
         bool blocked = false;
-        for (const auto &entry : this->impl->vehicle_bodies)
+        for (const std::pair<const std::uint64_t, aowis::physics::World::Body> &entry : this->impl->vehicle_bodies)
         {
             if (entry.first==this->occupied_vehicle_id || entry.second==0) continue;
             BodyState other;
@@ -1345,9 +1348,9 @@ bool MapGlobeTerrainPhysics::toggleSideEntryDriving(const MapGlobeSurfacePrepara
                 blocked = true;
         }
         if (blocked) continue;
-        const auto facing = boardingEye(this->impl->frame,body,bounds,{seatEye,-side*90.0,0});
+        const std::optional<BoardingEye> facing = boardingEye(this->impl->frame,body,bounds,{seatEye,-side*90.0,0});
         if (!facing) continue;
-        const auto character = this->impl->world.addCharacter(feet);
+        const aowis::physics::World::Character character = this->impl->world.addCharacter(feet);
         if (character==0) continue;
         this->impl->character = character;
         this->impl->check_spawn_height = false;
@@ -1375,7 +1378,7 @@ bool MapGlobeTerrainPhysics::setVehicleDriveInput(std::uint64_t id, aowis::physi
 #ifdef AOWIS_RENDER_HAS_PHYSICS
     if (!this->impl || !this->coverage_ready || this->boarding)
         return false;
-    const auto it = this->impl->vehicle_bodies.find(id);
+    const std::unordered_map<std::uint64_t, aowis::physics::World::Body>::iterator it = this->impl->vehicle_bodies.find(id);
     return it != this->impl->vehicle_bodies.end() && it->second != 0 &&
         this->impl->world.setVehicleDriveInput(it->second, input);
 #else
@@ -1398,7 +1401,7 @@ void MapGlobeTerrainPhysics::clearVehicleColliders()
 #ifdef AOWIS_RENDER_HAS_PHYSICS
     if (!this->impl)
         return;
-    for (const auto &entry : this->impl->vehicle_bodies)
+    for (const std::pair<const std::uint64_t, aowis::physics::World::Body> &entry : this->impl->vehicle_bodies)
         if (entry.second != 0)
             this->impl->world.remove(entry.second);
     this->impl->vehicle_bodies.clear();
@@ -1410,7 +1413,7 @@ std::size_t MapGlobeTerrainPhysics::vehicleColliderCount() const
 #ifdef AOWIS_RENDER_HAS_PHYSICS
     if (this->impl)
         return std::count_if(this->impl->vehicle_bodies.begin(), this->impl->vehicle_bodies.end(),
-            [](const auto &entry) { return entry.second != 0; });
+            [](const std::pair<const std::uint64_t, aowis::physics::World::Body> &entry) { return entry.second != 0; });
 #endif
     return 0;
 }

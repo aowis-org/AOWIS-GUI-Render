@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <limits>
 #include <utility>
 
@@ -330,7 +331,7 @@ void enqueueTerrainErrorCandidate(int zoom, int x, int y, std::size_t leaf_index
     const double facing = distance > 1e-6 && radial_length > 1e-6
         ? std::abs(double(QVector3D::dotProduct(to_eye, center)) / (distance * radial_length))
         : 1.0;
-    const auto &residual = *tile->geometric_error;
+    const Aowis::TerrainWire::TerrainGeometricError &residual = *tile->geometric_error;
     const double priority = refinementPriorityPx(residual.maximum_underestimation_m,
         residual.maximum_overestimation_m, distance, radius_m, viewport_height_px,
         tan_half_fov, vertical_exaggeration, facing);
@@ -594,7 +595,7 @@ void refineTerrainLeaves(QVector<MapGlobeQuadtreeLeaf> &leaves, int &visit_budge
         refinement.current.insert(candidate.key);
         for (int i = 0; i < count; ++i)
         {
-            const auto &child = children[i];
+            const QuadtreeChild &child = children[i];
             const MapGlobeQuadtreeLeaf leaf{z, child.x, child.y, parent.imagery_zoom};
             const std::size_t slot = i == 0 ? candidate.leaf_index : std::size_t(leaves.size());
             if (i == 0) leaves[qsizetype(slot)] = leaf;
@@ -694,7 +695,7 @@ QVector<MapGlobeQuadtreeLeaf> MapGlobeSurfaceScene::selectVisibleLeaves(
             && std::isfinite(lon) && std::isfinite(lat)
             && std::abs(lat) <= GeoWebMercator::MaximumLatitude)
         {
-            const auto coverage = MapGlobeWalkCoverage::fromMercator(
+            const std::optional<MapGlobeWalkCoverage> coverage = MapGlobeWalkCoverage::fromMercator(
                 GeoWebMercator::lonToTileX(lon, 0), GeoWebMercator::latToTileY(lat, 0),
                 GeoWebMercator::metersPerPixel(lat, 0) * GeoWebMercator::TileSize);
             if (coverage)
@@ -747,7 +748,7 @@ QVector<MapGlobeQuadtreeLeaf> MapGlobeSurfaceScene::selectVisibleLeaves(
         &root_center, &root_radius_m);
     ErrorRefinement refinement{this->benchmark_terrain_error.value_or(configuredTerrainErrorThresholdPx()),
                                this->previously_error_subdivided_nodes, {}, 0, 0, 0, 0, {}};
-    const auto collect = [&](ErrorRefinement *error) {
+    const std::function<void(ErrorRefinement *)> collect = [&](ErrorRefinement *error) {
         collectQuadtreeLeaves(
             GlobeQuadtreeRootZoom,
             0,

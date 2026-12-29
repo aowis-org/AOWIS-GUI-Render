@@ -28,9 +28,19 @@ for source in ["map_bgfx_2d_projection.h", "map_bgfx_three_view_camera.h",
                "map_bgfx_globe_imagery.h", "map_bgfx_pan_reuse.h"]:
     assert (root / "src/map/bgfx" / source).is_file(), source
 assert "AOWIS::RenderGeometry" in cmake
-for path in (root / "src/map/bgfx").glob("*.cpp"):
-    text = path.read_text()
-    assert not re.search(r"\bauto\s+\w", text), path
+# House rule: no auto in Render's sources, generic lambdas included. Name the
+# type; a lambda without captures is a function pointer, one with captures a
+# std::function, and a hot loop calls a small named function instead.
+def without_comments_and_strings(text):
+    return re.sub(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\\n])*"',
+                  lambda match: re.sub(r"[^\n]", " ", match.group()), text, flags=re.S)
+auto_uses = []
+for path in sorted((root / "src").rglob("*")):
+    if path.suffix in (".h", ".cpp"):
+        for number, line in enumerate(without_comments_and_strings(path.read_text()).split("\n"), 1):
+            if re.search(r"\bauto\b", line):
+                auto_uses.append(f"{path.relative_to(root)}:{number}")
+assert not auto_uses, "auto is not used in Render: " + ", ".join(auto_uses)
 # Every surface that can own the device starts it in one place, and a host's
 # other 2D drawing needs no bgfx: the canvas view is toolkit-neutral too.
 map_view = (root / "src/map/bgfx/map_bgfx_map_view.cpp").read_text()
@@ -42,7 +52,7 @@ for text in [map_view, canvas]:
     assert "BgfxWindowDevice::start(request)" in text
     assert "usableRenderers()" not in text and "requestedRenderer()" not in text
 assert "class BgfxCanvasViewHost" in canvas
-assert not re.search(r"\bQWidget\b|createWindowContainer|guiConfiguration|\bauto\s+\w", canvas + window_device)
+assert not re.search(r"\bQWidget\b|createWindowContainer|guiConfiguration", canvas + window_device)
 # Geodesy and terrain data: Render-owned, using only Qt, GeographicLib and
 # MODEL's geodetic value types; never the GUI's headers or services.
 assert "add_library(aowis-render-geo STATIC" in cmake
@@ -55,7 +65,6 @@ for relative in ["src/geo/geo_metric_projection", "src/geo/geo_web_mercator",
     for suffix in (".h", ".cpp"):
         text = (root / (relative + suffix)).read_text()
         assert not gui_headers.search(text), relative + suffix
-        assert not re.search(r"\bauto\s+\w", text), relative + suffix
 for relative in ["src/map/data/map_terrain_tile", "src/map/data/map_terrain_dataset"]:
     for suffix in (".h", ".cpp"):
         text = (root / (relative + suffix)).read_text()
@@ -73,7 +82,6 @@ for relative in ["src/map/core/map_model.h", "src/map/core/map_model.cpp",
         assert included.startswith("aowis/model/") or (root / "src" / included).is_file(), \
             relative + " includes " + included
     assert "guiConfiguration" not in text and "mapProviderCatalog" not in text, relative
-    assert not re.search(r"\bauto\s+\w", text), relative
 # Globe terrain pipeline: Render-owned, terrain tiles through MapTerrainTileSource.
 assert "add_library(aowis-render-globe-terrain STATIC" in cmake and "AOWIS::RenderGlobeTerrain" in cmake
 for relative in ["src/map/data/map_terrain_tile_source.h", "src/map/render/map_globe_surface_hit.h",
@@ -88,7 +96,6 @@ for relative in ["src/map/data/map_terrain_tile_source.h", "src/map/render/map_g
         assert included.startswith("aowis/model/") or (root / "src" / included).is_file(), \
             relative + " includes " + included
     assert "guiConfiguration" not in text and "MapTerrainRepository" not in text, relative
-    assert not re.search(r"\bauto\s+\w", text), relative
 # Map data repositories: Render-owned, transport injected.
 assert "add_library(aowis-render-map-data STATIC" in cmake and "AOWIS::RenderMapData" in cmake
 for relative in ['src/services/interface_server_map.h', 'src/map/data/map_tile_repository.h', 'src/map/data/map_tile_repository.cpp', 'src/map/data/map_terrain_repository.h', 'src/map/data/map_terrain_repository.cpp', 'src/map/data/map_tile_browser_decoder.h', 'src/map/data/map_tile_browser_decoder.cpp', 'src/map/data/map_server_transport.h']:
@@ -98,7 +105,6 @@ for relative in ['src/services/interface_server_map.h', 'src/map/data/map_tile_r
             relative + " includes " + included
     assert "MapServerMode" not in text and "AOWIS_STANDALONE" not in text, relative
     assert "mapProviderCatalog" not in text and "guiConfiguration" not in text, relative
-    assert not re.search(r"\bauto\s+\w", text), relative
 # Network render contract and globe network scene: Render-owned, no hydraulic data.
 assert "add_library(aowis-render-globe-network STATIC" in cmake and "AOWIS::RenderGlobeNetwork" in cmake
 for relative in ['src/map/core/map_network_types.h', 'src/network/infrastructure_entity_traits.h', 'src/network/network_render_snapshot.h', 'src/network/network_symbology.h', 'src/network/network_symbology_rendering.h', 'src/map/render/map_render_types.h', 'src/map/render/map_label_settings.h', 'src/map/render/map_tile_streaming_policy.h', 'src/map/render/map_network_render_data.h', 'src/map/render/map_network_render_symbology.h', 'src/map/render/map_retained_network_scene.h', 'src/map/render/map_globe_icon_draw_order.h', 'src/map/render/map_icon_atlas.h', 'src/map/render/map_icon_atlas.cpp', 'src/map/render/map_globe_network_scene.h', 'src/map/render/map_globe_network_scene.cpp', 'src/map/render/map_globe_render_frame.h', 'src/map/render/map_globe_render_frame.cpp']:
@@ -107,7 +113,6 @@ for relative in ['src/map/core/map_network_types.h', 'src/network/infrastructure
         assert included.startswith("aowis/model/") or (root / "src" / included).is_file(), \
             relative + " includes " + included
     assert "HydraulicData" not in text and "hydraulic_data.h" not in text, relative
-    assert not re.search(r"\bauto\s+\w", text), relative
 # The globe network scene keeps using the shared flow / link / underground /
 # invalidation code (formerly checked by the GUI's boundary test).
 globe_scene = (root / "src/map/render/map_globe_network_scene.cpp").read_text()
@@ -127,7 +132,6 @@ for relative in ['src/map/bgfx/map_bgfx_2d_snapshot_adapter.h', 'src/map/bgfx/ma
         assert included.startswith("aowis/model/") or (root / "src" / included).is_file(), \
             relative + " includes " + included
     assert "guiConfiguration" not in text and '":/' not in text, relative
-    assert not re.search(r"\bauto\s+\w", text), relative
 # bgfx globe network / surface keep using Render's GPU building blocks
 # (formerly checked by the GUI's boundary test).
 network = (root / "src/map/bgfx/map_bgfx_globe_network.cpp").read_text() + \
@@ -168,12 +172,16 @@ for relative in ["src/map/bgfx/map_bgfx_map_view.h", "src/map/bgfx/map_bgfx_map_
     for included in re.findall(r'#include\s+"([^"]+)"', text):
         assert included.startswith("aowis/model/") or (root / "src" / included).is_file(), \
             relative + " includes " + included
-    assert not re.search(r"\bauto\s+\w", text), relative
 assert not re.search(r"#include\s+<Q(Widget|VBoxLayout|Application)>|\bQWidget\s*[*&]|createWindowContainer\(\w", view)
 for token in ["guiConfiguration", "guiShortcutRegistry", "UnitProfileManager", "UnitAwareView",
               "MapBgfxGlobeHudController", "MapScaleDistance",
-              "mapGlobeTankAlbedoImage", '":/']:
+              "mapGlobeTankAlbedoImage"]:
     assert token not in view, token
+# Images and textures are injected by the host. The vehicle models are the
+# documented exception: resources the host packages under :/vehicles/ (docs/
+# host-integration.md); without them there are no vehicles.
+for resource in re.findall(r'":/([^"]*)"', view):
+    assert re.fullmatch(r"vehicles/[a-z-]+\.glb", resource), "host resource :/" + resource
 for token in ["this->host->mapViewVisible()", "this->host->mapViewPalette()",
               "this->host->mapViewFont()", "this->host->mapViewFocusNavigationInput(",
               "captureNativeSurface(this->native_window)", "this->globe_hud_state_provider("]:
@@ -205,5 +213,4 @@ for relative in ["src/services/rest_client.h", "src/services/rest_client.cpp",
         assert (root / "src" / included).is_file(), relative + " includes " + included
     for token in ["guiConfiguration", "mapServerClientConfiguration", "mapProviderCatalog()", "QSettings"]:
         assert token not in text, relative + " uses " + token
-    assert not re.search(r"\bauto\s+\w", text), relative
 print("Renderer extraction and shader-family contract: OK")

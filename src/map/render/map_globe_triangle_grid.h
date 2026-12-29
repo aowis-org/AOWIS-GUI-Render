@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <type_traits>
 #include <vector>
 
 // Finds the triangles of an irregular tile surface (native DEM or adaptive
@@ -65,10 +66,11 @@ private:
     template <typename Position, typename Visit>
     void visitCells(std::size_t triangles, const Position &position, const Visit &visit) const
     {
+        using Corner = std::decay_t<std::invoke_result_t<const Position &, std::size_t>>;
         for (std::size_t triangle = 0; triangle < triangles; ++triangle)
         {
             const std::size_t first = triangle * 3;
-            const auto a = position(first), b = position(first + 1), c = position(first + 2);
+            const Corner a = position(first), b = position(first + 1), c = position(first + 2);
             const int left = cellOf(std::min({double(a.u), double(b.u), double(c.u)}) - Tolerance);
             const int right = cellOf(std::max({double(a.u), double(b.u), double(c.u)}) + Tolerance);
             const int top = cellOf(std::min({double(a.v), double(b.v), double(c.v)}) - Tolerance);

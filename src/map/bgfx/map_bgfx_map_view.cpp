@@ -256,7 +256,7 @@ MapBgfxMapView::MapBgfxMapView(MapModel *model, MapBgfxMapViewHost *view_host,
     connect(this->map_model, &MapModel::viewGlobeCameraChanged, this, [this]
     {
         // A walk may end and restart before the next presented frame.
-        const auto &pose = this->map_model->globeEyePose();
+        const std::optional<MapGlobeEyePose> &pose = this->map_model->globeEyePose();
         if (!pose || !pose->ground_walk || this->map_model->viewMode() != MapViewMode::Globe)
             this->terrain_physics.reset();
         const bool prime_terrain = this->globe_terrain_prime_pending
@@ -1884,7 +1884,7 @@ bool MapBgfxMapView::handleHudWheelEvent(QWheelEvent *event)
     requestRedraw();
     if (!this->host->mapViewHudEnabled() || event == nullptr || !this->initialized)
         return false;
-    const auto &pose = this->map_model->globeEyePose();
+    const std::optional<MapGlobeEyePose> &pose = this->map_model->globeEyePose();
     if (this->hud.vehicleMenuOpen() || (pose && pose->transition_distance_m > 0.0))
         return true;
     const QPointF position = event->position();
@@ -2005,7 +2005,7 @@ MapBgfxMapView::HudPointer MapBgfxMapView::handleHudMouseEvent(QMouseEvent *even
     HudPointer result;
     if (!this->host->mapViewHudEnabled() || event == nullptr || !this->initialized)
         return result;
-    const auto &pose = this->map_model->globeEyePose();
+    const std::optional<MapGlobeEyePose> &pose = this->map_model->globeEyePose();
     if (pose && pose->transition_distance_m > 0.0)
         return result; // the navigation controller captures transition input
     const QPointF position = event->position();
@@ -2287,7 +2287,7 @@ void MapBgfxMapView::renderGlobe(const QSizeF &logical, bool camera_moving)
                 QMatrix4x4 basis;
                 if (vehicle.physical_state && this->vehicle_bounds)
                 {
-                    const auto &state = *vehicle.physical_state;
+                    const aowis::physics::BodyState &state = *vehicle.physical_state;
                     const aowis::physics::Vector model_origin = mapGlobeVehicleModelOrigin(state, *this->vehicle_bounds);
                     origin = {model_origin.x, model_origin.y, model_origin.z};
                     QVector4D (*const axis)(aowis::physics::Vector) = [](aowis::physics::Vector v) {
@@ -2351,7 +2351,7 @@ void MapBgfxMapView::renderGlobe(const QSizeF &logical, bool camera_moving)
                 QMatrix4x4 basis;
                 if (bike.physical_state)
                 {
-                    const auto &state = *bike.physical_state;
+                    const aowis::physics::BodyState &state = *bike.physical_state;
                     const aowis::physics::Vector model_origin = mapGlobeVehicleModelOrigin(state,*this->motorbike_bounds);
                     origin = {model_origin.x,model_origin.y,model_origin.z};
                     basis.setColumn(0,QVector4D(state.axisX.x,state.axisX.y,state.axisX.z,0));
@@ -2430,7 +2430,7 @@ void MapBgfxMapView::renderGlobe(const QSizeF &logical, bool camera_moving)
                 QMatrix4x4 basis;
                 if (buggy.physical_state)
                 {
-                    const auto &state = *buggy.physical_state;
+                    const aowis::physics::BodyState &state = *buggy.physical_state;
                     const aowis::physics::Vector model_origin = mapGlobeVehicleModelOrigin(state,*this->buggy_bounds);
                     origin = {model_origin.x,model_origin.y,model_origin.z};
                     basis.setColumn(0,QVector4D(state.axisX.x,state.axisX.y,state.axisX.z,0));
@@ -4082,7 +4082,7 @@ bool MapBgfxMapView::handleGlobeBenchmarkKey(QKeyEvent *event)
 QJsonObject MapBgfxMapView::globeBenchmarkScene() const
 {
     const MapCameraViewState camera = this->map_model->cameraViewState();
-    const auto &levels = this->globe_surface->preparation().terrainLevels();
+    const MapGlobeTerrainLevels &levels = this->globe_surface->preparation().terrainLevels();
     const QSize pixels = physicalSize();
     const QSizeF logical = logicalSize();
     QJsonObject scene{
@@ -4109,7 +4109,7 @@ QJsonObject MapBgfxMapView::globeBenchmarkScene() const
         {"swap_chain_flags", double(this->last_swap_chain_flags)},
         {"renderer", graphicsApiName()}
     };
-    if (const auto &pose = this->map_model->globeEyePose(); pose)
+    if (const std::optional<MapGlobeEyePose> &pose = this->map_model->globeEyePose(); pose)
     {
         scene.insert("eye_ecef", QJsonArray{pose->eye.x, pose->eye.y, pose->eye.z});
         scene.insert("eye_orientation", QJsonArray{double(pose->orientation.scalar()),
@@ -4474,7 +4474,7 @@ void MapBgfxMapView::renderMinimap(const QSizeF &logical, const QSize &pixels)
             continue;
         if (vehicle.physical_state)
         {
-            const auto &state = *vehicle.physical_state;
+            const aowis::physics::BodyState &state = *vehicle.physical_state;
             const GeoWgs84Ellipsoid::EcefPositionD center{state.center.x, state.center.y, state.center.z};
             GeoWgs84Ellipsoid::ecefToGeodetic(center, &lon, &lat);
             forward = QVector3D(-state.axisZ.x, -state.axisZ.y, -state.axisZ.z);
@@ -4509,7 +4509,7 @@ void MapBgfxMapView::renderMinimap(const QSizeF &logical, const QSize &pixels)
                 &this->minimap_view_id, QStringLiteral("minimap|%1|%2").arg(source).arg(layout.layout_key));
         }
         int uploads = 0;
-        for (const auto &request : layout.requests)
+        for (const MapBgfx2dImagery::Request &request : layout.requests)
         {
             const QString key = this->map_model->tileCacheKey(request.tile.x, request.tile.y, request.tile.zoom);
             const QImage *image = this->tile_repository->tile(key);

@@ -4,7 +4,21 @@
 #include "map/render/map_globe_vertical_transform.h"
 #include "map/render/map_native_dem_tile_clip.h"
 #include "map/render/map_globe_tile_topology.h"
+#include <functional>
 #include <utility>
+
+namespace
+{
+// The skirt vertex below a surface vertex, towards the Earth's centre.
+MapGlobeSurfaceVertex loweredBy(MapGlobeSurfaceVertex v,
+                                const GeoWgs84Ellipsoid::EcefPositionD &origin, double depth)
+{
+    const double x=origin.x+v.x,y=origin.y+v.y,z=origin.z+v.z;
+    const double length=std::sqrt(x*x+y*y+z*z);
+    if(length>0) {v.x=float(v.x-x/length*depth);v.y=float(v.y-y/length*depth);v.z=float(v.z-z/length*depth);}
+    return v;
+}
+}
 
 std::optional<MapNativeDemMesh> buildMapGlobeNativeDemMesh(
     const MapNativeDemGrid &grid, const MapNativeDemPatch &patch,
@@ -21,13 +35,13 @@ std::optional<MapNativeDemMesh> buildMapGlobeNativeDemMesh(
     // vertical datum is retained in grid metadata; this is not a geoid
     // conversion.
     const MapGlobeVerticalTransform vertical(vertical_exaggeration);
-    const auto project = [&](double longitude, double latitude, double elevation) {
-        const auto ecef = GeoWgs84Ellipsoid::geodeticToEcefD(
+    const std::function<MapNativeDemPosition(double, double, double)> project = [&](double longitude, double latitude, double elevation) {
+        const GeoWgs84Ellipsoid::EcefPositionD ecef = GeoWgs84Ellipsoid::geodeticToEcefD(
             longitude, latitude, vertical.terrainHeightM(elevation));
         return MapNativeDemPosition{ecef.x-render_origin.x, ecef.y-render_origin.y,
                                     ecef.z-render_origin.z};
     };
-    const auto texture = [&](double longitude, double latitude) {
+    const std::function<MapNativeDemUv(double, double)> texture = [&](double longitude, double latitude) {
         return MapNativeDemUv{float(GeoWebMercator::lonToTileX(longitude,imagery.zoom)-imagery.x),
                               float(GeoWebMercator::latToTileY(latitude,imagery.zoom)-imagery.y)};
     };
@@ -38,7 +52,7 @@ std::optional<MapGlobeNativeDemTileMesh> buildMapGlobeNativeDemTile(
     const MapNativeDemGrid &grid, const MapTerrainTileAddress &tile,
     const GeoWgs84Ellipsoid::EcefPositionD &origin, double vertical_exaggeration)
 {
-    const auto &g=grid.geometry;
+    const MapNativeDemGeometry &g=grid.geometry;
     if(!g.valid() || !isValidMapTerrainTileAddress(tile)) return std::nullopt;
     const double west=GeoWebMercator::tileXToLon(tile.x,tile.zoom);
     const double east=GeoWebMercator::tileXToLon(double(tile.x)+1,tile.zoom);
@@ -61,15 +75,15 @@ std::optional<MapGlobeNativeDemTileMesh> buildMapGlobeNativeDemTile(
     for(int row=r0;row<r1;row+=stride)
         for(int col=c0;col<c1;col+=stride)
         {
-            const auto part=buildMapGlobeNativeDemMesh(grid,
+            const std::optional<MapNativeDemMesh> part=buildMapGlobeNativeDemMesh(grid,
                 {col,row,std::min(stride+1,c1-col+1),std::min(stride+1,r1-row+1)},
                 tile,origin,vertical_exaggeration);
             if(!part||source.vertices.size()+part->vertices.size()>65536) return std::nullopt;
-            const auto base=source.vertices.size();
+            const std::size_t base=source.vertices.size();
             source.vertices.insert(source.vertices.end(),part->vertices.begin(),part->vertices.end());
-            for(auto index:part->indices) source.indices.push_back(std::uint16_t(base+index));
+            for(std::uint16_t index:part->indices) source.indices.push_back(std::uint16_t(base+index));
         }
-    auto clipped=mapNativeDemClipToTile(source);
+    std::optional<MapNativeDemMesh> clipped=mapNativeDemClipToTile(source);
     if(!clipped) return std::nullopt;
     MapGlobeNativeDemTileMesh result;
     result.mesh=std::move(*clipped);
@@ -83,20 +97,14 @@ std::optional<MapGlobeNativeDemTileMesh> buildMapGlobeNativeDemTile(
     {
         for(int edge=0;edge<3;++edge)
         {
-            const auto ia=result.mesh.indices[i+edge],ib=result.mesh.indices[i+(edge+1)%3];
-            const auto a=result.mesh.vertices[ia],b=result.mesh.vertices[ib];
+            const std::uint16_t ia=result.mesh.indices[i+edge],ib=result.mesh.indices[i+(edge+1)%3];
+            const MapGlobeSurfaceVertex a=result.mesh.vertices[ia],b=result.mesh.vertices[ib];
             if(!((a.u==b.u&&(a.u==0||a.u==1))||(a.v==b.v&&(a.v==0||a.v==1)))) continue;
             if(a.u==b.u&&a.v==b.v) continue;
             if(result.mesh.vertices.size()+2>65536) return std::nullopt;
-            const auto lower=[&](MapGlobeSurfaceVertex v) {
-                const double x=origin.x+v.x,y=origin.y+v.y,z=origin.z+v.z;
-                const double length=std::sqrt(x*x+y*y+z*z);
-                if(length>0) {v.x=float(v.x-x/length*depth);v.y=float(v.y-y/length*depth);v.z=float(v.z-z/length*depth);}
-                return v;
-            };
-            const auto sa=std::uint16_t(result.mesh.vertices.size()),sb=std::uint16_t(sa+1);
-            result.mesh.vertices.push_back(lower(a));
-            result.mesh.vertices.push_back(lower(b));
+            const std::uint16_t sa=std::uint16_t(result.mesh.vertices.size()),sb=std::uint16_t(sa+1);
+            result.mesh.vertices.push_back(loweredBy(a,origin,depth));
+            result.mesh.vertices.push_back(loweredBy(b,origin,depth));
             result.mesh.indices.insert(result.mesh.indices.end(),{ia,sa,ib,ib,sa,sb});
         }
     }

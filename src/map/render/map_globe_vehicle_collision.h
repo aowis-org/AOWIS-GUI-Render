@@ -35,8 +35,8 @@ struct MapGlobeVehiclePlacement
     }
     MapGlobeEntrancePose entrancePose() const
     {
-        auto pose = this->entrance.pose();
-        const auto rear = this->rear_entrance.pose();
+        MapGlobeEntrancePose pose = this->entrance.pose();
+        const MapGlobeEntrancePose rear = this->rear_entrance.pose();
         pose.rear_upper_deg = rear.rear_upper_deg;
         pose.rear_lower_deg = rear.rear_lower_deg;
         pose.rear_ladder_deg = rear.rear_ladder_deg;
@@ -94,8 +94,8 @@ inline std::vector<aowis::physics::VehicleCharacterBox> mapGlobeSherpMudguards(
     }};
     for (double side : {-1.0,1.0}) {
         for (std::size_t i=1; i<profile.size(); ++i) {
-            const auto &a = profile[i-1];
-            const auto &b = profile[i];
+            const std::array<double,2> &a = profile[i-1];
+            const std::array<double,2> &b = profile[i];
             const double dz = b[0]-a[0], dy = b[1]-a[1];
             result.push_back({{side*0.926-cx, (a[1]+b[1])*0.5-cy, (a[0]+b[0])*0.5+cz},
                 {0.226,0.024,std::hypot(dy,dz)*0.5+0.008}, -std::atan2(dy,dz)});
@@ -110,7 +110,7 @@ inline std::vector<aowis::physics::VehicleCharacterBox> mapGlobeSherpMudguards(
 inline std::optional<aowis::physics::VehicleCollisionShape> mapGlobeSherpCollisionShape(
     const MapGlobeVehicleBounds &bounds)
 {
-    const auto extent = mapGlobeVehicleHalfExtent(bounds);
+    const std::optional<aowis::physics::Vector> extent = mapGlobeVehicleHalfExtent(bounds);
     if (!extent)
         return std::nullopt;
 
@@ -147,17 +147,17 @@ inline std::optional<MapGlobeVehicleCollisionBox> mapGlobeVehicleCollisionBox(
     double longitude, double latitude, double heading, const MapGlobeVehicleBounds &bounds)
 {
     using Vector = aowis::physics::Vector;
-    const auto finite = [](Vector v) {
+    bool (*const finite)(Vector) = [](Vector v) {
         return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
     };
     if (!finite(bounds.minimum) || !finite(bounds.maximum) || !std::isfinite(heading))
         return std::nullopt;
 
-    const auto extent = mapGlobeVehicleHalfExtent(bounds);
+    const std::optional<aowis::physics::Vector> extent = mapGlobeVehicleHalfExtent(bounds);
     if (!extent)
         return std::nullopt;
 
-    const auto vehicle_frame = MapGlobePhysicsFrame::fromEcefOrigin(origin_ecef, longitude, latitude);
+    const std::optional<MapGlobePhysicsFrame> vehicle_frame = MapGlobePhysicsFrame::fromEcefOrigin(origin_ecef, longitude, latitude);
     if (!vehicle_frame)
         return std::nullopt;
 

@@ -19,7 +19,7 @@ struct Access { const char *data = nullptr; qsizetype count = 0; qsizetype strid
 
 bool mapGlobeLoadVehicleAsset(const QString &path, MapGlobeVehicleAsset &asset, QString &error)
 {
-    const auto fail = [&](const QString &message) { error = message; return false; };
+    const std::function<bool(const QString &)> fail = [&](const QString &message) { error = message; return false; };
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) return fail(file.errorString());
     const QByteArray bytes = file.readAll();
@@ -38,13 +38,13 @@ bool mapGlobeLoadVehicleAsset(const QString &path, MapGlobeVehicleAsset &asset, 
     const QJsonObject root = doc.object();
     if (!root.value("extensionsRequired").toArray().isEmpty()) return fail(QStringLiteral("Unsupported required glTF extension"));
     const QJsonArray views = root.value("bufferViews").toArray(), accessors = root.value("accessors").toArray();
-    const auto view = [&](int i, qsizetype &offset, qsizetype &length) {
+    const std::function<bool(int, qsizetype &, qsizetype &)> view = [&](int i, qsizetype &offset, qsizetype &length) {
         if (i < 0 || i >= views.size()) return false;
         const QJsonObject v = views.at(i).toObject();
         offset = v.value("byteOffset").toInt(0); length = v.value("byteLength").toInt(-1);
         return v.value("buffer").toInt(-1)==0 && offset>=0 && length>=0 && offset<=bin.size() && length<=bin.size()-offset;
     };
-    const auto access = [&](int i, const QString &type, Access &a) {
+    const std::function<bool(int, const QString &, Access &)> access = [&](int i, const QString &type, Access &a) {
         if (i<0 || i>=accessors.size()) return false;
         const QJsonObject o = accessors.at(i).toObject();
         if (o.contains("sparse") || o.value("type").toString()!=type || o.value("normalized").toBool()) return false;
@@ -92,7 +92,7 @@ bool mapGlobeLoadVehicleAsset(const QString &path, MapGlobeVehicleAsset &asset, 
                 const char *v=pos.data+i*pos.stride, *n=norm.data+i*norm.stride;
                 MapGlobeVehicleVertex vertex{QVector3D(f32(v),f32(v+4),f32(v+8)),QVector3D(f32(n),f32(n+4),f32(n+8)),{}};
                 if(hasUv) { const char *u=uv.data+i*uv.stride; vertex.uv=QVector2D(f32(u),f32(u+4)); }
-                const auto finite3 = [](const QVector3D &value) {
+                bool (*const finite3)(const QVector3D &) = [](const QVector3D &value) {
                     return std::isfinite(value.x()) && std::isfinite(value.y()) && std::isfinite(value.z());
                 };
                 if (!finite3(vertex.position) || !finite3(vertex.normal)
@@ -170,9 +170,9 @@ std::optional<MapGlobeVehicleBounds> mapGlobeVehicleBounds(const MapGlobeVehicle
 
 std::optional<MapGlobeVehicleWheelRig> mapGlobeVehicleWheelRig(const MapGlobeVehicleAsset &asset)
 {
-    const auto bounds = mapGlobeVehicleBounds(asset);
+    const std::optional<MapGlobeVehicleBounds> bounds = mapGlobeVehicleBounds(asset);
     if (!bounds) return std::nullopt;
-    const auto fallback = mapGlobeSherpCollisionShape(*bounds);
+    const std::optional<aowis::physics::VehicleCollisionShape> fallback = mapGlobeSherpCollisionShape(*bounds);
     if (!fallback) return std::nullopt;
     MapGlobeVehicleWheelRig rig;
     rig.collisionShape = *fallback; // hull remains a provisional box
@@ -235,14 +235,14 @@ std::optional<MapGlobeVehicleWheelRig> mapGlobeVehicleWheelRig(const MapGlobeVeh
 
 std::optional<MapGlobeVehicleWheelRig> mapGlobeBuggyWheelRig(const MapGlobeVehicleAsset &asset)
 {
-    const auto bounds = mapGlobeVehicleBounds(asset);
-    auto rig = mapGlobeVehicleWheelRig(asset);
+    const std::optional<MapGlobeVehicleBounds> bounds = mapGlobeVehicleBounds(asset);
+    std::optional<MapGlobeVehicleWheelRig> rig = mapGlobeVehicleWheelRig(asset);
     if (!bounds || !rig) return std::nullopt;
-    const auto &p = rig->pivots;
+    const std::array<QVector3D, 4> &p = rig->pivots;
     if (std::abs(p[0].x()+.915f)>.04f || std::abs(p[0].z()-1.30f)>.04f
         || std::abs(p[2].x()+.97f)>.04f || std::abs(p[2].z()+1.30f)>.04f)
         return std::nullopt;
-    const auto relative = [&](double x,double y,double z) {
+    const std::function<aowis::physics::Vector(double, double, double)> relative = [&](double x,double y,double z) {
         return aowis::physics::Vector{x-(bounds->minimum.x+bounds->maximum.x)*.5,
             y-(bounds->minimum.y+bounds->maximum.y)*.5,(bounds->minimum.z+bounds->maximum.z)*.5-z};
     };
@@ -267,13 +267,13 @@ std::optional<MapGlobeVehicleWheelRig> mapGlobeBuggyWheelRig(const MapGlobeVehic
 
 std::optional<MapGlobeVehicleWheelRig> mapGlobeMotorbikeWheelRig(const MapGlobeVehicleAsset &asset)
 {
-    const auto bounds = mapGlobeVehicleBounds(asset);
+    const std::optional<MapGlobeVehicleBounds> bounds = mapGlobeVehicleBounds(asset);
     if (!bounds || !mapGlobeVehicleHalfExtent(*bounds)) return std::nullopt;
     MapGlobeVehicleWheelRig rig;
     rig.collisionShape.motorcycle = true;
     const aowis::physics::Vector center{(bounds->minimum.x + bounds->maximum.x)*0.5,
         (bounds->minimum.y + bounds->maximum.y)*0.5, (bounds->minimum.z + bounds->maximum.z)*0.5};
-    const auto relative = [&](double x,double y,double z) {
+    const std::function<aowis::physics::Vector(double, double, double)> relative = [&](double x,double y,double z) {
         return aowis::physics::Vector{x-center.x,y-center.y,center.z-z};
     };
     rig.collisionShape.chassisCenter = relative(0,.78,-.04);
@@ -359,10 +359,10 @@ std::optional<MapGlobeVehicleEntranceRig> mapGlobeVehicleEntranceRig(const MapGl
     const std::array<int, MapGlobeEntrancePartCount> parentParts{
         -1, -1, int(Part::Lower), int(Part::Ladder), -1, -1, -1, -1,
         -1, -1, int(Part::RearLower), int(Part::RearLadder), -1, -1, -1, -1, -1, -1, -1, -1};
-    const auto finite = [](Vector p) {
+    bool (*const finite)(Vector) = [](Vector p) {
         return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z);
     };
-    const auto enu = [](QVector3D p) -> Vector { return {p.x(),p.z(),p.y()}; };
+    Vector (*const enu)(QVector3D) = [](QVector3D p) -> Vector { return {p.x(),p.z(),p.y()}; };
     MapGlobeVehicleEntranceRig rig;
     std::array<bool, MapGlobeEntrancePartCount> found{}, hasGeometry{};
     for (qsizetype i = 0; i < asset.nodes.size(); ++i)

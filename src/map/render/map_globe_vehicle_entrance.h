@@ -7,6 +7,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <functional>
 #include <numbers>
 
 // The SHERP asset has four signed local-X hinge angles. Keep the 215-degree
@@ -55,7 +56,7 @@ enum class MapGlobeEntranceSide { Front, Rear };
 inline MapGlobeEntrancePose mapGlobeRearEntrancePose(double elapsed)
 {
     if (!std::isfinite(elapsed)) return {};
-    const auto phase = [elapsed](std::size_t i) {
+    const std::function<double(std::size_t)> phase = [elapsed](std::size_t i) {
         const double t = std::clamp((elapsed-MapGlobeRearEntranceTimes[i])/
             (MapGlobeRearEntranceTimes[i+1]-MapGlobeRearEntranceTimes[i]),0.0,1.0);
         return t*t*(3.0-2.0*t);
@@ -71,7 +72,7 @@ inline MapGlobeEntrancePose mapGlobeRearEntrancePose(double elapsed)
 inline MapGlobeEntrancePose mapGlobeEntrancePose(double elapsed)
 {
     if (!std::isfinite(elapsed)) return {};
-    const auto phase = [elapsed](std::size_t i) {
+    const std::function<double(std::size_t)> phase = [elapsed](std::size_t i) {
         const double t = std::clamp((elapsed - MapGlobeEntranceTimes[i]) /
             (MapGlobeEntranceTimes[i+1] - MapGlobeEntranceTimes[i]), 0.0, 1.0);
         // Zero velocity at the ends of each phase.
@@ -217,10 +218,10 @@ inline MapGlobeEntranceTransforms mapGlobeEntranceTransforms(
 {
     using Part = MapGlobeEntrancePart;
     using aowis::physics::Vector;
-    const auto idx = mapGlobeEntranceIndex;
+    std::size_t (*const idx)(MapGlobeEntrancePart) = mapGlobeEntranceIndex;
     MapGlobeEntranceTransforms result{};
     if (pose.closed()) return result;
-    const auto hinge = [&](Part part, double degrees) {
+    const std::function<MapGlobeEntranceTransform(Part, double)> hinge = [&](Part part, double degrees) {
         const Vector p = pivots[idx(part)];
         return mapGlobeEntranceDelta(p,p,-degrees*std::numbers::pi/180.0);
     };
@@ -232,7 +233,7 @@ inline MapGlobeEntranceTransforms mapGlobeEntranceTransforms(
         hinge(Part::Extension,pose.extension_deg));
     // Telescoping stays retain both ball-stud attachments for either
     // window. The piston follows the moving anchor, the barrel the body.
-    const auto stay = [&](Part body,Part window) {
+    const std::function<void(Part, Part)> stay = [&](Part body,Part window) {
         const std::size_t i=idx(body),j=i+1;
         const Vector a=pivots[i],b=pivots[j],end=result[idx(window)].map(b);
         const double angle=mapGlobeEntranceLinkAngle(a,b,a,end);
@@ -253,7 +254,7 @@ inline MapGlobeEntranceTransforms mapGlobeEntranceTransforms(
         stay(Part::RearLeftBody,Part::RearUpper);
         stay(Part::RearRightBody,Part::RearUpper);
 
-        const auto fullGate=hinge(Part::RearLower,MapGlobeRearLowerDegrees);
+        const MapGlobeEntranceTransform fullGate=hinge(Part::RearLower,MapGlobeRearLowerDegrees);
         for (Part cable : {Part::RearLeftCableFixed,Part::RearRightCableFixed})
         {
             const std::size_t i=idx(cable),j=i+1;

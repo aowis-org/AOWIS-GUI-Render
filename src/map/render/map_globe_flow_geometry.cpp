@@ -152,7 +152,7 @@ void MapGlobeFlowGeometry::emitStrokes(
             center += surface_normal * elevation_m;
             for (const float orientation : {1.0f, -1.0f})
             {
-                const auto chevron = MapFlowChevron::shape(center, direction, normal,
+                const MapFlowChevron::Shape<QVector3D> chevron = MapFlowChevron::shape(center, direction, normal,
                     float(chevron_length_m), orientation);
                 emit_stroke({chevron.tail_first, chevron.tip, path.render_id, orientation, half_stroke_px});
                 emit_stroke({chevron.tail_second, chevron.tip, path.render_id, orientation, half_stroke_px});

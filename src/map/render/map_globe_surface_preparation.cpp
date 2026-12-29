@@ -18,10 +18,19 @@
 #include <cmath>
 #include <functional>
 #include <limits>
+#include <unordered_map>
 #include <utility>
 
 namespace
 {
+// Position of the index-th corner of an indexed triangle list.
+QVector3D trianglePoint(const MapGlobeSurfaceVertex *vertices, const quint16 *indices,
+                        std::uint32_t index)
+{
+    const MapGlobeSurfaceVertex &entry = vertices[indices[index]];
+    return QVector3D(entry.x, entry.y, entry.z);
+}
+
 constexpr int GlobeImageryMaxZoom = MapModel::MaxTileZoom;
 constexpr int GlobeTerrainReliefMinimumZoom =
     MapGlobeSurfaceScene::TerrainReliefMinimumZoom;
@@ -460,7 +469,7 @@ bool MapGlobeSurfacePreparation::setWireframeVisible(bool visible)
     {
         this->rebuildWireframeVertices();
         int native=0, waiting=0, rejected=0, overview=0;
-        for (const auto &tile:this->window_tiles)
+        for (const MapGlobeSurfaceTile &tile:this->window_tiles)
         {
             if (tile.native_dem) ++native;
             else if (!nativeTerrainPreferred(tile)) ++overview;
@@ -1412,11 +1421,11 @@ bool MapGlobeSurfacePreparation::applyNativeTerrainMeshes(bool *more_ready)
     if (more_ready) *more_ready=false;
     if (!this->terrain_repository || !this->map_model)
         return false;
-    const auto *dataset=this->terrain_repository->activeDataset();
+    const MapTerrainDatasetInfo *dataset=this->terrain_repository->activeDataset();
     if (!dataset) return false;
 
     QVector<MapGlobeSurfaceTile *> candidates;
-    for (auto &tile:this->window_tiles)
+    for (MapGlobeSurfaceTile &tile:this->window_tiles)
         if (nativeTerrainPreferred(tile) && !tile.native_dem && !tile.native_dem_rejected)
             candidates.append(&tile);
     if (candidates.isEmpty()) return false;
@@ -1438,9 +1447,9 @@ bool MapGlobeSurfacePreparation::applyNativeTerrainMeshes(bool *more_ready)
     constexpr int MaximumWorkPerFrame=8;
     QElapsedTimer native_budget;
     native_budget.start();
-    for (auto *tile:candidates)
+    for (MapGlobeSurfaceTile *tile:candidates)
     {
-        const auto reject=[&](const char *reason) {
+        const std::function<void(const char *)> reject=[&](const char *reason) {
             tile->native_dem_rejected=true;
             qWarning() << "Globe original DEM tile rejected:" << tile->zoom << tile->tile_x
                        << tile->tile_y << reason << "(showing normalized terrain fallback)";
@@ -1450,14 +1459,14 @@ bool MapGlobeSurfacePreparation::applyNativeTerrainMeshes(bool *more_ready)
             GeoWebMercator::tileYToLat(tile->tile_y+1.0,tile->zoom),
             GeoWebMercator::tileXToLon(tile->tile_x+1.0,tile->zoom),
             GeoWebMercator::tileYToLat(tile->tile_y,tile->zoom)};
-        const auto addresses=mapNativeDemWindowsForBounds(bounds);
+        const std::vector<MapNativeDemWindowAddress> addresses=mapNativeDemWindowsForBounds(bounds);
         if (addresses.empty()) {reject("native window coverage unavailable");continue;}
         // Hold cache snapshots for the duration of assembly/mesh building,
         // even if another window arrival evicts a cache entry later.
         std::vector<std::shared_ptr<const MapNativeDemGrid>> grids;
-        for (const auto &address:addresses)
+        for (const MapNativeDemWindowAddress &address:addresses)
         {
-            const auto grid=this->terrain_repository->nativeDemGrid(dataset->dataset,address);
+            const std::shared_ptr<const MapNativeDemGrid> grid=this->terrain_repository->nativeDemGrid(dataset->dataset,address);
             if (grid)
             {
                 grids.push_back(grid);
@@ -1480,7 +1489,7 @@ bool MapGlobeSurfacePreparation::applyNativeTerrainMeshes(bool *more_ready)
             continue;
         }
         work+=cost;
-        const auto datum=grids.front()->vertical_datum;
+        const MapTerrainVerticalDatum datum=grids.front()->vertical_datum;
         if (!mapGlobeTerrainDatumUsable(datum))
         {
             reject("unsupported vertical datum");
@@ -1488,7 +1497,7 @@ bool MapGlobeSurfacePreparation::applyNativeTerrainMeshes(bool *more_ready)
         }
         std::vector<MapNativeDemWindowView> views;
         bool compatible=true;
-        for (const auto &grid:grids)
+        for (const std::shared_ptr<const MapNativeDemGrid> &grid:grids)
         {
             if (grid->dataset!=dataset->dataset || grid->vertical_datum!=datum)
             {
@@ -1507,7 +1516,7 @@ bool MapGlobeSurfacePreparation::applyNativeTerrainMeshes(bool *more_ready)
             continue;
         }
         MapNativeDemGrid grid{mosaic->geometry,dataset->dataset,datum,std::move(mosaic->elevations)};
-        const auto mesh=buildMapGlobeNativeDemTile(grid,
+        const std::optional<MapGlobeNativeDemTileMesh> mesh=buildMapGlobeNativeDemTile(grid,
             {tile->zoom,quint32(tile->tile_x),quint32(tile->tile_y)},
             this->render_origin_ecef,this->map_model->view3dVerticalExaggeration());
         if (!mesh)
@@ -1830,7 +1839,7 @@ bool MapGlobeSurfacePreparation::visibleTerrainRayIntersection(
 
 const MapGlobeTriangleGrid &MapGlobeSurfacePreparation::surfaceTriangles(const MapGlobeSurfaceTile &tile) const
 {
-    const auto found = this->surface_triangles.find(tile.adaptive_index_revision);
+    const std::unordered_map<quint64, MapGlobeTriangleGrid>::iterator found = this->surface_triangles.find(tile.adaptive_index_revision);
     if (found != this->surface_triangles.end())
         return found->second;
     // Those of tiles that have left the window or changed since.
@@ -1840,7 +1849,7 @@ const MapGlobeTriangleGrid &MapGlobeSurfacePreparation::surfaceTriangles(const M
         for (const MapGlobeSurfaceTile &window_tile : this->window_tiles)
             current.insert(window_tile.adaptive_index_revision);
         std::erase_if(this->surface_triangles,
-                      [&current](const auto &entry) { return !current.contains(entry.first); });
+                      [&current](const std::pair<const quint64, MapGlobeTriangleGrid> &entry) { return !current.contains(entry.first); });
     }
     MapGlobeTriangleGrid &grid = this->surface_triangles[tile.adaptive_index_revision];
     grid.rebuild(std::size_t(tile.adaptive_surface_index_count), [this, &tile](std::size_t index)
@@ -1927,11 +1936,6 @@ MapGlobeSurfacePreparation::DrawnSurfaceHeight MapGlobeSurfacePreparation::drawn
             const MapGlobeSurfaceVertex *const vertices =
                 this->window_vertices.constData() + tile.first_vertex;
             const quint16 *const indices = tile.adaptive_indices.constData();
-            const auto corner = [vertices, indices](std::uint32_t index)
-            {
-                const MapGlobeSurfaceVertex &entry = vertices[indices[index]];
-                return QVector3D(entry.x, entry.y, entry.z);
-            };
             double nearest = std::numeric_limits<double>::infinity();
             // At an edge the ray can slip between the triangles: then also
             // around it, as below.
@@ -1940,7 +1944,9 @@ MapGlobeSurfacePreparation::DrawnSurfaceHeight MapGlobeSurfacePreparation::drawn
                 {
                     double hit = 0.0;
                     if (mapGlobeRayTriangleIntersectionDistance(origin, down,
-                            corner(first), corner(first + 1), corner(first + 2), &hit) && hit > 0.0)
+                            trianglePoint(vertices, indices, first),
+                            trianglePoint(vertices, indices, first + 1),
+                            trianglePoint(vertices, indices, first + 2), &hit) && hit > 0.0)
                         nearest = std::min(nearest, hit);
                 });
             if (!std::isfinite(nearest))
@@ -2084,9 +2090,9 @@ void MapGlobeSurfacePreparation::rebuildWireframeVertices()
         // lines. Fallback terrain retains its ordinary wireframe.
         if (tile.native_dem)
         {
-            for (const auto index:tile.native_wire_indices)
+            for (const std::uint16_t index:tile.native_wire_indices)
             {
-                const auto &v=this->window_vertices.at(tile.first_vertex+index);
+                const MapGlobeSurfaceVertex &v=this->window_vertices.at(tile.first_vertex+index);
                 this->wireframe_vertices.append(MapGlobeSurfaceWireframeVertex{v.x,v.y,v.z});
             }
             continue;

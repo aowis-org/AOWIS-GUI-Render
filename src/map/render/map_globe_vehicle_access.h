@@ -3,6 +3,7 @@
 
 #include "map/render/map_globe_vehicle_boarding.h"
 #include "map/render/map_globe_chase_diagnostics.h"
+#include <functional>
 
 // Coordinates are in the local tangent/physics frame with X east, Y up,
 // Z south. These helpers need neither Jolt nor Qt.
@@ -77,7 +78,7 @@ inline std::optional<MapGlobeVehicleChase> mapGlobeChaseTransition(
     MapGlobeChaseTransitionResult *outcome = nullptr)
 {
     using Result = MapGlobeChaseTransitionResult;
-    const auto reject = [outcome](Result reason) -> std::optional<MapGlobeVehicleChase> {
+    const std::function<std::optional<MapGlobeVehicleChase>(Result)> reject = [outcome](Result reason) -> std::optional<MapGlobeVehicleChase> {
         if (outcome != nullptr)
             *outcome = reason;
         return std::nullopt;
@@ -160,8 +161,8 @@ inline MapGlobeVehicleChase mapGlobeVehicleCockpitCamera(
     const aowis::physics::BodyState &state, const MapGlobeVehicleBounds &bounds,
     double yaw, double pitch, bool motorcycle = false, bool buggy = false)
 {
-    const auto origin = mapGlobeVehicleModelOrigin(state, bounds);
-    const auto eye = buggy ? MapGlobeBuggyEye : motorcycle ? MapGlobeMotorbikeEye : MapGlobeBoarding::DriverEye.eye;
+    const aowis::physics::Vector origin = mapGlobeVehicleModelOrigin(state, bounds);
+    const aowis::physics::Vector eye = buggy ? MapGlobeBuggyEye : motorcycle ? MapGlobeMotorbikeEye : MapGlobeBoarding::DriverEye.eye;
     const double right = eye.x, up = eye.y, front = eye.z;
     const double y = yaw * std::numbers::pi / 180.0;
     const double p = pitch * std::numbers::pi / 180.0;
@@ -185,7 +186,7 @@ inline double mapGlobeVehicleAccessDistance(
 {
     using Vector = aowis::physics::Vector;
     const Vector delta{feet.x - state.center.x, feet.y - state.center.y, feet.z - state.center.z};
-    const auto outside = [&](Vector axis, double extent) {
+    const std::function<double(Vector, double)> outside = [&](Vector axis, double extent) {
         return std::max(0.0, std::abs(delta.x*axis.x + delta.y*axis.y + delta.z*axis.z) - extent);
     };
     return std::hypot(outside(state.axisX, half_extent.x), outside(state.axisY, half_extent.y),

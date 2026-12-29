@@ -93,6 +93,14 @@ inline double farVisibleDistanceM(Vec3 eye, double a, double b,
               std::sqrt(std::max(0.0,outer*outer-inner*inner)));
 }
 
+// Angle from the patch midpoint to a point at lat, half_lon to its side.
+inline double cornerAngle(double lat, double mid, double half_lon)
+{
+    const double p = std::sin((lat-mid)*0.5);
+    const double q = std::sin(half_lon*0.5);
+    return 2.0*std::asin(std::sqrt(std::clamp(p*p+std::cos(mid)*std::cos(lat)*q*q,0.0,1.0)));
+}
+
 // For z>=2 the longitude half-width is at most 45 degrees. The farthest
 // direction from the lat/lon midpoint is at a corner: the dot product along
 // either latitude edge is minimized at the longitude extremes, then along
@@ -100,12 +108,7 @@ inline double farVisibleDistanceM(Vec3 eye, double a, double b,
 inline double patchAngularRadius(double lat0, double lat1, double half_lon)
 {
     const double mid = (lat0+lat1)*0.5;
-    const auto angle = [=](double lat) {
-        const double p = std::sin((lat-mid)*0.5);
-        const double q = std::sin(half_lon*0.5);
-        return 2.0*std::asin(std::sqrt(std::clamp(p*p+std::cos(mid)*std::cos(lat)*q*q,0.0,1.0)));
-    };
-    return std::max(angle(lat0),angle(lat1));
+    return std::max(cornerAngle(lat0,mid,half_lon),cornerAngle(lat1,mid,half_lon));
 }
 } // namespace MapGlobeVisibility
 #endif

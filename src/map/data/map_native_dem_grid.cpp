@@ -8,12 +8,13 @@
 #include <QUrlQuery>
 
 #include <bit>
+#include <functional>
 #include <limits>
 
 std::optional<MapNativeDemGrid> decodeMapNativeDemGrid(
     const QByteArray &data, const QString &expected_dataset, QString *error_message)
 {
-    const auto fail = [&](const char *message) -> std::optional<MapNativeDemGrid> {
+    const std::function<std::optional<MapNativeDemGrid>(const char *)> fail = [&](const char *message) -> std::optional<MapNativeDemGrid> {
         if (error_message) *error_message = QString::fromLatin1(message);
         return std::nullopt;
     };
@@ -26,14 +27,14 @@ std::optional<MapNativeDemGrid> decodeMapNativeDemGrid(
     if (metadata_bytes == 0 || metadata_bytes > 4096 || metadata_bytes > data.size() - 4)
         return fail("Invalid native DEM metadata size");
     QJsonParseError json_error;
-    const auto document = QJsonDocument::fromJson(data.mid(4, metadata_bytes), &json_error);
+    const QJsonDocument document = QJsonDocument::fromJson(data.mid(4, metadata_bytes), &json_error);
     if (json_error.error != QJsonParseError::NoError || !document.isObject())
         return fail("Invalid native DEM metadata");
-    const auto metadata = document.object();
-    const auto real = [&](const char *key) {
+    const QJsonObject metadata = document.object();
+    const std::function<double(const char *)> real = [&](const char *key) {
         return metadata.value(QString::fromLatin1(key)).toDouble(std::numeric_limits<double>::quiet_NaN());
     };
-    const auto dimension = [&](const char *key) {
+    const std::function<int(const char *)> dimension = [&](const char *key) {
         const double n = real(key);
         return n >= 1 && n <= MapNativeDemGeometry::MaximumWindowSamplesPerAxis
             && std::floor(n) == n ? int(n) : 0;
@@ -45,7 +46,7 @@ std::optional<MapNativeDemGrid> decodeMapNativeDemGrid(
     if (metadata.value(QStringLiteral("horizontal_crs")).toString() != QStringLiteral("EPSG:4326")
         || metadata.value(QStringLiteral("nodata")).toString() != QStringLiteral("NaN"))
         return fail("Unsupported native DEM CRS or no-data encoding");
-    const auto datum = mapTerrainVerticalDatumFromId(metadata.value(QStringLiteral("vertical_datum")).toString());
+    const std::optional<MapTerrainVerticalDatum> datum = mapTerrainVerticalDatumFromId(metadata.value(QStringLiteral("vertical_datum")).toString());
     if (!datum) return fail("Invalid native DEM vertical datum");
     result.vertical_datum = *datum;
     result.geometry = {real("first_longitude_deg"), real("first_latitude_deg"),
@@ -55,13 +56,13 @@ std::optional<MapNativeDemGrid> decodeMapNativeDemGrid(
 
     const qsizetype start = 4 + qsizetype(metadata_bytes);
     static_assert(sizeof(float) == 4 && std::numeric_limits<float>::is_iec559);
-    const auto count = result.geometry.sampleCount();
+    const std::size_t count = result.geometry.sampleCount();
     if (data.size() - start != qsizetype(count * sizeof(float)))
         return fail("Invalid native DEM sample payload size");
     result.elevations_m.resize(count);
     for (std::size_t i = 0; i < count; ++i)
     {
-        const auto bits = qFromLittleEndian<quint32>(data.constData() + start + i * sizeof(float));
+        const std::uint32_t bits = qFromLittleEndian<quint32>(data.constData() + start + i * sizeof(float));
         const float elevation = std::bit_cast<float>(bits);
         if (std::isinf(elevation)) return fail("Invalid infinite native DEM elevation");
         result.elevations_m[i] = elevation;
@@ -78,7 +79,7 @@ QString mapNativeDemWindowKey(const QString &dataset, MapNativeDemWindowAddress 
 QString mapNativeDemWindowEndpoint(const QString &dataset, MapNativeDemWindowAddress address)
 {
     if (mapNativeDemWindowKey(dataset,address).isEmpty()) return {};
-    const auto bounds = mapNativeDemWindowBounds(address);
+    const MapNativeDemBounds bounds = mapNativeDemWindowBounds(address);
     QUrlQuery query;
     query.addQueryItem(QStringLiteral("dataset"),dataset);
     query.addQueryItem(QStringLiteral("west"),QString::number(bounds.west,'g',17));

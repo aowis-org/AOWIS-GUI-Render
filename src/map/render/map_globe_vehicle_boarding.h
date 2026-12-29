@@ -5,6 +5,7 @@
 
 #include <array>
 #include <cmath>
+#include <functional>
 
 namespace MapGlobeBoarding
 {
@@ -123,7 +124,7 @@ inline Camera blend(Camera a,Camera b,double t)
 template<std::size_t N,typename Value>
 double throughKeyframes(const std::array<double,N> &times,Value value,std::size_t right,double t)
 {
-    const auto tangent = [&](std::size_t i) {
+    const std::function<double(std::size_t)> tangent = [&](std::size_t i) {
         if (i == 0 || i+1 == N) return 0.0;
         const double h0 = times[i]-times[i-1];
         const double h1 = times[i+1]-times[i];
@@ -188,12 +189,13 @@ inline Vector climbEyeAt(Vector stagingEye,double seconds)
 {
     if (seconds <= 0.0) return stagingEye;
     if (seconds >= SeatSeconds) return DriverEye.eye;
-    const auto eyes = climbEyes(stagingEye);
+    const std::array<Vector, 9> eyes = climbEyes(stagingEye);
     for (std::size_t i=1;i<ClimbTimes.size();++i)
         if (seconds < ClimbTimes[i])
         {
             const double t = (seconds-ClimbTimes[i-1])/(ClimbTimes[i]-ClimbTimes[i-1]);
-            const auto curve = [&](auto value) { return throughKeyframes(ClimbTimes,value,i,t); };
+            using Coordinate = std::function<double(std::size_t)>;
+            const std::function<double(const Coordinate &)> curve = [&](const Coordinate &value) { return throughKeyframes(ClimbTimes,value,i,t); };
             return {curve([&](std::size_t k) { return eyes[k].x; }),
                     curve([&](std::size_t k) { return eyes[k].y; }),
                     curve([&](std::size_t k) { return eyes[k].z; })};
@@ -274,12 +276,13 @@ inline Vector rearClimbEyeAt(Vector stagingEye,double seconds)
 {
     if (seconds <= 0.0) return stagingEye;
     if (seconds >= RearSeatSeconds) return DriverEye.eye;
-    const auto eyes = rearClimbEyes(stagingEye);
+    const std::array<Vector, 12> eyes = rearClimbEyes(stagingEye);
     for (std::size_t i=1;i<RearClimbTimes.size();++i)
         if (seconds < RearClimbTimes[i])
         {
             const double t = (seconds-RearClimbTimes[i-1])/(RearClimbTimes[i]-RearClimbTimes[i-1]);
-            const auto curve = [&](auto value) { return throughKeyframes(RearClimbTimes,value,i,t); };
+            using Coordinate = std::function<double(std::size_t)>;
+            const std::function<double(const Coordinate &)> curve = [&](const Coordinate &value) { return throughKeyframes(RearClimbTimes,value,i,t); };
             return {curve([&](std::size_t k) { return eyes[k].x; }),
                     curve([&](std::size_t k) { return eyes[k].y; }),
                     curve([&](std::size_t k) { return eyes[k].z; })};

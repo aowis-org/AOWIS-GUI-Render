@@ -27,7 +27,7 @@ inline std::optional<MapNativeDemMosaic> mapNativeDemMosaic(
     std::span<const MapNativeDemWindowView> windows,MapNativeDemBounds bounds)
 {
     if(windows.empty() || !windows.front().geometry.valid()) return std::nullopt;
-    const auto &anchor=windows.front().geometry;
+    const MapNativeDemGeometry &anchor=windows.front().geometry;
     if(!std::isfinite(bounds.west)||!std::isfinite(bounds.east)
         ||!std::isfinite(bounds.south)||!std::isfinite(bounds.north)
         ||bounds.west>=bounds.east||bounds.south>=bounds.north) return std::nullopt;
@@ -37,7 +37,7 @@ inline std::optional<MapNativeDemMosaic> mapNativeDemMosaic(
     const double south=(anchor.first_latitude_deg-bounds.south)/anchor.step_lat_deg;
     // All participating windows are nearby bounded source tiles. Reject
     // extreme or invalid offsets before converting floating point to int.
-    const auto bounded=[](double n){return std::isfinite(n)&&std::abs(n)<=4096;};
+    bool (*const bounded)(double)=[](double n){return std::isfinite(n)&&std::abs(n)<=4096;};
     if(!bounded(west)||!bounded(east)||!bounded(north)||!bounded(south)) return std::nullopt;
     const int c0=int(std::floor(west)),c1=int(std::ceil(east));
     const int r0=int(std::floor(north)),r1=int(std::ceil(south));
@@ -49,9 +49,9 @@ inline std::optional<MapNativeDemMosaic> mapNativeDemMosaic(
     const int cols=merged.geometry.columns,rows=merged.geometry.rows;
     merged.elevations.assign(merged.geometry.sampleCount(),std::numeric_limits<float>::quiet_NaN());
     std::vector<std::uint8_t> present(merged.geometry.sampleCount(),0);
-    for(const auto &window:windows)
+    for(const MapNativeDemWindowView &window:windows)
     {
-        const auto &g=window.geometry;
+        const MapNativeDemGeometry &g=window.geometry;
         // Exact step identity is the Map server's native lattice contract.
         if(!g.valid()||g.step_lon_deg!=anchor.step_lon_deg||g.step_lat_deg!=anchor.step_lat_deg
             ||window.elevations.size()!=g.sampleCount()) return std::nullopt;
@@ -64,7 +64,7 @@ inline std::optional<MapNativeDemMosaic> mapNativeDemMosaic(
         for(int r=std::max(0,-oy);r<std::min(g.rows,rows-oy);++r)
             for(int c=std::max(0,-ox);c<std::min(g.columns,cols-ox);++c)
             {
-                const auto dst=std::size_t(r+oy)*cols+c+ox;
+                const std::size_t dst=std::size_t(r+oy)*cols+c+ox;
                 const float value=window.elevations[std::size_t(r)*g.columns+c];
                 if(std::isinf(value)) return std::nullopt;
                 if(present[dst])
