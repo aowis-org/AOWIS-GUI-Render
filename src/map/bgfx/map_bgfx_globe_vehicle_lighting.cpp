@@ -1,6 +1,7 @@
 #include "map/bgfx/map_bgfx_globe_vehicle_lighting.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 
 namespace
@@ -40,6 +41,11 @@ bool MapBgfxGlobeVehicleLighting::initialize(ProgramLoader load_program)
     this->shadow_matrix = bgfx::createUniform("u_vehicle_shadow_matrix", bgfx::UniformType::Mat4, MaxShadows);
     this->shadow_cell = bgfx::createUniform("u_vehicle_shadow_cell", bgfx::UniformType::Vec4, MaxShadows);
     this->shadow_sampler = bgfx::createUniform("s_vehicle_shadow", bgfx::UniformType::Sampler);
+    this->surface = bgfx::createUniform("u_vehicle_surface", bgfx::UniformType::Vec4);
+    this->detail_sampler = bgfx::createUniform("s_vehicle_detail", bgfx::UniformType::Sampler);
+    const std::array<std::uint8_t, 4> plain{128, 128, 255, 0};
+    this->no_detail = bgfx::createTexture2D(1, 1, false, 1, bgfx::TextureFormat::RGBA8, 0,
+                                            bgfx::copy(plain.data(), std::uint32_t(plain.size())));
     // A comparing sampler must never see an ordinary or missing texture.
     this->no_shadow = bgfx::createTexture2D(1, 1, false, 1, bgfx::TextureFormat::D16,
                                             BGFX_TEXTURE_RT | kShadowFlags);
@@ -57,12 +63,16 @@ bool MapBgfxGlobeVehicleLighting::ready() const
         && bgfx::isValid(this->sun) && bgfx::isValid(this->up) && bgfx::isValid(this->eye)
         && bgfx::isValid(this->material) && bgfx::isValid(this->emission)
         && bgfx::isValid(this->shadow_matrix) && bgfx::isValid(this->shadow_cell)
-        && bgfx::isValid(this->shadow_sampler) && bgfx::isValid(this->no_shadow);
+        && bgfx::isValid(this->shadow_sampler) && bgfx::isValid(this->no_shadow)
+        && bgfx::isValid(this->surface) && bgfx::isValid(this->detail_sampler) && bgfx::isValid(this->no_detail);
 }
 
 void MapBgfxGlobeVehicleLighting::release()
 {
+    destroyHandle(&this->no_detail);
     destroyHandle(&this->no_shadow);
+    destroyHandle(&this->detail_sampler);
+    destroyHandle(&this->surface);
     destroyHandle(&this->shadow_sampler);
     destroyHandle(&this->shadow_cell);
     destroyHandle(&this->shadow_matrix);
@@ -76,7 +86,8 @@ void MapBgfxGlobeVehicleLighting::release()
     destroyHandle(&this->program);
 }
 
-void MapBgfxGlobeVehicleLighting::bind(const Scene &scene, const Material &surface, const QMatrix4x4 &part) const
+void MapBgfxGlobeVehicleLighting::bind(const Scene &scene, const Material &surface, const QMatrix4x4 &part,
+                                       bgfx::TextureHandle detail) const
 {
     const int shadows = bgfx::isValid(scene.shadow_depth) ? std::clamp(scene.shadow_count, 0, MaxShadows) : 0;
     const QMatrix4x4 normals = part.inverted().transposed();
@@ -92,6 +103,10 @@ void MapBgfxGlobeVehicleLighting::bind(const Scene &scene, const Material &surfa
     bgfx::setUniform(this->eye, eye_value);
     bgfx::setUniform(this->material, material_value);
     bgfx::setUniform(this->emission, emission_value);
+    const bool detailed = surface.detailed && bgfx::isValid(detail);
+    const float surface_value[4] = {detailed ? 1.0f : 0.0f, surface.alpha_cutoff, 0.0f, 0.0f};
+    bgfx::setUniform(this->surface, surface_value);
+    bgfx::setTexture(2, this->detail_sampler, detailed ? detail : this->no_detail);
     std::array<float, 16 * MaxShadows> matrices{};
     for (int i = 0; i < shadows; ++i)
         std::copy_n(scene.shadow_matrices[std::size_t(i)].constData(), 16, matrices.data() + 16 * i);

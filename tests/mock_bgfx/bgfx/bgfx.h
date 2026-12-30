@@ -22,6 +22,7 @@
 #define BGFX_SAMPLER_U_CLAMP (std::uint64_t(1) << 22)
 #define BGFX_SAMPLER_V_CLAMP (std::uint64_t(1) << 23)
 #define BGFX_SAMPLER_COMPARE_LEQUAL (std::uint64_t(1) << 27)
+#define BGFX_SAMPLER_MIN_ANISOTROPIC (std::uint64_t(1) << 28)
 #define BGFX_SAMPLER_MIN_POINT (std::uint64_t(1) << 20)
 #define BGFX_SAMPLER_MAG_POINT (std::uint64_t(1) << 21)
 #define BGFX_STATE_WRITE_RGB (std::uint64_t(1) << 0)

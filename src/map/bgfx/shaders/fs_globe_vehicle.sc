@@ -9,12 +9,14 @@ $input v_normal, v_texcoord0, v_position, v_rest
 // curve leaves ordinary colours alone (Khronos PBR Neutral).
 SAMPLER2D(s_net_albedo, 0);
 SAMPLER2DSHADOW(s_vehicle_shadow, 1);
+SAMPLER2D(s_vehicle_detail, 2); // relief x and y, roughness, share of skin
 
 uniform vec4 u_vehicle_sun;      // xyz: towards the sun, w: number of shadow maps (0..3)
 uniform vec4 u_vehicle_up;       // xyz: up, w: size of a shadow texel [m]
 uniform vec4 u_vehicle_eye;      // xyz: camera position
 uniform vec4 u_vehicle_material; // metallic, roughness, clear coat, 1: baked openness and dust in the UVs
 uniform vec4 u_vehicle_emission; // rgb
+uniform vec4 u_vehicle_surface;  // 1: has a detail texture, alpha below which nothing is drawn
 uniform mat4 u_vehicle_shadow_matrix[3]; // model metres to atlas UV and depth
 uniform vec4 u_vehicle_shadow_cell[3];   // smallest and largest UV of the caster's cell
 
@@ -110,6 +112,25 @@ float shadowMap(mat4 to_atlas, vec4 cell, vec3 position)
     return lit / 9.0;
 }
 
+// Relief from a tangent-space normal map. The directions in which the texture
+// coordinates grow come from screen derivatives, so meshes carry no tangents.
+vec3 relief(vec3 normal, vec2 slope, vec3 position, vec2 uv)
+{
+    vec3 across = dFdx(position);
+    vec3 down = dFdy(position);
+    vec2 uv_across = dFdx(uv);
+    vec2 uv_down = dFdy(uv);
+    vec3 a = cross(down, normal);
+    vec3 b = cross(normal, across);
+    float side = dot(across, a) < 0.0 ? -1.0 : 1.0;
+    vec3 along_u = (a * uv_across.x + b * uv_down.x) * side;
+    vec3 along_v = (a * uv_across.y + b * uv_down.y) * side;
+    float scale = inversesqrt(max(max(dot(along_u, along_u), dot(along_v, along_v)), 1e-20));
+    float straight = sqrt(clamp(1.0 - dot(slope, slope), 0.04, 1.0));
+    // The y of the map points up the picture, v down.
+    return normalize((along_u * slope.x - along_v * slope.y) * scale + normal * straight);
+}
+
 void main()
 {
     vec4 albedo = texture2D(s_net_albedo, v_texcoord0);
@@ -121,8 +142,15 @@ void main()
     normal *= dot(normal, facet) < 0.0 ? -1.0 : 1.0;
     vec3 turn_x = dFdx(v_normal);
     vec3 turn_y = dFdy(v_normal);
-    if (albedo.a <= 0.01)
+    vec4 detail = texture2D(s_vehicle_detail, v_texcoord0);
+    if (albedo.a <= max(0.01, u_vehicle_surface.y))
         discard;
+    if (u_vehicle_surface.y > 0.0)
+        albedo.a = 1.0;
+    float photo = u_vehicle_surface.x;
+    float skin = photo * detail.a;
+    if (photo > 0.5)
+        normal = relief(normal, detail.xy * 2.0 - 256.0 / 255.0, v_position, v_texcoord0);
 
     float baked = u_vehicle_material.w;
     float openness = mix(1.0, clamp(v_texcoord0.x * 1.04, 0.0, 1.0), baked);
@@ -130,7 +158,8 @@ void main()
     float metallic = u_vehicle_material.x * (1.0 - 0.6 * dust);
     // Never quite even, wherever hands, weather and dust have been.
     float wear = noise(v_rest * 23.0) * 0.6 + noise(v_rest * 91.0) * 0.4 - 0.5;
-    float roughness = u_vehicle_material.y;
+    float roughness = u_vehicle_material.y * mix(1.0, detail.z, photo);
+    wear *= 1.0 - photo;
     roughness = clamp(roughness + 0.30 * dust * (1.0 - roughness) + 0.16 * wear, 0.06, 1.0);
     // Tightly curved edges spread the highlight instead of flickering.
     float curved = min(0.5 * (dot(turn_x, turn_x) + dot(turn_y, turn_y)), 0.18);
@@ -138,16 +167,17 @@ void main()
 
     vec3 base = toLinear(albedo.rgb);
     vec3 diffuse_color = base * (1.0 - metallic);
-    vec3 f0 = mix(vec3_splat(0.04), base, metallic);
+    vec3 f0 = mix(vec3_splat(mix(0.04, 0.028, skin)), base, metallic);
     vec3 sun = u_vehicle_sun.xyz;
     vec3 half_vector = normalize(sun + view);
     float n_dot_v = max(abs(dot(normal, view)), 0.02);
-    float n_dot_l = max(dot(normal, sun), 0.0);
+    float facing = dot(normal, sun);
+    float n_dot_l = max(facing, 0.0);
     float n_dot_h = max(dot(normal, half_vector), 0.0);
     float v_dot_h = max(dot(view, half_vector), 0.0);
 
     float lit = 1.0;
-    if (n_dot_l > 0.0)
+    if (facing > -0.4 * skin)
     {
         // Step off the surface so it does not shade itself.
         vec3 receiver = v_position + normal * (2.2 * u_vehicle_up.w * (1.4 - n_dot_l)) + sun * (0.8 * u_vehicle_up.w);
@@ -164,6 +194,14 @@ void main()
     vec3 fresnel = f0 + (vec3_splat(1.0) - f0) * pow(1.0 - v_dot_h, 5.0);
     float highlight = PI * ggx(n_dot_h, n_dot_v, n_dot_l, max(roughness, 0.10));
     vec3 diffuse = diffuse_color * (vec3_splat(1.0) - fresnel) * sunlight;
+    if (skin > 0.0)
+    {
+        // Light travels a little below the skin, red the furthest: it reaches
+        // around into the shade instead of ending at a hard line.
+        vec3 reach = vec3(0.34, 0.13, 0.07);
+        vec3 soft_light = clamp((vec3_splat(facing) + reach) / ((1.0 + reach) * (1.0 + reach)), 0.0, 1.0);
+        diffuse = mix(diffuse, diffuse_color * (vec3_splat(1.0) - fresnel) * vec3(2.70, 2.48, 2.12) * soft_light * lit, skin);
+    }
     vec3 specular = fresnel * highlight * sunlight;
 
     // Sky and ground: diffuse light and reflection (Karis' approximation).

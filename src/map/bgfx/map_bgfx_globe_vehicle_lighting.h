@@ -37,6 +37,9 @@ public:
         float coat = 0.0f;
         bool baked = false; // openness and dust in the texture coordinates
         QVector3D emission;
+        // Relief (x, y), roughness and share of skin in the detail texture.
+        bool detailed = false;
+        float alpha_cutoff = 0.0f; // of cut-out leaves and hair, 0 without
     };
 
     MapBgfxGlobeVehicleLighting() = default;
@@ -49,7 +52,8 @@ public:
     bool ready() const;
     bgfx::ProgramHandle programHandle() const { return this->program; }
     // Everything but the clip matrix and the colour texture, for one draw.
-    void bind(const Scene &scene, const Material &material, const QMatrix4x4 &part) const;
+    void bind(const Scene &scene, const Material &material, const QMatrix4x4 &part,
+              bgfx::TextureHandle detail = BGFX_INVALID_HANDLE) const;
 
 private:
     bgfx::ProgramHandle program = BGFX_INVALID_HANDLE;
@@ -63,7 +67,10 @@ private:
     bgfx::UniformHandle shadow_matrix = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle shadow_cell = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle shadow_sampler = BGFX_INVALID_HANDLE;
+    bgfx::UniformHandle surface = BGFX_INVALID_HANDLE;
+    bgfx::UniformHandle detail_sampler = BGFX_INVALID_HANDLE;
     bgfx::TextureHandle no_shadow = BGFX_INVALID_HANDLE;
+    bgfx::TextureHandle no_detail = BGFX_INVALID_HANDLE;
 };
 
 #endif // MAP_BGFX_GLOBE_VEHICLE_LIGHTING_H

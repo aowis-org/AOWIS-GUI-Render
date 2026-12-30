@@ -70,8 +70,8 @@ int main()
     check(near(animator.headingDeg(), 0.0, 0.5), "turns to where he walks");
     // One stride further the pose repeats: the feet do not slide.
     const double phase = animator.phase();
-    for (int i = 0; i < 70; ++i)
-        animator.advance(0.01, 0.0, MapGlobeCharacterAnimator::WalkStrideM / 70, false);
+    for (int i = 0; i < 90; ++i)
+        animator.advance(0.01, 0.0, MapGlobeCharacterAnimator::WalkStrideM / 90, false);
     check(near(std::remainder(animator.phase() - phase, 1.0), 0.0, 0.01), "one stride, one loop");
     walk(animator, 1.0, RunSpeedMps, 0.0);
     check(near(height(animator, asset), 2.0, 0.01) && near(animator.headingDeg(), 90.0, 0.5), "runs at running speed");

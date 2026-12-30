@@ -55,6 +55,7 @@ private:
         bgfx::IndexBufferHandle indices = BGFX_INVALID_HANDLE;
         std::vector<SkinVertex> skin;
         bgfx::TextureHandle texture = BGFX_INVALID_HANDLE;
+        bgfx::TextureHandle detail = BGFX_INVALID_HANDLE;
         MapBgfxGlobeVehicleLighting::Material material;
         bool blend = false;
         int wheel = -1;

@@ -4,6 +4,7 @@
 #include <array>
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <limits>
 
 namespace {
@@ -39,6 +40,63 @@ QImage materialImage(const MapGlobeVehicleAsset &asset, const MapGlobeVehicleMat
     }
     return image;
 }
+// Relief, roughness and skin of a photo-textured material in one RGBA image
+// (see fs_globe_vehicle.sc); null if it has neither.
+QImage detailImage(const MapGlobeVehicleAsset &asset, const MapGlobeVehicleMaterial &material)
+{
+    const std::function<QImage(int)> source = [&](int index) {
+        return index >= 0 && index < asset.images.size()
+            ? asset.images[index].convertToFormat(QImage::Format_RGBA8888) : QImage();
+    };
+    const QImage normal = source(material.normalImage);
+    QImage rough = source(material.roughnessImage);
+    if (normal.isNull() && rough.isNull()) return {};
+    QImage result(normal.isNull() ? rough.size() : normal.size(),QImage::Format_RGBA8888);
+    if (!rough.isNull() && rough.size() != result.size())
+        rough = rough.scaled(result.size(),Qt::IgnoreAspectRatio,Qt::SmoothTransformation).convertToFormat(QImage::Format_RGBA8888);
+    for (int y=0; y<result.height(); ++y) {
+        const uchar *const relief = normal.isNull() ? nullptr : normal.constScanLine(y);
+        const uchar *const surface = rough.isNull() ? nullptr : rough.constScanLine(y);
+        uchar *const row = result.scanLine(y);
+        for (int x=0; x<result.width(); ++x) {
+            row[4*x] = relief ? relief[4*x] : 128;
+            row[4*x+1] = relief ? relief[4*x+1] : 128;
+            row[4*x+2] = surface ? surface[4*x+1] : 255;
+            row[4*x+3] = surface && material.skinInRoughnessAlpha ? surface[4*x+3] : 0;
+        }
+    }
+    return result;
+}
+// The image and, below photos, every smaller size of it: without them fine
+// patterns flicker as soon as the figure is a few metres away.
+bgfx::TextureHandle createTexture(const QImage &image, bool smaller)
+{
+    std::vector<uchar> pixels(image.constBits(),image.constBits()+image.sizeInBytes());
+    std::size_t from = 0;
+    int width = image.width(), height = image.height();
+    while (smaller && (width > 1 || height > 1)) {
+        const int half_width = std::max(1,width/2), half_height = std::max(1,height/2);
+        const std::size_t to = pixels.size();
+        pixels.resize(to+std::size_t(half_width)*std::size_t(half_height)*4);
+        for (int y=0; y<half_height; ++y)
+            for (int x=0; x<half_width; ++x) {
+                std::array<unsigned,4> sum{};
+                for (int tap=0; tap<4; ++tap) {
+                    const int tx = std::min(2*x+(tap&1),width-1), ty = std::min(2*y+(tap>>1),height-1);
+                    const uchar *const p = &pixels[from+4*(std::size_t(ty)*std::size_t(width)+std::size_t(tx))];
+                    for (std::size_t c=0; c<4; ++c) sum[c] += p[c];
+                }
+                uchar *const out = &pixels[to+4*(std::size_t(y)*std::size_t(half_width)+std::size_t(x))];
+                for (std::size_t c=0; c<4; ++c) out[c] = uchar((sum[c]+2)/4);
+            }
+        from = to;
+        width = half_width;
+        height = half_height;
+    }
+    return bgfx::createTexture2D(static_cast<uint16_t>(image.width()),static_cast<uint16_t>(image.height()),smaller,1,
+        bgfx::TextureFormat::RGBA8,smaller ? BGFX_SAMPLER_MIN_ANISOTROPIC : 0,
+        bgfx::copy(pixels.data(),static_cast<uint32_t>(pixels.size())));
+}
 }
 MapBgfxGlobeVehicleGpu::~MapBgfxGlobeVehicleGpu() { clear(); }
 void MapBgfxGlobeVehicleGpu::clear()
@@ -48,6 +106,7 @@ void MapBgfxGlobeVehicleGpu::clear()
         if (bgfx::isValid(batch.skinned_vertices)) bgfx::destroy(batch.skinned_vertices);
         if (bgfx::isValid(batch.indices)) bgfx::destroy(batch.indices);
         if (bgfx::isValid(batch.texture)) bgfx::destroy(batch.texture);
+        if (bgfx::isValid(batch.detail)) bgfx::destroy(batch.detail);
     }
     this->batches.clear();
     this->wheel_rig.reset();
@@ -140,7 +199,14 @@ bool MapBgfxGlobeVehicleGpu::upload(const MapGlobeVehicleAsset &asset, bool arti
                     static_cast<uint32_t>(primitive.indices.size()*sizeof(quint32))),BGFX_BUFFER_INDEX32);
             }
             else batch.vertices = bgfx::createVertexBuffer(vertexMemory,layout);
-            batch.texture = bgfx::createTexture2D(static_cast<uint16_t>(image.width()),static_cast<uint16_t>(image.height()),false,1,bgfx::TextureFormat::RGBA8,0,bgfx::copy(image.constBits(),static_cast<uint32_t>(image.sizeInBytes())));
+            batch.texture = createTexture(image,image.width() > 64 || image.height() > 32);
+            const QImage detail = detailImage(asset,material);
+            if (!detail.isNull() && detail.width() <= 65535 && detail.height() <= 65535) {
+                batch.detail = createTexture(detail,true);
+                batch.material.detailed = bgfx::isValid(batch.detail);
+            }
+            if (material.alphaMode == QStringLiteral("MASK"))
+                batch.material.alpha_cutoff = 0.5f; // the texture is already cut
             if (!(skinned ? bgfx::isValid(batch.skinned_vertices) && bgfx::isValid(batch.indices) : bgfx::isValid(batch.vertices))
                 || !bgfx::isValid(batch.texture)) { clear(); return false; }
         }
@@ -292,7 +358,7 @@ unsigned MapBgfxGlobeVehicleGpu::draw(bgfx::ViewId view, bgfx::ProgramHandle pro
                     ? entrancePart[std::size_t(batch.entrance_part)]
                     : articulatedWheel ? wheelPart[std::size_t(batch.wheel)]
                     : articulatedSuspension ? suspensionPart[std::size_t(batch.suspension)]
-                    : articulatedSteering ? steeringDelta : QMatrix4x4());
+                    : articulatedSteering ? steeringDelta : QMatrix4x4(), batch.detail);
             else if (bgfx::isValid(modelLight))
             {
                 const QVector3D direction = articulatedEntrance

@@ -8,6 +8,7 @@
 #include <QtEndian>
 #include <cstring>
 #include <functional>
+#include <initializer_list>
 #include <cmath>
 #include <limits>
 #include <utility>
@@ -74,8 +75,18 @@ bool mapGlobeLoadVehicleAsset(const QString &path, MapGlobeVehicleAsset &asset, 
         MapGlobeVehicleMaterial material;
         const QJsonArray c=p.value("baseColorFactor").toArray();
         if (c.size()==4) material.baseColor=QVector4D(c.at(0).toDouble(),c.at(1).toDouble(),c.at(2).toDouble(),c.at(3).toDouble());
-        const int t=p.value("baseColorTexture").toObject().value("index").toInt(-1);
-        if (t>=0) { if(t>=textures.size()) return fail(QStringLiteral("Invalid texture index")); material.baseColorImage=textures.at(t).toObject().value("source").toInt(-1); if(material.baseColorImage<0 || material.baseColorImage>=result.images.size()) return fail(QStringLiteral("Invalid image index")); }
+        for (const std::pair<QJsonValue, int *> &use : std::initializer_list<std::pair<QJsonValue, int *>>{
+                 {p.value("baseColorTexture"), &material.baseColorImage},
+                 {p.value("metallicRoughnessTexture"), &material.roughnessImage},
+                 {m.value("normalTexture"), &material.normalImage}}) {
+            const int t=use.first.toObject().value("index").toInt(-1);
+            if (t<0) continue;
+            if (t>=textures.size()) return fail(QStringLiteral("Invalid texture index"));
+            *use.second=textures.at(t).toObject().value("source").toInt(-1);
+            if (*use.second<0 || *use.second>=result.images.size()) return fail(QStringLiteral("Invalid image index"));
+        }
+        material.skinInRoughnessAlpha=material.roughnessImage>=0
+            && m.value("extras").toObject().value("skinInRoughnessAlpha").toBool();
         material.alphaMode=m.value("alphaMode").toString(QStringLiteral("OPAQUE")); material.alphaCutoff=m.value("alphaCutoff").toDouble(0.5); material.doubleSided=m.value("doubleSided").toBool();
         material.metallic=std::clamp(float(p.value("metallicFactor").toDouble(1.0)),0.0f,1.0f);
         material.roughness=std::clamp(float(p.value("roughnessFactor").toDouble(1.0)),0.0f,1.0f);

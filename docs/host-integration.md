@@ -236,7 +236,10 @@ rejected input is not queued for a later body.
 physically: the map's sun with a GGX highlight, light and reflections of sky and
 ground, clear coat on paint and reflecting glass, then tone mapping that leaves
 ordinary colours alone. It reads metallicFactor, roughnessFactor and
-emissiveFactor from the GLB; metal and roughness textures are not used. A base
+emissiveFactor from the GLB. Photo-textured materials may add a normalTexture and a
+metallicRoughnessTexture (only its green channel, roughness, is used); with
+`"extras": {"skinInRoughnessAlpha": true}` the alpha of the latter is the share of
+living skin, which light penetrates a little. No tangents are needed. A base
 colour texture of at most 64 x 32 pixels counts as our own colour ramp, whose
 coordinates carry baked openness (u) and dust (v). Metallic factors above 0 and
 below 0.5 mean painted metal and get the clear coat.
@@ -261,7 +264,8 @@ meshes with JOINTS_0 (unsigned byte) and WEIGHTS_0 (float) and the looping,
 in-place clips `idle`, `walk`, `run` and `air` with LINEAR or STEP keys. Phase 0
 of `walk` and `run` is the landing right heel. Their strides are
 `WalkStrideM` and `RunStrideM` in `map_globe_character.h`; that class blends
-the clips by the distance actually covered. Without the file the camera still
+the clips by the distance actually covered. The GUI's figure is derived from the
+Microsoft Rocketbox Avatar Library (MIT) and carries its licence text. Without the file the camera still
 follows, but shows nobody.
 
 ### SHERP articulated entrances and boarding

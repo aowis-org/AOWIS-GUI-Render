@@ -441,5 +441,55 @@ int main(int argc, char **argv)
         gpu.clear();
         expect(bgfx::mock::destroyed_vertex_buffers == 1 && bgfx::mock::destroyed_static_index_buffers == 1,"skinned buffers released");
     }
+    bgfx::mock::reset();
+    {
+        // A photo-textured figure: colour and detail (relief, roughness, skin)
+        // with all smaller sizes, the detail on its own stage.
+        MapGlobeVehicleAsset photo;
+        MapGlobeVehiclePrimitive triangle;
+        triangle.vertices = {{{0,1,0},{0,1,0},{}},{{1,0,0},{0,1,0},{}},{{0,0,2},{0,0,1},{}}};
+        triangle.indices = {0,1,2};
+        triangle.material = 0;
+        QImage colour(128,64,QImage::Format_RGBA8888), relief(16,16,QImage::Format_RGBA8888), rough(8,8,QImage::Format_RGBA8888);
+        colour.fill(Qt::red);
+        relief.fill(QColor(128,128,255));
+        rough.fill(QColor(0,90,0,200));
+        photo.images = {colour,relief,rough};
+        MapGlobeVehicleMaterial material;
+        material.baseColorImage = 0;
+        material.normalImage = 1;
+        material.roughnessImage = 2;
+        material.skinInRoughnessAlpha = true;
+        photo.materials = {material};
+        photo.meshes = {{triangle}};
+        MapGlobeVehicleNode node;
+        node.mesh = 0;
+        photo.nodes = {node};
+        MapBgfxGlobeVehicleGpu gpu;
+        expect(gpu.upload(photo,false),"photo upload");
+        // 128x64 down to 1x1 and 16x16 down to 1x1, four bytes each.
+        const unsigned expected = 4*(128*64+64*32+32*16+16*8+8*4+4*2+2*1+1) + 4*(256+64+16+4+1);
+        expect(bgfx::mock::created_textures == 2 && bgfx::mock::texture_mips == 2
+            && bgfx::mock::created_texture_bytes == expected,"complete mip chains");
+        MapBgfxGlobeVehicleLighting lighting;
+        expect(lighting.initialize(&loadLightingProgram),"lighting for photos");
+        for (int pass = 0; pass < 2; ++pass) {
+            bgfx::mock::texture_bindings.clear();
+            gpu.draw(0,{1},{2},{3},QMatrix4x4{},nullptr,{4},QVector3D(0,0,1),BGFX_INVALID_HANDLE,{},&lighting,{});
+            std::uint16_t albedo = 0xffff, detail = 0xffff;
+            for (const bgfx::mock::TextureBinding &binding : bgfx::mock::texture_bindings) {
+                if (binding.stage == 0) albedo = binding.texture;
+                if (binding.stage == 2) detail = binding.texture;
+            }
+            // Without own detail a neutral texture is bound instead.
+            expect(detail != 0xffff && (pass == 0) == (detail == albedo+1),"detail texture bound");
+            if (pass > 0) break;
+            photo.materials[0].normalImage = photo.materials[0].roughnessImage = -1;
+            expect(gpu.upload(photo,false),"plain upload");
+        }
+        gpu.clear();
+        lighting.release();
+        expect(bgfx::mock::created_textures == bgfx::mock::destroyed_textures,"photo textures released");
+    }
     return failures == 0 ? 0 : 1;
 }

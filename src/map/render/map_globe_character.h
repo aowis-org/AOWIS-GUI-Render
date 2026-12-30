@@ -12,8 +12,8 @@ class MapGlobeCharacterAnimator
 {
 public:
     // Ground covered by one loop (two steps) of the clips; the same as in the
-    // GUI's tools/character-models/generate_explorer.py, or the feet slide.
-    static constexpr double WalkStrideM = 1.54;
+    // GUI's tools/character-models/build_explorer.py, or the feet slide.
+    static constexpr double WalkStrideM = 1.80;
     static constexpr double RunStrideM = 3.50;
 
     // Standing still, looking this way.

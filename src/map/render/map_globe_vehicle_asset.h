@@ -38,6 +38,12 @@ struct MapGlobeVehicleMaterial {
     float metallic = 1.0f;
     float roughness = 1.0f;
     QVector3D emission;
+    // Photo-textured materials only, -1 without: tangent-space relief, and
+    // roughness (green) as a factor of the one above.
+    int normalImage = -1;
+    int roughnessImage = -1;
+    // The alpha of the roughness image is the share of living skin.
+    bool skinInRoughnessAlpha = false;
 };
 struct MapGlobeVehicleNode {
     QString name;
