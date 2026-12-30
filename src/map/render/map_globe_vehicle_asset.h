@@ -54,6 +54,9 @@ struct MapGlobeVehicleMaterial {
     // Strands of hair along v of the texture. Its roughness image holds how
     // each strand differs (green) and how open it lies (alpha).
     bool hair = false;
+    // An eyeball: radius of the iris around the middle of the texture, 0 for
+    // everything else, -1 for the shade that the lids throw on it.
+    float eye = 0.0f;
 };
 struct MapGlobeVehicleNode {
     QString name;

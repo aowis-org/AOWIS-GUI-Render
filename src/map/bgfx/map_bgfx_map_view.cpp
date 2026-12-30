@@ -1014,6 +1014,7 @@ void MapBgfxMapView::PlayerFigure::clear()
 {
     this->gpu.clear();
     this->cloth.clear();
+    this->face.clear();
     this->asset = {};
     this->upload_attempted = false;
     this->ready = false;
@@ -1176,6 +1177,7 @@ bool MapBgfxMapView::preparePlayerFigure(PlayerFigure &figure, const QByteArray 
         return false;
     }
     figure.cloth.build(figure.asset);
+    figure.face.bind(figure.asset, 0);
     // Arms and legs reach out of the rest pose, a jump lifts the feet.
     figure.bounds = *rest;
     figure.bounds.minimum.x -= 0.3;
@@ -1204,6 +1206,7 @@ bool MapBgfxMapView::loadPlayerFigure(PlayerFigure &figure)
             figure.low_bounds = this->player_figure.low_bounds;
             figure.animator.useStridesOf(figure.asset);
             figure.cloth.build(figure.asset);
+            figure.face.bind(figure.asset, ++this->faces_bound);
             figure.ready = figure.gpu.uploadLike(this->player_figure.gpu);
         }
         return figure.ready;
@@ -1225,6 +1228,18 @@ bool MapBgfxMapView::loadPlayerFigure(PlayerFigure &figure)
         }
     }
     return figure.ready;
+}
+
+namespace
+{
+// The camera in the axes of a figure's model: right, up, forwards.
+QVector3D cameraInModel(const GeoWgs84Ellipsoid::EcefPositionD &camera, const GeoWgs84Ellipsoid::EcefPositionD &origin,
+                        const QMatrix4x4 &basis)
+{
+    const QVector3D away(float(camera.x - origin.x), float(camera.y - origin.y), float(camera.z - origin.z));
+    return {QVector3D::dotProduct(away, basis.column(0).toVector3D()), QVector3D::dotProduct(away, basis.column(2).toVector3D()),
+            QVector3D::dotProduct(away, basis.column(1).toVector3D())};
+}
 }
 
 void MapBgfxMapView::showPlayerFigure(PlayerFigure &figure, const std::vector<QMatrix4x4> &matrices)
@@ -1263,7 +1278,7 @@ void MapBgfxMapView::appendSeatedFigure(PlayerFigure &figure, const MapGlobeSeat
 {
     if (!loadPlayerFigure(figure))
         return;
-    const std::vector<QMatrix4x4> matrices = mapGlobeSeatedPose(figure.asset, seat, float(figure.bounds.maximum.y));
+    std::vector<QMatrix4x4> matrices = mapGlobeSeatedPose(figure.asset, seat, float(figure.bounds.maximum.y));
     if (matrices.empty())
         return;
     const QVector3D forward = pose.basis.column(1).toVector3D();
@@ -1296,6 +1311,10 @@ void MapBgfxMapView::appendSeatedFigure(PlayerFigure &figure, const MapGlobeSeat
         figure.cloth.restart();
         figure.cloth_seconds = figure.rest_seconds = 0.0;
     }
+    std::optional<QVector3D> camera;
+    if (this->map_model->globeEyePose())
+        camera = cameraInModel(this->map_model->globeEyePose()->eye, pose.origin, pose.basis);
+    figure.face.advance(figure.cloth_seconds, matrices, camera, 0.0);
     const double east = std::sin(heading) * moving.y() + std::cos(heading) * moving.x();
     const double north = std::cos(heading) * moving.y() - std::sin(heading) * moving.x();
     figure.cloth.advance(figure.cloth_seconds, matrices, heading * 180.0 / std::numbers::pi, east, north, moving.z(), false);
@@ -1319,12 +1338,13 @@ void MapBgfxMapView::appendFiguresOnFoot(std::vector<MapBgfxGlobeVehicleDrawPose
     {
         PlayerFigure *figure;
         std::vector<QMatrix4x4> matrices;
+        QVector3D camera;
     };
     std::vector<Step> steps;
     const std::function<void(PlayerFigure &)> add = [&](PlayerFigure &figure)
     {
         if (figure.visible && figure.feet && loadPlayerFigure(figure))
-            steps.push_back({&figure, {}});
+            steps.push_back({&figure, {}, cameraInModel(eye->eye, *figure.feet, figureBasis(figure))});
     };
     add(this->player_figure);
     for (const std::unique_ptr<CompanionFigure> &companion : this->companion_figures)
@@ -1335,6 +1355,7 @@ void MapBgfxMapView::appendFiguresOnFoot(std::vector<MapBgfxGlobeVehicleDrawPose
         figure.cloth.sit(false);
         figure.cloth.lie(figure.animator.posture().low());
         step.matrices = figure.animator.skinMatrices(figure.asset);
+        figure.face.advance(figure.cloth_seconds, step.matrices, step.camera, figure.animator.runShare());
         figure.cloth.advance(figure.cloth_seconds, step.matrices, figure.animator.headingDeg(), figure.animator.eastMps(),
                              figure.animator.northMps(), figure.up_mps, figure.airborne,
                              std::max(figure.animator.crouchShare(), figure.animator.posture().low()));
@@ -1355,14 +1376,12 @@ void MapBgfxMapView::appendFiguresOnFoot(std::vector<MapBgfxGlobeVehicleDrawPose
         appendPlayerFigure(*step.figure, step.matrices, poses);
 }
 
-void MapBgfxMapView::appendPlayerFigure(PlayerFigure &figure, const std::vector<QMatrix4x4> &matrices,
-                                        std::vector<MapBgfxGlobeVehicleDrawPose> &poses)
+QMatrix4x4 MapBgfxMapView::figureBasis(const PlayerFigure &figure) const
 {
-    showPlayerFigure(figure, matrices);
     double longitude = 0.0;
     double latitude = 0.0;
-    if (!GeoWgs84Ellipsoid::ecefToGeodetic(*figure.feet, &longitude, &latitude))
-        return;
+    if (!figure.feet || !GeoWgs84Ellipsoid::ecefToGeodetic(*figure.feet, &longitude, &latitude))
+        return {};
     const GeoWgs84Ellipsoid::LocalFrame frame = GeoWgs84Ellipsoid::localFrameAtGeodetic(longitude, latitude, 0.0);
     QMatrix4x4 basis;
     basis.setColumn(0, QVector4D(frame.east, 0.0f));
@@ -1382,9 +1401,23 @@ void MapBgfxMapView::appendPlayerFigure(PlayerFigure &figure, const std::vector<
             basis = tilt * basis;
         }
     }
+    return basis;
+}
+
+void MapBgfxMapView::appendPlayerFigure(PlayerFigure &figure, const std::vector<QMatrix4x4> &matrices,
+                                        std::vector<MapBgfxGlobeVehicleDrawPose> &poses)
+{
+    showPlayerFigure(figure, matrices);
+    double longitude = 0.0;
+    double latitude = 0.0;
+    if (!GeoWgs84Ellipsoid::ecefToGeodetic(*figure.feet, &longitude, &latitude))
+        return;
+    const GeoWgs84Ellipsoid::LocalFrame frame = GeoWgs84Ellipsoid::localFrameAtGeodetic(longitude, latitude, 0.0);
+    const QMatrix4x4 basis = figureBasis(figure);
     const QVector3D enu = mapBgfxHillshadeLightEnu();
     const QVector3D light = frame.east * enu.x() + frame.north * enu.y() + frame.up * enu.z();
-    poses.push_back({*figure.feet, basis, light, frame.up, nullptr, {}, &figure.gpu, low > 0.0 ? &figure.low_bounds : &figure.bounds});
+    poses.push_back({*figure.feet, basis, light, frame.up, nullptr, {}, &figure.gpu,
+                     figure.animator.posture().low() > 0.0 ? &figure.low_bounds : &figure.bounds});
 }
 
 bool MapBgfxMapView::cachedTerrainElevationAtCoordinate(const CoordinateWGS84 &coordinate,

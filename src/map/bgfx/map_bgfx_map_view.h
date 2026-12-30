@@ -31,6 +31,7 @@
 #include "map/render/map_globe_terrain_navigation.h"
 #include "map/render/map_globe_terrain_physics.h"
 #include "map/render/map_globe_character_cloth.h"
+#include "map/render/map_globe_character_face.h"
 #include "map/render/map_globe_character_seat.h"
 #include "map/render/map_network_render_symbology.h"
 #include "map/render/map_render_types.h"
@@ -711,6 +712,7 @@ private:
         QVector3D ground_normal; // smoothed, ECEF
         MapGlobeCharacterAnimator animator;
         MapGlobeCharacterCloth cloth;
+        MapGlobeCharacterFace face;
         double cloth_seconds = 0.0; // since the clothes moved last
         double up_mps = 0.0;
         bool airborne = false;
@@ -725,6 +727,7 @@ private:
     };
     PlayerFigure player_figure;
     std::function<QByteArray()> player_figure_source;
+    unsigned faces_bound = 0; // so that companions do not blink together
     // Those who go with him, called with 0: he again, each with a pose of its own.
     struct CompanionFigure
     {
@@ -748,6 +751,8 @@ private:
     // All figures on foot. Their clothes are the most work, so they move at the
     // same time on several processors.
     void appendFiguresOnFoot(std::vector<MapBgfxGlobeVehicleDrawPose> &poses);
+    // Its right, forward and up in ECEF; lying down it follows the slope.
+    QMatrix4x4 figureBasis(const PlayerFigure &figure) const;
     void appendPlayerFigure(PlayerFigure &figure, const std::vector<QMatrix4x4> &matrices,
                             std::vector<MapBgfxGlobeVehicleDrawPose> &poses);
     QThreadPool figure_workers;

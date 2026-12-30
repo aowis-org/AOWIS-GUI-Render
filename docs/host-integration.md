@@ -317,6 +317,15 @@ one takes the passenger seat (`mapGlobePassengerSeat()`); the others, and all of
 with the motorbike, run along, stay behind and are back after getting off. Without
 physics there are no companions.
 
+`MapGlobeCharacterFace` moves the face on top of any pose: blinks, glances, a look at the
+camera when it is in front of the figure and near, with the head turning along, a trace of a smile,
+breath when running. It turns joints below `head` which are not turned at rest: `eye`,
+`lid_top`, `lid_fold`, `lid_bottom`, `brow_inner`, `brow_outer`, `mouth_corner` (each `_L` and `_R`)
+and `jaw`; the header names their places and what counts as shut. Figures without them keep a still
+face. The material extra `"eye": {"iris": 0.15}` draws an eyeball: the iris, of this radius around
+the middle of the texture, is seen through the cornea. `"eyeShade": true` marks the shade that the
+lids throw on it, drawn as it is (alphaMode `BLEND`).
+
 Clothes can be simulated by Jolt (`MapGlobeCharacterCloth`, `physics/cloth.h`): a
 skinned primitive with the float attribute `_CLOTH_FREEDOM` hangs from the
 skeleton where the value is 0 and may otherwise move that many metres away from

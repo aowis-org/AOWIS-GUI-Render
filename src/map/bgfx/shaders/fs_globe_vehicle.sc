@@ -17,7 +17,8 @@ uniform vec4 u_vehicle_up;       // xyz: up, w: size of a shadow texel [m]
 uniform vec4 u_vehicle_eye;      // xyz: camera position
 uniform vec4 u_vehicle_material; // metallic, roughness, clear coat, 1: baked openness and dust in the UVs
 uniform vec4 u_vehicle_emission; // rgb
-uniform vec4 u_vehicle_surface;  // 1: has a detail texture, alpha below which nothing is drawn, 1: hair
+uniform vec4 u_vehicle_surface;  // 1: has a detail texture, alpha below which nothing is drawn, 1: hair,
+                                 // radius of the iris in the texture of an eye (-1: shade below the lids)
 uniform mat4 u_vehicle_shadow_matrix[3]; // model metres to atlas UV and depth
 uniform vec4 u_vehicle_shadow_cell[3];   // smallest and largest UV of the caster's cell
 
@@ -194,10 +195,45 @@ vec3 hairScatter(vec3 strand, vec3 view, vec3 light, vec3 color, float roughness
     return result;
 }
 
+// What is seen through the cornea: the iris lies deeper than the surface, so it
+// shifts against the pupil's rim when looked at from the side, and the light
+// gathers on the side away from the sun. The iris is in the middle of the texture.
+vec3 eyeColor(vec3 surface, vec3 position, vec2 texcoord, vec3 view, vec3 normal, float iris)
+{
+    vec2 place = texcoord - vec2_splat(0.5);
+    float out_share = length(place) / iris;
+    vec3 across = dFdx(position);
+    vec3 down = dFdy(position);
+    vec2 uv_across = dFdx(texcoord);
+    vec2 uv_down = dFdy(texcoord);
+    float area = uv_across.x * uv_down.y - uv_across.y * uv_down.x;
+    area = abs(area) < 1e-12 ? 1e-12 : area;
+    vec3 along_u = (across * uv_down.y - down * uv_across.y) / area; // metres per texture
+    vec3 along_v = (down * uv_across.x - across * uv_down.x) / area;
+    float size_u = max(length(along_u), 1e-6);
+    float size_v = max(length(along_v), 1e-6);
+    vec3 u_axis = along_u / size_u;
+    vec3 v_axis = along_v / size_v;
+    vec3 inside = refract(-view, normal, 1.0 / 1.376);
+    float depth = 0.46 * iris * max(0.0, 1.0 - out_share * out_share); // of the iris, in texture units
+    vec2 shift = vec2(dot(inside, u_axis), dot(inside, v_axis)) / max(-dot(inside, normal), 0.35) * depth;
+    vec3 below = toLinear(texture2D(s_net_albedo, texcoord + shift).rgb);
+    vec2 sunwards = vec2(dot(u_vehicle_sun.xyz, u_axis), dot(u_vehicle_sun.xyz, v_axis));
+    float gathered = clamp(-dot((place + shift) / iris, sunwards), -0.6, 1.0);
+    below *= 1.05 + 0.8 * gathered;
+    return mix(below, surface, smoothstep(0.92, 1.04, out_share));
+}
+
 void main()
 {
     vec4 albedo = texture2D(s_net_albedo, v_texcoord0);
     vec3 view = normalize(u_vehicle_eye.xyz - v_position);
+    float eye = u_vehicle_surface.w;
+    if (eye < -0.5)
+    {
+        gl_FragColor = albedo;
+        return;
+    }
     // Sheets are drawn from both sides: turn the normal to the visible one.
     vec3 facet = cross(dFdx(v_position), dFdy(v_position));
     facet *= dot(facet, view) < 0.0 ? -1.0 : 1.0;
@@ -234,8 +270,17 @@ void main()
     roughness = sqrt(sqrt(clamp(roughness * roughness * roughness * roughness + curved, 0.0, 1.0)));
 
     vec3 base = toLinear(albedo.rgb);
+    if (eye > 0.0)
+    {
+        base = eyeColor(base, v_position, v_texcoord0, view, normal, eye);
+        // Light goes below the white of the eye as it does into skin.
+        skin = 0.7;
+        openness = 0.25;
+        // Wet, whatever its curvature: the glint must not fade with distance.
+        roughness = max(u_vehicle_material.y, 0.06);
+    }
     vec3 diffuse_color = base * (1.0 - metallic);
-    vec3 f0 = mix(vec3_splat(mix(0.04, 0.028, skin)), base, metallic);
+    vec3 f0 = mix(vec3_splat(eye > 0.0 ? 0.045 : mix(0.04, 0.028, skin)), base, metallic);
     vec3 sun = u_vehicle_sun.xyz;
     vec3 half_vector = normalize(sun + view);
     float n_dot_v = max(abs(dot(normal, view)), 0.02);
@@ -282,6 +327,9 @@ void main()
     vec3 mirror = reflect(-view, normal);
     float open_mirror = clamp(pow(n_dot_v + openness, exp2(-16.0 * roughness - 1.0)) - 1.0 + openness, 0.0, 1.0);
     specular += environment(mirror, roughness) * (f0 * ab.x + vec3_splat(ab.y)) * open_mirror;
+
+    if (eye > 0.0)
+        specular *= 4.0; // tears on the cornea, the sparkle that makes it look alive
 
     if (hair > 0.5)
     {

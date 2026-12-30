@@ -238,6 +238,7 @@ bool MapBgfxGlobeVehicleGpu::upload(const MapGlobeVehicleAsset &asset, bool arti
                 batch.material.alpha_cutoff = material.hair ? std::clamp(material.alphaCutoff,0.05f,0.95f)
                                                             : 0.5f; // the texture is already cut
             batch.material.hair = material.hair;
+            batch.material.eye = material.eye;
             if (!(skinned ? bgfx::isValid(batch.skinned_vertices) && bgfx::isValid(batch.lasting->indices) : bgfx::isValid(batch.vertices))
                 || !bgfx::isValid(batch.lasting->texture)) { clear(); return false; }
         }

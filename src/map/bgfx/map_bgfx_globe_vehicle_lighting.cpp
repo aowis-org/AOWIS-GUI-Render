@@ -104,7 +104,7 @@ void MapBgfxGlobeVehicleLighting::bind(const Scene &scene, const Material &surfa
     bgfx::setUniform(this->material, material_value);
     bgfx::setUniform(this->emission, emission_value);
     const bool detailed = surface.detailed && bgfx::isValid(detail);
-    const float surface_value[4] = {detailed ? 1.0f : 0.0f, surface.alpha_cutoff, surface.hair ? 1.0f : 0.0f, 0.0f};
+    const float surface_value[4] = {detailed ? 1.0f : 0.0f, surface.alpha_cutoff, surface.hair ? 1.0f : 0.0f, surface.eye};
     bgfx::setUniform(this->surface, surface_value);
     bgfx::setTexture(2, this->detail_sampler, detailed ? detail : this->no_detail);
     std::array<float, 16 * MaxShadows> matrices{};
