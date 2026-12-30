@@ -1,4 +1,5 @@
 #include "map/render/map_globe_character_seat.h"
+#include "map/render/map_globe_character_limbs.h"
 
 #include <algorithm>
 #include <cmath>
@@ -8,6 +9,7 @@
 
 namespace
 {
+using namespace MapGlobeCharacterLimbs;
 constexpr float Degrees = float(std::numbers::pi / 180.0);
 
 // Hands at a quarter to three on a steering wheel, thumbs up.
@@ -83,6 +85,37 @@ MapGlobeSeat mapGlobeSeat(MapGlobeVehicleKind kind)
     return seat;
 }
 
+std::optional<MapGlobeSeat> mapGlobePassengerSeat(MapGlobeVehicleKind kind)
+{
+    if (kind == MapGlobeVehicleKind::Motorbike)
+        return std::nullopt; // the luggage is there
+    // The same seat on the right, feet on the floor and hands on the thighs.
+    MapGlobeSeat seat = mapGlobeSeat(kind);
+    seat.hip.setX(kind == MapGlobeVehicleKind::Sherp ? 0.395f : -seat.hip.x());
+    const QVector3D thigh = kind == MapGlobeVehicleKind::DesertBuggy ? QVector3D(0.0f, 0.215f, 0.275f)
+        : kind == MapGlobeVehicleKind::Buggy ? QVector3D(0.0f, 0.125f, 0.27f) : QVector3D(0.0f, 0.22f, 0.20f);
+    for (std::size_t side = 0; side < 2; ++side)
+    {
+        const float s = side == 0 ? -1.0f : 1.0f;
+        MapGlobeSeat::Hand &hand = seat.hands[side];
+        hand.grip = seat.hip + thigh + QVector3D(s * 0.125f, 0.0f, 0.0f);
+        hand.thumb = QVector3D(-s * 0.95f, 0.0f, 0.30f).normalized();
+        hand.reach = QVector3D(-s * 0.25f, -0.12f, 0.95f);
+        hand.fist = 0.12f;
+        hand.elbow = QVector3D(s * 0.75f, -0.35f, -0.65f);
+        MapGlobeSeat::Foot &foot = seat.feet[side];
+        foot.ball.setX(seat.hip.x() + s * 0.10f);
+        foot.knee.setX(s * 0.18f);
+    }
+    if (kind == MapGlobeVehicleKind::Buggy)
+        for (MapGlobeSeat::Foot &foot : seat.feet)
+        {
+            foot.ball = {foot.ball.x(), 0.46f, 0.34f};
+            foot.toe_up_deg = 0.0f;
+        }
+    return seat;
+}
+
 void mapGlobeTurnHandlebar(MapGlobeSeat &seat, const QVector3D &pivot, const QVector3D &axis, double steer_radians)
 {
     if (!std::isfinite(steer_radians) || axis.lengthSquared() < 1.0e-6f)
@@ -99,23 +132,6 @@ void mapGlobeTurnHandlebar(MapGlobeSeat &seat, const QVector3D &pivot, const QVe
 
 namespace
 {
-// The part of v across the direction, unit length.
-QVector3D across(const QVector3D &v, const QVector3D &direction)
-{
-    const QVector3D d = direction.normalized();
-    const QVector3D rest = v - d * QVector3D::dotProduct(v, d);
-    return rest.lengthSquared() > 1.0e-8f ? rest.normalized()
-        : QVector3D::crossProduct(d, std::abs(d.x()) < 0.8f ? QVector3D(1, 0, 0) : QVector3D(0, 1, 0)).normalized();
-}
-
-// Turns direction a with its side vector as into b with bs.
-QQuaternion aligning(const QVector3D &a, const QVector3D &as, const QVector3D &b, const QVector3D &bs)
-{
-    const QVector3D ax = a.normalized(), ay = across(as, a), az = QVector3D::crossProduct(ax, ay);
-    const QVector3D bx = b.normalized(), by = across(bs, b), bz = QVector3D::crossProduct(bx, by);
-    return QQuaternion::fromAxes(bx, by, bz) * QQuaternion::fromAxes(ax, ay, az).conjugated();
-}
-
 class Sitter
 {
 public:
@@ -173,19 +189,6 @@ private:
     std::vector<QVector3D> placed;
 };
 
-// Middle joint of an arm or leg between its ends, bending towards pole. The
-// end moves closer if it is out of reach.
-QVector3D bend(const QVector3D &from, QVector3D &to, float upper, float lower, const QVector3D &pole)
-{
-    const QVector3D line = to - from;
-    const float longest = (upper + lower) * 0.995f;
-    const float shortest = std::abs(upper - lower) + 0.02f;
-    const float length = std::clamp(line.length(), shortest, longest);
-    const QVector3D d = line.lengthSquared() > 1.0e-8f ? line.normalized() : QVector3D(0, -1, 0);
-    to = from + d * length;
-    const float along = (upper * upper - lower * lower + length * length) / (2.0f * length);
-    return from + d * along + across(pole, d) * std::sqrt(std::max(0.0f, upper * upper - along * along));
-}
 }
 
 std::vector<QMatrix4x4> mapGlobeSeatedPose(const MapGlobeVehicleAsset &asset, const MapGlobeSeat &seat, float figure_height_m)

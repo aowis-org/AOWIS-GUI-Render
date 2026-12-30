@@ -5,6 +5,7 @@
 #include "map/render/map_globe_vehicle_kind.h"
 
 #include <array>
+#include <optional>
 #include <vector>
 
 // Where a driver sits in one of the vehicle models: seat, grips and pedals in
@@ -34,6 +35,8 @@ struct MapGlobeSeat
     std::array<Foot, 2> feet;
 };
 MapGlobeSeat mapGlobeSeat(MapGlobeVehicleKind kind);
+// Next to him, if the vehicle has a second seat.
+std::optional<MapGlobeSeat> mapGlobePassengerSeat(MapGlobeVehicleKind kind);
 // The grips of a handlebar turned with it (axis and pivot in GLB axes, angle
 // as in the wheel states of the physics).
 void mapGlobeTurnHandlebar(MapGlobeSeat &seat, const QVector3D &pivot, const QVector3D &axis, double steer_radians);

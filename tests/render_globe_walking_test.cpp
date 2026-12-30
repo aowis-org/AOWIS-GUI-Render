@@ -280,6 +280,20 @@ int main()
     level_ground.toggleDrivingCamera();
     check(!level_ground.outsideView() && level_ground.cockpitCamera(), "inside view chosen in a vehicle");
 
+    // Crouching: lower eyes, slow pace, no running; ends when driving.
+    MapGlobeWalking crouching(8.0, 50.0, 400.0, 0.0);
+    crouching.setCrouch(true);
+    check(crouching.crouchHeld() && crouching.crouchShare() == 0.0, "crouch key held");
+    const GeoWgs84Ellipsoid::EcefPositionD upright_eye = crouching.eyePose().eye;
+    for (int i = 0; i < 30; ++i)
+        crouching.advanceCrouch(true, 1.0 / 60);
+    check(crouching.crouchShare() == 1.0 && !crouching.advanceCrouch(true, 1.0 / 60), "down");
+    check(near(separation(upright_eye, crouching.eyePose().eye), MapGlobeWalking::CrouchEyeDropM, 1e-6), "eyes come down");
+    const std::optional<MapGlobeWalkingMotion::Offset> creep = crouching.stride(0.0, 1.0, 1.0, true);
+    check(creep && near(creep->north_m, MapGlobeWalkingMotion::CrouchSpeedMps, 1e-9), "slow while crouching");
+    crouching.setDrivingCamera(eyes.eye, 0.0, 0.0);
+    check(!crouching.crouchHeld() && crouching.crouchShare() == 0.0, "no crouching in a vehicle");
+
     if (failures == 0)
         std::puts("Globe walking tests passed");
     return failures == 0 ? 0 : 1;

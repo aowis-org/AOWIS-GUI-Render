@@ -60,6 +60,9 @@ public:
     struct Motion {
         Vector velocity;        // of the figure over the ground [m/s]
         bool grounded = true;   // the ground is at y = 0
+        // 0 to 1: bent legs push hard against it. It may go farther from where
+        // the joints carry it, is pulled back less and takes smaller steps.
+        double crouch = 0;
         bool restart = false;   // placed anew: hang as at rest, no swing
     };
     // Transforms from rest to the current pose, one per joint. Returns false

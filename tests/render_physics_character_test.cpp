@@ -50,7 +50,15 @@ int main() {
     require(ground != 0, "Failed to create terrain floor");
     const World::Character character = world.addCharacter({20,6,0.6});
     require(character != 0 && character != ground, "Failed to create independent character handle");
-    require(world.addCharacter({20,6,1}) == 0, "Second character unexpectedly accepted");
+    const World::Character second = world.addCharacter({24,3,2});
+    require(second != 0 && second != character, "Second character refused");
+    // Under a ceiling 1.4 m high he fits only while crouching.
+    require(world.setCharacterHeight(second, 1.25), "Cannot crouch");
+    const World::Body ceiling = world.addBox({24,4.9,2}, {1,0.5,1}, false);
+    require(ceiling != 0 && !world.setCharacterHeight(second, 1.8), "Stood up through the ceiling");
+    require(world.remove(ceiling) && world.setCharacterHeight(second, 1.8), "Cannot stand up again");
+    require(!world.setCharacterHeight(second, 0.5) && !world.setCharacterHeight(ground, 1.8), "Invalid height accepted");
+    require(world.removeCharacter(second), "Second character not removed");
     require(!world.remove(character) && !world.removeCharacter(ground), "Body and character handles confused");
     require(!world.setCharacterVelocity(character, {0,1,0}), "Vertical command accepted");
     require(!world.setCharacterVelocity(character, {nan,0,0}), "Nonfinite command accepted");

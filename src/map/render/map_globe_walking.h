@@ -127,6 +127,17 @@ public:
     void requestJump() { if (!this->driving_vehicle && !this->boarding_pose) this->jump_requested = true; }
     bool takeJumpRequest() { const bool requested = this->jump_requested; this->jump_requested = false; return requested; }
     bool drivingVehicle() const { return this->driving_vehicle; }
+    // Held by the player on foot; stands up again when released and there is
+    // room. The share goes from 0 upright to 1 crouched.
+    static constexpr double CrouchEyeDropM = 0.55;
+    static constexpr double StandingHeightM = 1.8;
+    static constexpr double CrouchingHeightM = 1.25;
+    void setCrouch(bool held) { this->crouch_held = held; }
+    bool crouchHeld() const { return this->crouch_held && !this->driving_vehicle && !this->boarding_pose; }
+    double crouchShare() const { return this->crouch_share; }
+    bool advanceCrouch(bool down, double seconds);
+    // Offset walked with these keys, slower while crouching.
+    std::optional<MapGlobeWalkingMotion::Offset> stride(double right, double forward, double seconds, bool running) const;
 
     // What is drawn: from the eyes, from behind, or the boarding animation.
     MapGlobeEyePose eyePose() const;
@@ -145,6 +156,8 @@ private:
     double follow_scale = 1.0;
     double follow_distance_m = -1.0; // negative: no obstacle query yet
     bool handbrake_pulled = false;
+    bool crouch_held = false;
+    double crouch_share = 0.0;
     std::optional<MapGlobeEyePose> boarding_pose;
     bool driving_vehicle = false;
     bool cockpit_camera = false;

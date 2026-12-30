@@ -27,6 +27,12 @@ public:
     double speedMps() const;
     double eastMps() const { return this->east_mps; }
     double northMps() const { return this->north_mps; }
+    // 0 upright, 1 crouched: the legs of the clips are bent, so every figure
+    // with the joints of the shipped one can do it.
+    void setCrouch(double share) { this->crouch_share = share; }
+    double crouchShare() const { return this->crouch_share; }
+    // Turns on the spot while standing.
+    void face(double heading_deg, double seconds);
     // Position in the step, 0 to 1; the right heel lands at 0.
     double phase() const { return this->step_phase; }
     // Share of the running clip in the gait, and of the jump in the whole.
@@ -47,6 +53,7 @@ private:
     double clock_s = 0.0;
     double air_seconds = 0.0;
     double air_share = 0.0;
+    double crouch_share = 0.0;
 };
 
 #endif // MAP_GLOBE_CHARACTER_H

@@ -1,8 +1,11 @@
 #include "map/render/map_globe_character.h"
+#include "map/render/map_globe_character_limbs.h"
 #include "map/render/map_globe_walking_motion.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <functional>
 #include <numbers>
 
 namespace
@@ -75,6 +78,98 @@ void blend(Pose &pose, const Pose &other, double share)
         pose[i].scale += (other[i].scale - pose[i].scale) * s;
     }
 }
+
+// Steps are shorter by this share while crouching.
+constexpr double CrouchedStep = 0.35;
+
+int findJoint(const MapGlobeVehicleAsset &asset, const char *name)
+{
+    for (int node : asset.skin.nodes)
+        if (asset.nodes.at(node).name == QLatin1String(name))
+            return node;
+    return -1;
+}
+
+// Hips down, back bent forwards, eyes level, arms hanging; the feet stay on
+// their tracks, a little closer together, and the knees bend.
+void crouch(const MapGlobeVehicleAsset &asset, std::vector<QMatrix4x4> &world, float share)
+{
+    using namespace MapGlobeCharacterLimbs;
+    struct Leg { int thigh, calf, foot; };
+    const std::array<Leg, 2> legs{{{findJoint(asset, "thigh_L"), findJoint(asset, "calf_L"), findJoint(asset, "foot_L")},
+                                   {findJoint(asset, "thigh_R"), findJoint(asset, "calf_R"), findJoint(asset, "foot_R")}}};
+    // Turn of each of these against the one below it, forwards positive.
+    struct Bent { int node; float degrees; };
+    const std::array<Bent, 8> upper{{{findJoint(asset, "pelvis"), 6.0f}, {findJoint(asset, "spine"), 8.0f},
+        {findJoint(asset, "spine1"), 9.0f}, {findJoint(asset, "spine2"), 9.0f}, {findJoint(asset, "neck"), -14.0f},
+        {findJoint(asset, "head"), -14.0f}, {findJoint(asset, "upper_arm_L"), -44.0f}, {findJoint(asset, "upper_arm_R"), -44.0f}}};
+    const std::array<int, 2> collar{findJoint(asset, "clavicle_L"), findJoint(asset, "clavicle_R")};
+    if (std::any_of(upper.begin(), upper.end(), [](const Bent &bent) { return bent.node < 0; })
+        || std::any_of(legs.begin(), legs.end(), [](const Leg &leg) { return leg.thigh < 0 || leg.calf < 0 || leg.foot < 0; })
+        || collar[0] < 0 || collar[1] < 0)
+        return;
+    const std::vector<QMatrix4x4> upright = world;
+    const std::function<QVector3D(int)> at = [&](int node) { return upright[std::size_t(node)].map(QVector3D()); };
+    const std::function<QMatrix4x4(const QQuaternion &, const QVector3D &, const QVector3D &)> turning =
+        [](const QQuaternion &turn, const QVector3D &from, const QVector3D &to) {
+        QMatrix4x4 m;
+        m.translate(to);
+        m.rotate(turn);
+        m.translate(-from);
+        return m;
+    };
+    // How each joint's upright pose moves; what is not bent goes along with the
+    // one below it, the collar bones with the chest although they hang on the neck.
+    std::vector<QMatrix4x4> moved(world.size());
+    const float leg_length = (at(legs[0].thigh) - at(legs[0].calf)).length() + (at(legs[0].calf) - at(legs[0].foot)).length();
+    QMatrix4x4 down;
+    down.translate(0.0f, -0.40f * leg_length * share, -0.07f * share);
+    std::array<Leg, 2>::const_iterator leg;
+    for (int i = 0; i < int(world.size()); ++i)
+    {
+        int below = asset.nodes.at(i).parent;
+        if (i == collar[0] || i == collar[1])
+            below = upper[3].node;
+        const QMatrix4x4 base = i == upper[0].node ? down : below >= 0 ? moved[std::size_t(below)] : QMatrix4x4();
+        moved[std::size_t(i)] = base;
+        for (const Bent &bent : upper)
+            if (bent.node == i)
+            {
+                const QVector3D joint = base.map(at(i));
+                moved[std::size_t(i)] = turning(QQuaternion::fromAxisAndAngle(1, 0, 0, bent.degrees * share), joint, joint) * base;
+            }
+        leg = std::find_if(legs.begin(), legs.end(), [i](const Leg &one) { return one.thigh == i; });
+        if (leg != legs.end())
+        {
+            const QVector3D hip = at(leg->thigh), knee = at(leg->calf), ankle = at(leg->foot);
+            const QVector3D new_hip = moved[std::size_t(upper[0].node)].map(hip);
+            // Short steps, feet kept low.
+            const float standing = asset.nodes.at(leg->foot).transform.map(QVector3D()).y();
+            QVector3D new_ankle(ankle.x(), ankle.y() - 0.55f * share * std::max(0.0f, ankle.y() - standing),
+                                ankle.z() * float(1.0 - CrouchedStep * double(share)));
+            const QVector3D outwards(leg == legs.begin() ? -0.30f : 0.30f, 0.0f, 1.0f);
+            const QVector3D new_knee = bend(new_hip, new_ankle, (knee - hip).length(), (ankle - knee).length(), outwards);
+            moved[std::size_t(i)] = turning(aligning(knee - hip, {0, 0, 1}, new_knee - new_hip, outwards), hip, new_hip);
+            const std::size_t calf = std::size_t(leg->calf), foot = std::size_t(leg->foot);
+            world[calf] = turning(aligning(ankle - knee, {0, 0, 1}, new_ankle - new_knee, outwards), knee, new_knee);
+            world[foot] = turning(QQuaternion(), ankle, new_ankle);
+        }
+        // Set above together with the thigh.
+        for (const Leg &one : legs)
+            if (i == one.calf || i == one.foot)
+                moved[std::size_t(i)] = world[std::size_t(i)];
+    }
+    for (std::size_t i = 0; i < world.size(); ++i)
+        world[i] = moved[i] * upright[i];
+}
+}
+
+void MapGlobeCharacterAnimator::face(double heading, double seconds)
+{
+    if (!std::isfinite(heading) || !std::isfinite(seconds) || seconds <= 0.0 || speedMps() > 0.25)
+        return;
+    this->heading_deg = std::remainder(this->heading_deg + std::remainder(heading - this->heading_deg, 360.0)
+        * (1.0 - std::exp(-3.0 * seconds)), 360.0);
 }
 
 void MapGlobeCharacterAnimator::useStridesOf(const MapGlobeVehicleAsset &asset)
@@ -126,7 +221,7 @@ void MapGlobeCharacterAnimator::advance(double seconds, double east_m, double no
         this->heading_deg = std::remainder(this->heading_deg + std::remainder(wanted - this->heading_deg, 360.0)
             * (1.0 - std::exp(-10.0 * seconds)), 360.0);
     }
-    const double stride = std::lerp(this->walk_stride_m, this->run_stride_m, runShare());
+    const double stride = std::lerp(this->walk_stride_m, this->run_stride_m, runShare()) * (1.0 - CrouchedStep * this->crouch_share);
     // Barely any steps in the air.
     this->step_phase += speed * seconds / stride * (1.0 - 0.8 * this->air_share);
     this->step_phase -= std::floor(this->step_phase);
@@ -167,6 +262,8 @@ std::vector<QMatrix4x4> MapGlobeCharacterAnimator::skinMatrices(const MapGlobeVe
         const int parent = asset.nodes.at(qsizetype(i)).parent;
         world[i] = parent < 0 ? local : world[std::size_t(parent)] * local;
     }
+    if (this->crouch_share > 0.001)
+        crouch(asset, world, float(std::min(1.0, this->crouch_share)));
     std::vector<QMatrix4x4> result;
     result.reserve(asset.skin.nodes.size());
     for (std::size_t i = 0; i < asset.skin.nodes.size(); ++i)

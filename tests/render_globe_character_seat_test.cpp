@@ -1,3 +1,4 @@
+#include "map/render/map_globe_character.h"
 #include "map/render/map_globe_character_seat.h"
 
 #include <cmath>
@@ -122,6 +123,27 @@ int main()
             }
         }
 
+    // Passengers next to the driver.
+    for (const MapGlobeVehicleKind kind : {MapGlobeVehicleKind::Sherp, MapGlobeVehicleKind::Buggy, MapGlobeVehicleKind::DesertBuggy})
+    {
+        const std::optional<MapGlobeSeat> seat = mapGlobePassengerSeat(kind);
+        const MapGlobeVehicleAsset asset = person(1.0f);
+        const Sitting sitting{asset, seat ? mapGlobeSeatedPose(asset, *seat, Height) : std::vector<QMatrix4x4>()};
+        check(!sitting.matrices.empty() && seat->hip.x() > 0.25f && mapGlobeSeat(kind).hip.x() < -0.25f, "passenger on the right", int(kind));
+        if (sitting.matrices.empty())
+            continue;
+        for (std::size_t s = 0; s < 2; ++s)
+        {
+            const QString side = s == 0 ? "_L" : "_R";
+            const QVector3D palm = 0.5f * (sitting.at("finger1" + side) + sitting.at("finger4" + side));
+            const QVector3D hip = sitting.at("thigh" + side), knee = sitting.at("calf" + side);
+            const QVector3D along = (knee - hip).normalized();
+            const float off = (palm - hip - along * QVector3D::dotProduct(palm - hip, along)).length();
+            check(off > 0.03f && off < 0.17f && palm.y() > hip.y(), "hands on the thighs", off);
+        }
+    }
+    check(!mapGlobePassengerSeat(MapGlobeVehicleKind::Motorbike), "no passenger on the motorbike");
+
     // The hands go with the handlebar: to the right, the right one comes back.
     MapGlobeSeat turned = mapGlobeSeat(MapGlobeVehicleKind::Motorbike);
     const MapGlobeSeat straight = turned;
@@ -130,6 +152,35 @@ int main()
     check(left * right < 0.0f && std::abs(left) > 0.05f, "grips turn about the steering head", left);
     check(std::abs((turned.hands[0].grip - turned.hands[1].grip).length() - (straight.hands[0].grip - straight.hands[1].grip).length()) < 1e-4f,
           "the handlebar stays rigid");
+
+    // Crouching keeps the feet where the clips put them.
+    MapGlobeVehicleAsset clips = person(1.0f);
+    for (const char *name : {"idle", "walk", "run", "air"})
+    {
+        MapGlobeVehicleClip clip;
+        clip.name = QString::fromLatin1(name);
+        clip.duration = 1.0f;
+        clips.clips.push_back(clip);
+    }
+    // Clips pose the nodes by their local transforms.
+    for (MapGlobeVehicleNode &node : clips.nodes)
+        node.translation = node.transform.map(QVector3D())
+            - (node.parent >= 0 ? clips.nodes.at(node.parent).transform.map(QVector3D()) : QVector3D());
+    MapGlobeCharacterAnimator animator;
+    animator.setCrouch(1.0);
+    const Sitting low{clips, animator.skinMatrices(clips)};
+    check(low.matrices.size() == std::size_t(clips.skin.nodes.size()), "crouch pose");
+    if (!low.matrices.empty())
+    {
+        check(low.at("head").y() < low.rest("head").y() - 0.35f, "head goes down", low.at("head").y());
+        for (const QString side : {"_L", "_R"})
+        {
+            check((low.at("foot" + side) - low.rest("foot" + side)).length() < 0.03f, "feet stay");
+            check(low.at("calf" + side).z() > low.rest("calf" + side).z() + 0.2f, "knees forwards");
+            const float before = (low.rest("thigh" + side) - low.rest("calf" + side)).length();
+            check(std::abs((low.at("thigh" + side) - low.at("calf" + side)).length() - before) < 1e-3f, "legs keep their length");
+        }
+    }
 
     MapGlobeVehicleAsset other = person(1.0f);
     other.nodes[0].name = "hips";

@@ -2,6 +2,7 @@
 #define MAP_GLOBE_TERRAIN_PHYSICS_H
 
 #include "map/render/map_globe_walking.h"
+#include "map/render/map_globe_companion.h"
 #include "map/render/map_globe_chase_diagnostics.h"
 #include "map/render/map_globe_vehicle_boarding.h"
 
@@ -89,6 +90,22 @@ public:
     }
     std::uint64_t occupiedVehicleId() const { return this->occupied_vehicle_id; }
     bool drivingVehicle() const { return this->occupied_vehicle_id != 0; }
+    // Another figure that goes with the player (MapGlobeCompanion): on foot,
+    // or in the passenger seat where the vehicle has one. He stays behind when
+    // the player rides off alone and turns up again when that ends.
+    struct Companion
+    {
+        enum class Place { Away, OnFoot, Riding };
+        Place place = Place::Away;
+        GeoWgs84Ellipsoid::EcefPositionD feet;
+        bool airborne = false;
+        bool crouched = false;
+        // Counts the times he was placed anew instead of walking there.
+        int arrivals = 0;
+    };
+    void callCompanion();
+    void dismissCompanion();
+    const std::optional<Companion> &companion() const { return this->player_companion; }
     // The walking player jumps or falls, as of the last step.
     bool playerAirborne() const { return this->player_airborne; }
     void clearVehicleColliders();
@@ -122,6 +139,16 @@ private:
         }
     };
     void cancelBoarding(MapGlobeWalking &walking, bool interrupted);
+    MapGlobeWalkingStep advancePlayer(const MapGlobeSurfacePreparation &surface, MapGlobeWalking &walking,
+                                      double right, double forward, double seconds, bool running);
+    // Before and after the physics step that moves him and the player.
+    void steerCompanion(const MapGlobeSurfacePreparation &surface, const MapGlobeWalking &walking, double seconds);
+    void followCompanion();
+    bool placeCompanion(const MapGlobeSurfacePreparation &surface, const MapGlobeWalking &walking, double distance_m);
+    void removeCompanionBody();
+    std::optional<Companion> player_companion;
+    MapGlobeCompanion companion_mind;
+    double companion_distance_m = 2.0; // where he turns up next
     MapGlobeWalkingStep advanceBoarding(MapGlobeWalking &walking, double seconds);
     std::optional<BoardingSession> boarding;
     bool boarding_interrupted = false;

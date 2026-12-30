@@ -34,7 +34,7 @@ public:
     // Skin matrices of the pose to be shown, in the model's (GLB) axes, and
     // the figure's movement over the ground since the last one.
     void advance(double seconds, std::span<const QMatrix4x4> skin, double heading_deg,
-                 double east_mps, double north_mps, double up_mps, bool airborne);
+                 double east_mps, double north_mps, double up_mps, bool airborne, double crouch_share = 0.0);
     // Same axes; all their vertices one after the other, in the order of the
     // nodes, primitives and vertices of the asset.
     std::span<const Vertex> vertices() const;

@@ -129,14 +129,17 @@ public:
     // Fraction of a swept sphere's path before the first solid obstacle.
     // One means clear; zero means blocked or invalid input.
     double cameraCastFraction(Vector start, Vector end, double radius, Body ignored = 0) const;
-    // One virtual walking character per world. Feet are the bottom of the
-    // upright capsule (not its center or the camera); height is total height.
-    // Returns 0 on invalid dimensions, position or an already active character.
+    // Virtual walking characters, at most eight; they pass through each other.
+    // Feet are the bottom of the upright capsule (not its center or the camera);
+    // height is total height. Returns 0 on invalid dimensions or position.
     Character addCharacter(Vector feet, double radius_m = 0.35, double height_m = 1.8);
     bool removeCharacter(Character character);
     // Horizontal world-space velocity in m/s; gravity is integrated internally.
     // Rejects nonzero Y, nonfinite values and speeds above 20 m/s.
     bool setCharacterVelocity(Character character, Vector horizontal_mps);
+    // Crouch or stand up, feet in place. False if there is no room to grow
+    // (the height stays) or for invalid heights.
+    bool setCharacterHeight(Character character, double height_m);
     // Queue one grounded jump for the next fixed step.
     bool requestCharacterJump(Character character);
     bool characterState(Character character, CharacterState &result) const;

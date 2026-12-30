@@ -4,6 +4,7 @@
 #ifdef AOWIS_RENDER_HAS_PHYSICS
 #include "geo/geo_web_mercator.h"
 #include "map/core/map_model.h"
+#include "map/render/map_globe_character_seat.h"
 #include "map/render/map_globe_picking.h"
 #include "map/render/map_globe_surface_preparation.h"
 #include "map/render/map_globe_terrain_body_cache.h"
@@ -11,9 +12,11 @@
 #include "map/render/map_render_diagnostics.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <exception>
 #include <functional>
+#include <numbers>
 #include <QDebug>
 #include <vector>
 #include <unordered_map>
@@ -499,6 +502,7 @@ struct MapGlobeTerrainPhysics::Impl
     // or the world is rebuilt, avoiding a warning/retry on every tick.
     std::unordered_map<std::uint64_t, aowis::physics::World::Body> vehicle_bodies;
     aowis::physics::World::Character character = 0;
+    aowis::physics::World::Character companion = 0;
     bool check_spawn_height = true;
 };
 #else
@@ -642,6 +646,166 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advanceWalking(
     const MapGlobeSurfacePreparation &surface, MapGlobeWalking &walking,
     double right, double forward, double seconds, bool running)
 {
+    steerCompanion(surface, walking, seconds);
+    const MapGlobeWalkingStep step = advancePlayer(surface, walking, right, forward, seconds, running);
+    followCompanion();
+    return step;
+}
+
+void MapGlobeTerrainPhysics::callCompanion()
+{
+    if (!enabled() || this->player_companion)
+        return;
+    this->player_companion = Companion{};
+    this->companion_mind.reset();
+    this->companion_distance_m = 2.4;
+}
+
+void MapGlobeTerrainPhysics::dismissCompanion()
+{
+    removeCompanionBody();
+    this->player_companion.reset();
+}
+
+void MapGlobeTerrainPhysics::removeCompanionBody()
+{
+#ifdef AOWIS_RENDER_HAS_PHYSICS
+    if (!this->impl || this->impl->companion == 0)
+        return;
+    this->impl->world.removeCharacter(this->impl->companion);
+    this->impl->companion = 0;
+#endif
+}
+
+bool MapGlobeTerrainPhysics::placeCompanion(const MapGlobeSurfacePreparation &surface, const MapGlobeWalking &walking,
+                                            double distance_m)
+{
+#ifdef AOWIS_RENDER_HAS_PHYSICS
+    using aowis::physics::Vector;
+    const GeoWgs84Ellipsoid::EcefPositionD at = walking.feetPosition();
+    const Vector player = this->impl->frame.toLocal({at.x, at.y, at.z});
+    // Beside the player if near, else behind him; where nothing is between.
+    const std::array<double, 7> near_angles{40.0, -40.0, 90.0, -90.0, 135.0, -135.0, 180.0};
+    const std::array<double, 7> far_angles{180.0, 150.0, -150.0, 120.0, -120.0, 90.0, -90.0};
+    for (const double share : {1.0, 0.6, 0.0})
+        for (const double angle : distance_m < 4.0 ? near_angles : far_angles)
+        {
+            const double direction = (walking.headingDeg() + angle) * std::numbers::pi / 180.0;
+            CoordinateWGS84 place;
+            if (!GeoWgs84Ellipsoid::offsetGeodetic(walking.longitudeDeg(), walking.latitudeDeg(),
+                                                  share * distance_m * std::sin(direction), share * distance_m * std::cos(direction),
+                                                  &place.longitude_deg, &place.latitude_deg))
+                continue;
+            double height = 0.0;
+            constexpr double ray_start = 9000.0 * MapModel::MaxView3dVerticalExaggeration + 1000.0;
+            const MapGlobeSurfacePreparation::DrawnSurfaceHeight kind = surface.drawnSurfaceHeightAt(place, ray_start, &height);
+            if (kind == MapGlobeSurfacePreparation::DrawnSurfaceHeight::Unknown || !std::isfinite(height))
+                continue;
+            if (kind == MapGlobeSurfacePreparation::DrawnSurfaceHeight::Flat)
+                height = 0.0;
+            const GeoWgs84Ellipsoid::EcefPositionD ecef = GeoWgs84Ellipsoid::geodeticToEcefD(
+                place.longitude_deg, place.latitude_deg, height + 0.05);
+            const Vector feet = this->impl->frame.toLocal({ecef.x, ecef.y, ecef.z});
+            if (share > 0.0 && this->impl->world.cameraCastFraction({player.x, player.y + 1.2, player.z},
+                                                                   {feet.x, feet.y + 1.2, feet.z}, 0.35) < 1.0)
+                continue;
+            const aowis::physics::World::Character body = this->impl->world.addCharacter(feet);
+            if (body == 0)
+                return false;
+            removeCompanionBody();
+            this->impl->companion = body;
+            this->companion_mind.reset();
+            this->player_companion->place = Companion::Place::OnFoot;
+            this->player_companion->feet = ecef;
+            this->player_companion->crouched = false;
+            ++this->player_companion->arrivals;
+            return true;
+        }
+#else
+    (void)surface;
+    (void)walking;
+    (void)distance_m;
+#endif
+    return false;
+}
+
+void MapGlobeTerrainPhysics::steerCompanion(const MapGlobeSurfacePreparation &surface, const MapGlobeWalking &walking,
+                                            double seconds)
+{
+#ifdef AOWIS_RENDER_HAS_PHYSICS
+    using aowis::physics::Vector;
+    if (!this->player_companion || !this->impl || !this->coverage_ready || surface.windowDirty())
+        return;
+    Companion &own = *this->player_companion;
+    const bool driving = drivingVehicle() || walking.drivingVehicle();
+    if (driving && mapGlobePassengerSeat(this->occupied_kind))
+    {
+        removeCompanionBody();
+        own.place = Companion::Place::Riding;
+        own.crouched = own.airborne = false;
+        this->companion_distance_m = 1.6;
+        return;
+    }
+    if (own.place != Companion::Place::OnFoot)
+    {
+        own.place = Companion::Place::Away;
+        if (driving || !this->walking_started || !placeCompanion(surface, walking, this->companion_distance_m))
+            return;
+    }
+    else if (this->impl->companion == 0)
+    {
+        // The physics world was rebuilt around the player.
+        const Vector feet = this->impl->frame.toLocal({own.feet.x, own.feet.y, own.feet.z});
+        this->impl->companion = this->impl->world.addCharacter({feet.x, feet.y + 0.05, feet.z});
+        this->companion_mind.reset();
+        if (this->impl->companion == 0)
+            return;
+    }
+    aowis::physics::CharacterState state;
+    if (!this->impl->world.characterState(this->impl->companion, state))
+        return;
+    const GeoWgs84Ellipsoid::EcefPositionD at = walking.feetPosition();
+    const Vector player = this->impl->frame.toLocal({at.x, at.y, at.z});
+    const MapGlobeCompanion::Decision decision = this->companion_mind.advance(
+        {{player.x, player.z, player.y}, {state.feet.x, state.feet.z, state.feet.y}, walking.crouchShare() > 0.5,
+         state.ground == aowis::physics::CharacterGroundState::InAir}, seconds);
+    if (decision.lost)
+    {
+        // Out of sight behind the player, and runs up from there.
+        removeCompanionBody();
+        own.place = Companion::Place::Away;
+        this->companion_distance_m = 10.0;
+        return;
+    }
+    // Stays down where there is no room to stand up.
+    own.crouched = !this->impl->world.setCharacterHeight(this->impl->companion,
+        decision.crouch ? MapGlobeWalking::CrouchingHeightM : MapGlobeWalking::StandingHeightM) || decision.crouch;
+    if (decision.jump && !own.crouched)
+        this->impl->world.requestCharacterJump(this->impl->companion);
+    this->impl->world.setCharacterVelocity(this->impl->companion, {decision.x_mps, 0.0, decision.y_mps});
+#else
+    (void)surface;
+    (void)walking;
+    (void)seconds;
+#endif
+}
+
+void MapGlobeTerrainPhysics::followCompanion()
+{
+#ifdef AOWIS_RENDER_HAS_PHYSICS
+    aowis::physics::CharacterState state;
+    if (!this->player_companion || !this->impl || !this->impl->world.characterState(this->impl->companion, state))
+        return;
+    const aowis::physics::Vector ecef = this->impl->frame.toEcef(state.feet);
+    this->player_companion->feet = {ecef.x, ecef.y, ecef.z};
+    this->player_companion->airborne = state.ground == aowis::physics::CharacterGroundState::InAir;
+#endif
+}
+
+MapGlobeWalkingStep MapGlobeTerrainPhysics::advancePlayer(
+    const MapGlobeSurfacePreparation &surface, MapGlobeWalking &walking,
+    double right, double forward, double seconds, bool running)
+{
 #ifdef AOWIS_RENDER_HAS_PHYSICS
     using Step = MapGlobeWalkingStep;
     this->chase_diagnostics = {};
@@ -778,7 +942,7 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advanceWalking(
     // Reuse the existing configurable controls' speed/heading convention.
     // Project the current geographic tangent onto the fixed Jolt frame,
     // which remains independent of the frequently rebased render origin.
-    const std::optional<MapGlobeWalkingMotion::Offset> motion = MapGlobeWalkingMotion::offset(walking.headingDeg(), right, forward, 1.0, running);
+    const std::optional<MapGlobeWalkingMotion::Offset> motion = walking.stride(right, forward, 1.0, running);
     if (motion)
     {
         const GeoWgs84Ellipsoid::LocalFrame frame = GeoWgs84Ellipsoid::localFrameAtGeodetic(
@@ -789,7 +953,11 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advanceWalking(
             motion->east_m * frame.east.z() + motion->north_m * frame.north.z()});
         velocity.y = 0.0;
     }
-    if (walking.takeJumpRequest())
+    // Down at once, up again only where there is room.
+    const bool crouched = !this->impl->world.setCharacterHeight(this->impl->character,
+        walking.crouchHeld() ? MapGlobeWalking::CrouchingHeightM : MapGlobeWalking::StandingHeightM) || walking.crouchHeld();
+    const bool crouching = walking.advanceCrouch(crouched, seconds);
+    if (walking.takeJumpRequest() && !crouched)
         this->impl->world.requestCharacterJump(this->impl->character);
     if (!this->impl->world.setCharacterVelocity(this->impl->character, velocity) ||
         !this->impl->world.advance(seconds))
@@ -806,7 +974,7 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advanceWalking(
     }
     const Vector ecef = this->impl->frame.toEcef(state.feet);
     this->player_airborne = state.ground == aowis::physics::CharacterGroundState::InAir;
-    bool moved = walking.setFeetPosition({ecef.x, ecef.y, ecef.z});
+    bool moved = walking.setFeetPosition({ecef.x, ecef.y, ecef.z}) || crouching;
     if (walking.followCamera())
     {
         // Keep terrain and vehicles out of the line from the player's back
@@ -1453,6 +1621,9 @@ void MapGlobeTerrainPhysics::reset()
 {
     // World owns and destroys all remaining bodies, including cached terrain.
     this->impl.reset();
+    if (this->player_companion)
+        this->player_companion->place = Companion::Place::Away;
+    this->companion_distance_m = 2.4;
     this->initialization_failed = false;
     this->coverage_ready = false;
     this->walking_started = false;

@@ -239,6 +239,13 @@ public:
         this->player_figure.clear();
         requestRedraw();
     }
+    // The same for the companion who is called with 0.
+    void setCompanionFigureSource(std::function<QByteArray()> source)
+    {
+        this->companion_figure_source = std::move(source);
+        this->companion_figure.clear();
+        requestRedraw();
+    }
     QString graphicsApiName() const;
     // Picking with the QRhi rules at the model's current camera: 2D
     // (map_bgfx_2d_picking.h) and the globe (MapBgfxGlobeNetwork::hitTest()).
@@ -721,13 +728,23 @@ private:
     };
     PlayerFigure player_figure;
     std::function<QByteArray()> player_figure_source;
-    bool preparePlayerFigure(const QByteArray &glb, QString &error);
-    bool loadPlayerFigure();
-    void showPlayerFigure(const std::vector<QMatrix4x4> &matrices);
+    // The one that goes with him, called with 0.
+    PlayerFigure companion_figure;
+    std::function<QByteArray()> companion_figure_source;
+    int companion_arrivals = 0;
+    double companion_crouch = 0.0;
+    void advanceCompanionFigure(const MapGlobeWalking &walking, double seconds);
+    bool preparePlayerFigure(PlayerFigure &figure, const QByteArray &glb, QString &error);
+    bool loadPlayerFigure(PlayerFigure &figure);
+    void showPlayerFigure(PlayerFigure &figure, const std::vector<QMatrix4x4> &matrices);
+    void movePlayerFigure(PlayerFigure &figure, const GeoWgs84Ellipsoid::EcefPositionD &feet, bool airborne, double seconds);
+    void settleSeatedFigure(PlayerFigure &figure, double seconds);
     void advancePlayerFigure(const MapGlobeWalking &walking, double seconds);
-    void appendPlayerFigure(std::vector<MapBgfxGlobeVehicleDrawPose> &poses);
-    // Directly after the vehicle's own pose; only for the driven one.
-    void appendSeatedFigure(const MapGlobeVehiclePlacement &vehicle, std::vector<MapBgfxGlobeVehicleDrawPose> &poses);
+    void appendPlayerFigure(PlayerFigure &figure, std::vector<MapBgfxGlobeVehicleDrawPose> &poses);
+    // Driver and passenger, directly after the vehicle's own pose; only for the driven one.
+    void appendSeatedFigures(const MapGlobeVehiclePlacement &vehicle, std::vector<MapBgfxGlobeVehicleDrawPose> &poses);
+    void appendSeatedFigure(PlayerFigure &figure, const MapGlobeSeat &seat, const MapGlobeVehiclePlacement &vehicle,
+                            MapBgfxGlobeVehicleDrawPose pose, std::vector<MapBgfxGlobeVehicleDrawPose> &poses);
     bool vehicle_upload_attempted = false;
     bool vehicle_ready = false;
     mutable MapBgfxGlobeNetwork globe_network;

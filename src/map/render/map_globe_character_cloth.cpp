@@ -412,7 +412,7 @@ void MapGlobeCharacterCloth::Impl::showHair(const Heading &heading, std::span<co
 }
 
 void MapGlobeCharacterCloth::advance(double seconds, std::span<const QMatrix4x4> skin, double heading_deg,
-                                     double east_mps, double north_mps, double up_mps, bool airborne)
+                                     double east_mps, double north_mps, double up_mps, bool airborne, double crouch_share)
 {
     Impl &own = *this->impl;
     if (!own.cloth && !own.hair)
@@ -436,6 +436,7 @@ void MapGlobeCharacterCloth::advance(double seconds, std::span<const QMatrix4x4>
     Cloth::Motion motion;
     motion.velocity = {east_mps, up_mps, north_mps};
     motion.grounded = !airborne && !own.seated;
+    motion.crouch = std::clamp(crouch_share, 0.0, 1.0);
     motion.restart = own.begin;
     if ((own.cloth && !own.worn()->advance(seconds, joints, motion)) || (own.hair && !own.hair->advance(seconds, joints, motion)))
         return;
@@ -450,5 +451,5 @@ void MapGlobeCharacterCloth::advance(double seconds, std::span<const QMatrix4x4>
 void MapGlobeCharacterCloth::build(const MapGlobeVehicleAsset &) {}
 void MapGlobeCharacterCloth::sit(bool) {}
 void MapGlobeCharacterCloth::restart() {}
-void MapGlobeCharacterCloth::advance(double, std::span<const QMatrix4x4>, double, double, double, double, bool) {}
+void MapGlobeCharacterCloth::advance(double, std::span<const QMatrix4x4>, double, double, double, double, bool, double) {}
 #endif

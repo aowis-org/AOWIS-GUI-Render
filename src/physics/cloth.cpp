@@ -224,7 +224,7 @@ bool Cloth::advance(double seconds, std::span<const Transform> joints, const Mot
     Impl &own = *this->impl;
     const JPH::Vec3 velocity(float(motion.velocity.x), float(motion.velocity.y), float(motion.velocity.z));
     if (joints.size() != own.joint_count || !std::isfinite(seconds) || seconds < 0.0 || velocity.IsNaN()
-        || !(velocity.LengthSq() < 1.0e4f))
+        || !(velocity.LengthSq() < 1.0e4f) || !(motion.crouch >= 0.0 && motion.crouch <= 1.0))
         return false;
     for (const Transform &joint : joints)
         if (!std::all_of(joint.begin(), joint.end(), [](float v) { return std::isfinite(v) && std::abs(v) < 100.0f; }))
@@ -243,12 +243,14 @@ bool Cloth::advance(double seconds, std::span<const Transform> joints, const Mot
         own.started = true;
     }
     interface.SetPosition(own.ground, JPH::RVec3(0, motion.grounded ? -0.5f : -3.0f, 0), JPH::EActivation::Activate);
-    const double longest = !own.hair && velocity.LengthSq() > RunningMps * RunningMps ? LongestRunningStepS : LongestStepS;
+    const double longest = !own.hair && (motion.crouch > 0.0 || velocity.LengthSq() > RunningMps * RunningMps) ? LongestRunningStepS : LongestStepS;
     const int steps = seconds > 0.0 ? std::clamp(int(std::ceil(seconds / longest - 1e-6)), 1, MostSteps) : 0;
     const float step = steps > 0 ? float(std::min(seconds, MostSteps * longest) / steps) : 0.0f;
     const JPH::Vec3 pull = restart || steps == 0 ? JPH::Vec3::sZero() : (own.last_velocity - velocity) / float(steps);
     const JPH::Vec3 jerk = pull.LengthSq() > MostPull * MostPull / float(steps * steps) ? pull.Normalized() * (MostPull / float(steps)) : pull;
     own.last_velocity = velocity;
+    const float crouch = float(motion.crouch);
+    const float pull_back = own.hair ? 1.0f : 1.0f - 0.85f * crouch;
     std::vector<JPH::Mat44> matrices(joints.size());
     std::vector<Transform> between(joints.begin(), joints.end());
     for (int i = restart ? 0 : 1; i <= steps; ++i) {
@@ -263,6 +265,7 @@ bool Cloth::advance(double seconds, std::span<const Transform> joints, const Mot
             if (!lock.Succeeded()) return false;
             JPH::Body &body = lock.GetBody();
             JPH::SoftBodyMotionProperties &cloth = *static_cast<JPH::SoftBodyMotionProperties *>(body.GetMotionProperties());
+            cloth.SetSkinnedMaxDistanceMultiplier(own.hair ? 1.0f : 1.0f + 3.0f * crouch);
             cloth.SkinVertices(body.GetCenterOfMassTransform(), matrices.data(), JPH::uint(matrices.size()), i == 0, own.allocator);
             if (i == 0) continue;
             // The figure is the frame of reference: when it speeds up, the
@@ -280,7 +283,7 @@ bool Cloth::advance(double seconds, std::span<const Transform> joints, const Mot
                 outwards.SetY(0.0f);
                 outwards = outwards.NormalizedOr(JPH::Vec3::sZero());
                 vertex.mVelocity += 0.8f * jerk + follow * (air - vertex.mVelocity)
-                    + step * (own.material.shape_rate * back + own.material.petticoat_rate * std::max(0.0f, back.Dot(outwards)) * outwards);
+                    + step * (pull_back * own.material.shape_rate * back + pull_back * own.material.petticoat_rate * std::max(0.0f, back.Dot(outwards)) * outwards);
             }
         }
         for (const Impl::Limb &limb : own.limbs) {
