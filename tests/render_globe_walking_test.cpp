@@ -155,6 +155,12 @@ int main()
     check(near(driving.drivingYaw(),5) && near(driving.drivingPitch(),5), "driving look offsets");
     driving.zoomChaseCamera(2);
     check(driving.chaseDistanceScale() < 1.0, "wheel zoom moves chase camera closer");
+    driving.setChaseNearestScale(0.45);
+    driving.zoomChaseCamera(100);
+    check(near(driving.chaseDistanceScale(),0.45), "as close as the vehicle allows");
+    driving.zoomChaseCamera(-100);
+    check(near(driving.chaseDistanceScale(),MapGlobeWalking::ChaseFarthestScale), "and far out");
+    driving.zoomChaseCamera(18);
     driving.resetChaseCamera();
     check(driving.advanceChaseCamera(0.1) && driving.drivingYaw() > 0 && driving.drivingYaw() < 5, "reset animates orbit");
     driving.advanceChaseCamera(2.0);
@@ -264,7 +270,10 @@ int main()
         followed.resolveFollowDistance(100.0, 0.016);
     check(near(followed.followDistanceM(), MapGlobeWalking::FollowDistanceM, 1e-9), "camera returns fully");
     followed.zoomChaseCamera(100.0);
-    check(followed.followDistanceM() > 1.4 && followed.followDistanceM() < 1.6, "nearest zoom");
+    check(followed.followDistanceM() > MapGlobeWalking::FollowHideDistanceM && followed.followDistanceM() < 0.9, "nearest zoom");
+    check(followed.playerFigureVisible(), "still seen from there");
+    followed.zoomChaseCamera(-100.0);
+    check(near(followed.followRequestedDistanceM(), 60.0, 1e-9), "farthest zoom");
     followed.resetChaseCamera();
     followed.resolveFollowDistance(0.4, 0.016);
     check(!followed.playerFigureVisible(), "figure hidden when squeezed against it");

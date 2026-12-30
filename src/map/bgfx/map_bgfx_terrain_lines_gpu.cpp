@@ -207,7 +207,7 @@ void MapBgfxTerrainLinesGpu::submit(const Screen &screen, const Drawing &drawing
         bgfx::setUniform(this->origin_uniform, origin);
         bgfx::setVertexBuffer(0, drawing.vertices);
         bgfx::setIndexBuffer(drawing.indices, 0, drawing.index_count);
-        bgfx::setState(LineState);
+        bgfx::setState(on_globe ? LineState | BGFX_STATE_DEPTH_TEST_LEQUAL : LineState);
         bgfx::submit(screen.view, this->program);
     }
 }

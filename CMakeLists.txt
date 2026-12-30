@@ -924,6 +924,7 @@ if(AOWIS_RENDER_BUILD_MAP_CORE)
         src/map/bgfx/map_bgfx_pan_reuse.h
         src/map/bgfx/bgfx_antialiasing.h
         src/map/bgfx/map_bgfx_hud_canvas.h
+        src/map/bgfx/map_bgfx_ground_depth.h
         src/map/bgfx/map_bgfx_terrain_lines.h
         src/map/bgfx/map_bgfx_hud_gpu.cpp
         src/map/bgfx/map_bgfx_hud_gpu.h
@@ -1159,7 +1160,7 @@ if(AOWIS_RENDER_BUILD_MAP)
         foreach(aowis_render_map_test IN ITEMS
                 bgfx_entity_style bgfx_2d_scene bgfx_2d_mesh bgfx_canvas_view bgfx_2d_picking map_bgfx_layer_visibility bgfx_hud bgfx_labels
                 map_bgfx_map_view map_input_focus_policy map_benchmark_key_filter bgfx_frame_coordinator_flush
-                terrain_line_mesh bgfx_vehicle_lighting)
+                terrain_line_mesh bgfx_ground_depth bgfx_vehicle_lighting)
             string(REPLACE "_" "-" aowis_render_map_test_name "${aowis_render_map_test}")
             add_executable(aowis-render-${aowis_render_map_test_name}-tests
                 tests/${aowis_render_map_test}_test.cpp)

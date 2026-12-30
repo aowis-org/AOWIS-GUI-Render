@@ -141,14 +141,15 @@ void MapGlobeWalking::zoomChaseCamera(double steps)
         return;
     if (followCamera())
     {
-        this->follow_scale = std::clamp(this->follow_scale * std::exp(-0.15 * steps), 0.45, 3.0);
+        this->follow_scale = std::clamp(this->follow_scale * std::exp(-0.15 * steps), FollowNearestScale, FollowFarthestScale);
         return;
     }
     if (!this->driving_vehicle || this->cockpit_camera)
         return;
     this->chase_reset_active = false;
     this->chase_transition_active = false;
-    this->chase_distance_scale = std::clamp(this->chase_distance_scale * std::exp(-0.15 * steps), 0.65, 4.0);
+    this->chase_distance_scale = std::clamp(this->chase_distance_scale * std::exp(-0.15 * steps), this->chase_nearest_scale,
+                                            ChaseFarthestScale);
 }
 
 void MapGlobeWalking::resetChaseCamera()

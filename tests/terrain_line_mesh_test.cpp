@@ -134,6 +134,30 @@ int main()
     sight.frustum.screen_sides[0] = {-std::sin(meridian), std::cos(meridian), 0.0, 0.0};
     check(hidden.updateHeights(terrain, sight, always) == Mesh::Heights::Current && samples == 203, "until it moves there");
 
+    // --- Long pieces follow the terrain -------------------------------------------------
+    MapBgfxTerrainLines straight;
+    straight.add({{8.0, 0.0, 2.0f, true}, {8.0009, 0.0, 4.0f, false}});
+    Mesh finer;
+    finer.buildGlobe(straight);
+    check(finer.size() == 12, "a point every 10 m");
+    terrain.height = [](double longitude, double, Mesh::Source *source)
+    {
+        *source = {1, 1};
+        return longitude > 8.0002 && longitude < 8.0007 ? 50.0 : 0.0;
+    };
+    sight = Mesh::Sight();
+    sight.eye = GeoWgs84Ellipsoid::geodeticToEcefD(8.0, 0.0, 5000.0);
+    check(finer.updateHeights(terrain, sight, always) == Mesh::Heights::Current, "heights of the new points");
+    const std::vector<Mesh::Vertex> bent = finer.vertices();
+    check(bent[0].height == 0.0f && bent[10].height == 50.0f && bent[22].height == 0.0f, "over the hill between its ends");
+    check(bent[0].signed_width == 2.0f && bent[22].signed_width == 4.0f && bent[10].signed_width > 2.5f
+              && bent[10].signed_width < 3.5f, "width in between");
+    MapBgfxTerrainLines wide;
+    wide.add({{0.0, 10.0}, {100.0, 10.0}, {-170.0, 10.0}});
+    Mesh coarse;
+    coarse.buildGlobe(wide);
+    check(coarse.size() > 3 && coarse.size() < 35000, "not too many");
+
     Mesh empty;
     empty.buildFlat(MapBgfxTerrainLines());
     empty.buildGlobe(MapBgfxTerrainLines());

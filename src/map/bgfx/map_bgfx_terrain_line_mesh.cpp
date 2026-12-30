@@ -8,6 +8,10 @@ namespace
 constexpr double EarthRadiusM = 6356752.0;
 // Unchanged vertices between two changes are uploaded with them.
 constexpr std::size_t MaximumGap = 128;
+// Longest piece of a line on the globe, about the terrain's finest cells;
+// longer where that would be too many points.
+constexpr double PieceM = 10.0;
+constexpr double MaximumAddedPoints = 30000.0;
 }
 
 void MapBgfxTerrainLineMesh::addPoints(const MapBgfxTerrainLines &lines)
@@ -51,9 +55,50 @@ void MapBgfxTerrainLineMesh::buildFlat(const MapBgfxTerrainLines &lines)
     }
 }
 
+void MapBgfxTerrainLineMesh::splitLongPieces()
+{
+    constexpr double MetresPerDegree = 111320.0;
+    // Enough for a decision; across the date line nothing is split.
+    const std::function<double(const Point &, const Point &)> length = [](const Point &a, const Point &b)
+    {
+        const double east = (b.longitude - a.longitude) * std::cos(a.latitude * MapBgfx2d::DegreesToRadians);
+        return std::abs(b.longitude - a.longitude) > 180.0 ? 0.0
+            : MetresPerDegree * std::hypot(east, b.latitude - a.latitude);
+    };
+    double total = 0.0;
+    for (std::size_t i = 0; i + 1 < this->points.size(); ++i)
+        if (!this->points[i].last)
+            total += length(this->points[i], this->points[i + 1]);
+    const double longest = std::max(PieceM, total / MaximumAddedPoints);
+    std::vector<Point> finer;
+    finer.reserve(this->points.size());
+    for (std::size_t i = 0; i < this->points.size(); ++i)
+    {
+        const Point &from = this->points[i];
+        finer.push_back(from);
+        if (from.last)
+            continue;
+        const Point &to = this->points[i + 1];
+        const int pieces = int(std::ceil(length(from, to) / longest));
+        for (int k = 1; k < pieces; ++k)
+        {
+            const double share = double(k) / pieces;
+            Point between = from;
+            between.first = false;
+            between.longitude = std::lerp(from.longitude, to.longitude, share);
+            between.latitude = std::lerp(from.latitude, to.latitude, share);
+            between.width = std::lerp(from.width, to.width, float(share));
+            between.edge = share < 0.5 ? from.edge : to.edge;
+            finer.push_back(between);
+        }
+    }
+    this->points = std::move(finer);
+}
+
 void MapBgfxTerrainLineMesh::buildGlobe(const MapBgfxTerrainLines &lines)
 {
     addPoints(lines);
+    splitLongPieces();
     if (this->points.empty())
         return;
     this->globe_origin = GeoWgs84Ellipsoid::geodeticToEcefD(

@@ -11,6 +11,7 @@ uniform vec4 u_line_viewport;
 // x: scale of the widths, y: added to them, in logical pixels.
 // z: 1 for the edges below the lines, else 0.
 uniform vec4 u_line_style;
+// The matrix gives the device's depth range.
 // The globe's camera, relative to the origin, and the origin in ECEF metres.
 uniform vec4 u_line_eye;
 uniform vec4 u_line_origin;
@@ -55,16 +56,25 @@ void main()
     vec2 offset = normal * extent * reach * shown;
     vec2 position = clip.xy + offset * 2.0 / u_line_viewport.xy * clip.w;
 
-    // Always in front: drawn over the terrain, without a depth test.
-    gl_Position = vec4(position, 0.0, clip.w);
+    float depth = clip.z;
 
     // Beyond the horizon the camera is below what is level there.
     float above = 1.0;
     if (u_line_viewport.w > 0.5)
     {
         vec3 up = normalize((u_line_origin.xyz + a_position) * vec3(1.0, 1.0, LINE_POLAR_SCALE));
-        above = (dot(u_line_eye.xyz - a_position, up) + a_texcoord2.z) * 0.001;
+        vec3 to_eye = u_line_eye.xyz - a_position;
+        above = (dot(to_eye, up) + a_texcoord2.z) * 0.001;
+        // The depth of a point a little nearer to the eye, or the terrain
+        // would swallow the line: MapBgfxGroundDepth::nearerShare().
+        float distance = max(length(to_eye), 0.01);
+        float sine = max(abs(dot(to_eye, up)) / distance, 0.02);
+        float share = min((0.10 + 0.004 * distance) / (sine * distance), 0.07);
+        vec4 nearer = mul(u_line_view_proj, vec4(a_position + to_eye * share, 1.0));
+        if (clip.w > 0.0 && nearer.w > 0.0)
+            depth = nearer.z / nearer.w * clip.w;
     }
+    gl_Position = vec4(position, depth, clip.w);
     // Linear on the screen: divided by the interpolated w again.
     v_line = vec4(extent * clip.w, half_width * clip.w, clip.w, above);
     v_edge = mix(1.0, a_texcoord2.y, u_line_style.z) * shown;

@@ -1,5 +1,6 @@
 #include "map/render/map_globe_companion.h"
 
+#include <array>
 #include <cstdio>
 #include <functional>
 
@@ -31,7 +32,7 @@ struct Scene
         {
             this->player.x += x_mps * step;
             this->player.y += y_mps * step;
-            this->last = this->mind.advance({this->player, this->self, this->crouched, false}, step);
+            this->last = this->mind.advance({this->player, this->self, this->crouched, false, 0, {}}, step);
             this->jumps += this->last.jump ? 1 : 0;
             const double x = this->self.x + this->last.x_mps * step, y = this->self.y + this->last.y_mps * step;
             if (this->blocked(x, y))
@@ -94,6 +95,27 @@ int main()
         check(s.jumps > 0 && !s.last.lost, "jumps where he is stuck");
         s.run(5.0, 3.0, 0.0);
         check(s.last.lost, "gives up in the end");
+    }
+    {
+        // Two on the same spot part and stop.
+        std::array<MapGlobeCompanion, 2> minds;
+        std::array<MapGlobeCompanion::Point, 2> places{{{1.5, 0.0, 0.0}, {1.5, 0.0, 0.0}}};
+        double speed = 0.0;
+        for (int i = 0; i < 300; ++i)
+        {
+            std::array<MapGlobeCompanion::Decision, 2> decisions;
+            for (std::size_t k = 0; k < 2; ++k)
+                decisions[k] = minds[k].advance({{}, places[k], false, false, int(k), {places[1 - k]}}, 1.0 / 60);
+            for (std::size_t k = 0; k < 2; ++k)
+            {
+                places[k].x += decisions[k].x_mps / 60;
+                places[k].y += decisions[k].y_mps / 60;
+            }
+            speed = std::hypot(decisions[0].x_mps, decisions[0].y_mps) + std::hypot(decisions[1].x_mps, decisions[1].y_mps);
+        }
+        const double gap = std::hypot(places[0].x - places[1].x, places[0].y - places[1].y);
+        check(gap > 0.75 && gap < 2.5, "companions keep apart", gap);
+        check(speed < 0.05, "and then stand still", speed);
     }
     {
         Scene s;

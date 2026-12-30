@@ -277,8 +277,8 @@ the simulated body; it is hidden in the cockpit view and when the camera falls b
 to the seat. `mapGlobeSeat()` in `map_globe_character_seat.cpp` gives hips, grips
 and pedals of each vehicle in its model's axes and has to follow the models.
 `mapGlobeSeatedPose()` solves arms and legs from the figure's own bone lengths, so
-people of different height fit; who would touch the roof leans back, who cannot reach the grips bends forwards or rounds the
-back. This needs the joint names of the built-in figure (`pelvis`, `spine`, `spine1`,
+people of different height fit; who would touch the roof leans back, who cannot reach
+the grips bends forwards or rounds the back. This needs the joint names of the built-in figure (`pelvis`, `spine`, `spine1`,
 `spine2`, `neck`, `head`, and with `_L`/`_R` `clavicle`, `upper_arm`, `forearm`,
 `hand`, `finger1`, `finger4`, `thigh`, `calf`, `foot`, `toe`); a figure without them
 walks, but does not show in vehicles. Seated, a skirt is gathered around the
@@ -289,13 +289,14 @@ from 1.80 to 1.25 m, the eyes come down, the pace drops to 1.3 m/s, and the play
 stands up again as soon as there is room. No clip is needed; the animator bends the
 legs of the others (joints `pelvis`, `neck`, `thigh`, `calf`, `foot`).
 
-The key 0 calls a companion or sends him away. `MapGlobeCompanion` walks along the
-player's track at the player's pace, stops two metres away, steps aside, crouches
-with him, jumps where he is stuck and turns up behind the player if he lost touch.
-In the SHERP and the buggies he takes the passenger seat (`mapGlobePassengerSeat()`);
-the motorbike has none, so he runs along, stays behind and is back after dismounting.
-`setCompanionFigureSource()` offers a figure for him, otherwise it is the built-in one.
-Without physics there is no companion.
+The key 0 calls a companion, up to twelve, and 9 sends the last one away. They look
+like the player and share his images on the graphics card. `MapGlobeCompanion` walks
+along the player's track at the player's pace, stops about two metres away, keeps
+apart from the others, steps aside, crouches with him, jumps where he is stuck and
+turns up behind the player if he lost touch. In the SHERP and the buggies the first
+one takes the passenger seat (`mapGlobePassengerSeat()`); the others, and all of them
+with the motorbike, run along, stay behind and are back after getting off. Without
+physics there are no companions.
 
 Clothes can be simulated by Jolt (`MapGlobeCharacterCloth`, `physics/cloth.h`): a
 skinned primitive with the float attribute `_CLOTH_FREEDOM` hangs from the

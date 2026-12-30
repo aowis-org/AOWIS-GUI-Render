@@ -53,6 +53,16 @@ inline double mapGlobeChaseMinimumDistance(aowis::physics::Vector half_extent, d
     return std::hypot(half_extent.x, half_extent.y, half_extent.z) + clearance;
 }
 
+// What the camera needs around itself.
+inline constexpr double MapGlobeChaseClearanceM = 0.30;
+// The mouse wheel stops here instead of asking for a place inside that.
+inline double mapGlobeVehicleChaseNearestScale(aowis::physics::Vector half_extent)
+{
+    const MapGlobeVehicleChase usual = mapGlobeVehicleChaseCamera({}, half_extent);
+    return 1.02 * mapGlobeChaseMinimumDistance(half_extent, MapGlobeChaseClearanceM)
+        / std::hypot(usual.eye.x, usual.eye.y, usual.eye.z);
+}
+
 // The occupied vehicle is ignored by the physics sweep. Independently
 // reject chords that pass through its conservative clearance sphere.
 inline bool mapGlobeChaseSegmentOutside(aowis::physics::Vector center,

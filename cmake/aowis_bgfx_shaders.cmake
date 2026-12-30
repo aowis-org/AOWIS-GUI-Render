@@ -34,7 +34,7 @@ set(AOWIS_BGFX_SHADER_NAMES
     vs_icon_2d fs_icon_2d vs_flow_2d fs_flow_2d
     vs_imagery_2d fs_imagery_2d
     fs_heatmap_2d
-    vs_hud fs_hud fs_label_sdf
+    vs_hud fs_hud fs_label_sdf vs_hud_ground
     vs_terrain_line fs_terrain_line
     vs_globe_surface fs_globe_surface vs_globe_surface_shadow fs_globe_surface_shadow
     vs_globe_wireframe fs_globe_wireframe

@@ -448,8 +448,21 @@ int main(int argc, char **argv)
         gpu.pose(joints,std::span<const MapBgfxGlobeVehicleGpu::PosedVertex>(cloth.data(),2));
         std::memcpy(values.data(),bgfx::mock::vertex_update_history.back().bytes.data(),sizeof(values));
         expect(at(9,1) && at(19,2) && at(20,2),"incomplete cloth stays on the skeleton");
-        gpu.clear();
-        expect(bgfx::mock::destroyed_vertex_buffers == 2 && bgfx::mock::destroyed_static_index_buffers == 2,"skinned buffers released");
+        {
+            // The same figure again: its own pose, everything else shared.
+            const unsigned int textures = bgfx::mock::created_textures, released = bgfx::mock::destroyed_textures;
+            MapBgfxGlobeVehicleGpu twin;
+            expect(twin.uploadLike(gpu),"twin upload");
+            expect(bgfx::mock::created_textures == textures && bgfx::mock::created_static_index_buffers == 2
+                && bgfx::mock::created_vertex_buffers == 3,"a twin shares images and indices");
+            twin.pose(joints);
+            expect(draw(twin) == 1,"twin draw");
+            gpu.clear();
+            expect(bgfx::mock::destroyed_textures == released && draw(twin) == 1,"shared images outlive the first one");
+            twin.clear();
+            expect(bgfx::mock::destroyed_textures > released,"and go with the last");
+        }
+        expect(bgfx::mock::destroyed_vertex_buffers == 3 && bgfx::mock::destroyed_static_index_buffers == 2,"skinned buffers released");
     }
     bgfx::mock::reset();
     {

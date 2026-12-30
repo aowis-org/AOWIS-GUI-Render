@@ -86,6 +86,8 @@ int main()
     CHECK(gpu.prepareGlobe(first, terrain, sight, some));
     gpu.drawGlobe(screen, style, {}, sight.eye);
     CHECK(submissions.size() == 1 && created_vertex_buffers == 1 && vertex_updates == 0);
+    // Hidden by mountains and vehicles, but hides nothing itself.
+    CHECK((submissions[0].state & BGFX_STATE_DEPTH_TEST_LEQUAL) != 0 && (submissions[0].state & BGFX_STATE_WRITE_Z) == 0);
     // Other terrain below: updated in place.
     ground = 20.0;
     terrain.revision = 2;

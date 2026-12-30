@@ -38,7 +38,8 @@ public:
 
     // In Web Mercator world units.
     void buildFlat(const MapBgfxTerrainLines &lines);
-    // In ECEF metres. Nothing is drawn before updateHeights().
+    // In ECEF metres. Long pieces get more points, so that they follow the
+    // terrain instead of cutting through it. Nothing is drawn before updateHeights().
     void buildGlobe(const MapBgfxTerrainLines &lines);
 
     // What the positions are relative to, so that floats are precise enough.
@@ -122,6 +123,7 @@ private:
     };
 
     void addPoints(const MapBgfxTerrainLines &lines);
+    void splitLongPieces();
     void addChunks();
     static bool inSight(const Chunk &chunk, const Sight &sight);
     void lookUp(Chunk *chunk, const Terrain &terrain);

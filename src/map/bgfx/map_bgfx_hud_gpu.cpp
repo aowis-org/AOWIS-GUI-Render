@@ -6,6 +6,7 @@
 #include <QImage>
 #include <QRect>
 
+#include <algorithm>
 #include <cstring>
 
 namespace
@@ -37,7 +38,9 @@ bool MapBgfxHudGpu::initialize()
         .add(bgfx::Attrib::TexCoord0, 2, bgfx::AttribType::Float)
         .add(bgfx::Attrib::Color0, 4, bgfx::AttribType::Uint8, true)
         .end();
+    this->depth_layout.begin().add(bgfx::Attrib::TexCoord1, 2, bgfx::AttribType::Float).end();
     this->program = MapBgfxBackend::loadProgram("vs_hud", "fs_hud");
+    this->ground_program = MapBgfxBackend::loadProgram("vs_hud_ground", "fs_hud");
     this->viewport_uniform = bgfx::createUniform("u_hud_viewport", bgfx::UniformType::Vec4);
     this->atlas_sampler = bgfx::createUniform("s_hud_atlas", bgfx::UniformType::Sampler);
     this->atlas_generation = 0;
@@ -53,8 +56,8 @@ bool MapBgfxHudGpu::initialize()
 
 bool MapBgfxHudGpu::ready() const
 {
-    return bgfx::isValid(this->program) && bgfx::isValid(this->viewport_uniform)
-        && bgfx::isValid(this->atlas_sampler);
+    return bgfx::isValid(this->program) && bgfx::isValid(this->ground_program)
+        && bgfx::isValid(this->viewport_uniform) && bgfx::isValid(this->atlas_sampler);
 }
 
 void MapBgfxHudGpu::release()
@@ -62,6 +65,7 @@ void MapBgfxHudGpu::release()
     destroyHandle(&this->atlas_texture);
     destroyHandle(&this->atlas_sampler);
     destroyHandle(&this->viewport_uniform);
+    destroyHandle(&this->ground_program);
     destroyHandle(&this->program);
     this->atlas_width = 0;
     this->atlas_height = 0;
@@ -161,25 +165,68 @@ bool MapBgfxHudGpu::copyToTransient(const MapBgfxHudCanvas &canvas, const QPoint
     return true;
 }
 
+bool MapBgfxHudGpu::groundDepths(const MapBgfxHudCanvas &canvas, const GroundDepth &ground_depth,
+                                 bgfx::TransientVertexBuffer *depths)
+{
+    const uint32_t count = uint32_t(canvas.vertices().size());
+    if (bgfx::getAvailTransientVertexBuffer(count, this->depth_layout) < count)
+        return false;
+    bgfx::allocTransientVertexBuffer(depths, count, this->depth_layout);
+    float *target = reinterpret_cast<float *>(depths->data);
+    std::fill_n(target, std::size_t(count) * 2, 0.0f);
+    for (const MapBgfxHudCanvas::GroundMark &mark : canvas.groundMarks())
+        for (qsizetype i = mark.first_vertex; i < mark.end_vertex; ++i)
+        {
+            const MapBgfxHudVertex &vertex = canvas.vertices().at(i);
+            target[2 * i] = ground_depth(mark, double(vertex.x), double(vertex.y));
+        }
+    return true;
+}
+
 void MapBgfxHudGpu::draw(bgfx::ViewId view, const MapBgfxHudCanvas &canvas,
                          const QSizeF &logical_viewport, const QPointF &offset,
-                         const std::function<void()> &draw_terrain_lines)
+                         const std::function<void()> &draw_terrain_lines, const GroundDepth &ground_depth)
 {
     bgfx::TransientVertexBuffer vertices;
     bgfx::TransientIndexBuffer indices;
     const bool drawable = copyToTransient(canvas, offset, &vertices, &indices);
     const float viewport[4] = {float(logical_viewport.width()), float(logical_viewport.height()),
                                0.0f, 0.0f};
-    const std::function<void(qsizetype, qsizetype)> submit = [&](qsizetype from, qsizetype to)
+    bgfx::TransientVertexBuffer depths;
+    const bool grounded = drawable && ground_depth && !canvas.groundMarks().isEmpty()
+        && groundDepths(canvas, ground_depth, &depths);
+    const std::function<void(qsizetype, qsizetype, bool)> submit_part = [&](qsizetype from, qsizetype to, bool on_ground)
     {
         if (!drawable || from >= to)
             return;
         bgfx::setUniform(this->viewport_uniform, viewport);
         bgfx::setVertexBuffer(0, &vertices);
+        if (on_ground)
+            bgfx::setVertexBuffer(1, &depths);
         bgfx::setIndexBuffer(&indices, uint32_t(from), uint32_t(to - from));
         bgfx::setTexture(0, this->atlas_sampler, this->atlas_texture, uint32_t(kAtlasSamplerFlags));
-        bgfx::setState(kHudState);
-        bgfx::submit(view, this->program);
+        bgfx::setState(on_ground ? kHudState | BGFX_STATE_DEPTH_TEST_LEQUAL : kHudState);
+        bgfx::submit(view, on_ground ? this->ground_program : this->program);
+    };
+    // Marks that follow each other are one draw call.
+    const std::function<void(qsizetype, qsizetype)> submit = [&](qsizetype from, qsizetype to)
+    {
+        qsizetype ground_from = from, ground_to = from;
+        if (grounded)
+            for (const MapBgfxHudCanvas::GroundMark &mark : canvas.groundMarks())
+            {
+                if (mark.first_index < from || mark.end_index > to || mark.first_index == mark.end_index)
+                    continue;
+                if (mark.first_index != ground_to)
+                {
+                    submit_part(ground_from, ground_to, true);
+                    submit_part(ground_to, mark.first_index, false);
+                    ground_from = mark.first_index;
+                }
+                ground_to = mark.end_index;
+            }
+        submit_part(ground_from, ground_to, true);
+        submit_part(ground_to, to, false);
     };
     const qsizetype below = draw_terrain_lines ? canvas.terrainLines().below : 0;
     submit(0, below);

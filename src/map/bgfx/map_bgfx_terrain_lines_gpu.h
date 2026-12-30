@@ -48,7 +48,8 @@ public:
                       const std::function<bool(bool missing)> &time_left);
     // What the matrix of drawGlobe() is relative to.
     GeoWgs84Ellipsoid::EcefPositionD globeOrigin() const { return this->globe.mesh.globeOrigin(); }
-    // view_projection: column by column.
+    // Hidden by whatever the view has drawn in front of them.
+    // view_projection: column by column, with the device's depth range.
     void drawGlobe(const Screen &screen, const MapBgfxTerrainLineStyle &style,
                    const std::array<float, 16> &view_projection,
                    const GeoWgs84Ellipsoid::EcefPositionD &eye);

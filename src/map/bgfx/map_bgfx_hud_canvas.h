@@ -93,7 +93,39 @@ public:
         this->vertex_list.clear();
         this->index_list.clear();
         this->lines = TerrainLines();
+        this->ground_marks.clear();
+        this->marking_ground = false;
     }
+
+    // What is drawn from here to endGroundMark() lies on the ground of the
+    // globe at that place: mountains, vehicles and all else in front hide it.
+    // Only on the globe's overlay (MapBgfxMapView::setGlobeOverlayBuilder()).
+    struct GroundMark
+    {
+        double longitude = 0.0;
+        double latitude = 0.0;
+        // Of vertices() and indices(), the end excluded.
+        qsizetype first_vertex = 0;
+        qsizetype end_vertex = 0;
+        qsizetype first_index = 0;
+        qsizetype end_index = 0;
+    };
+    void beginGroundMark(double longitude, double latitude)
+    {
+        endGroundMark();
+        this->ground_marks.append({longitude, latitude, this->vertex_list.size(), 0, this->index_list.size(), 0});
+        this->marking_ground = true;
+    }
+    void endGroundMark()
+    {
+        if (!this->marking_ground)
+            return;
+        this->marking_ground = false;
+        GroundMark &mark = this->ground_marks.last();
+        mark.end_vertex = this->vertex_list.size();
+        mark.end_index = this->index_list.size();
+    }
+    const QVector<GroundMark> &groundMarks() const { return this->ground_marks; }
 
     // Lines on the ground that the graphics card keeps, above everything
     // drawn so far and below everything drawn after. Only on the overlay of
@@ -577,6 +609,8 @@ private:
     QVector<MapBgfxHudVertex> vertex_list;
     QVector<quint32> index_list;
     TerrainLines lines;
+    QVector<GroundMark> ground_marks;
+    bool marking_ground = false;
     float white_u = 0.0f;
     float white_v = 0.0f;
 };

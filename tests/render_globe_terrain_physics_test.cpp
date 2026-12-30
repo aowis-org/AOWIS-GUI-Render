@@ -606,7 +606,7 @@ int main()
     // On the motorbike there is no seat for him, but he is back afterwards.
     using Place = MapGlobeTerrainPhysics::Companion::Place;
     const std::function<double()> apart = [&]() {
-        const GeoWgs84Ellipsoid::EcefPositionD a = physics.companion()->feet, b = rider.feetPosition();
+        const GeoWgs84Ellipsoid::EcefPositionD a = physics.companions()[0].feet, b = rider.feetPosition();
         return std::hypot(a.x-b.x,a.y-b.y,a.z-b.z);
     };
     const std::function<bool(int,double,bool)> walk = [&](int steps,double forward,bool running) {
@@ -614,25 +614,40 @@ int main()
             if (physics.advanceWalking(surface,rider,0,forward,1.0/60,running)==Step::Waiting) return false;
         return true;
     };
-    CHECK(!physics.companion());
-    physics.callCompanion();
-    CHECK(walk(30,0,false) && physics.companion() && physics.companion()->place==Place::OnFoot && physics.companion()->arrivals==1);
-    CHECK(apart()>1.0 && apart()<3.5 && !physics.companion()->airborne);
+    CHECK(physics.companions().empty() && !physics.dismissCompanion());
+    CHECK(physics.callCompanion());
+    CHECK(walk(30,0,false) && physics.companions().size()==1 && physics.companions()[0].place==Place::OnFoot && physics.companions()[0].arrivals==1);
+    CHECK(apart()>1.0 && apart()<3.5 && !physics.companions()[0].airborne);
     CHECK(physics.toggleMotorbikeDriving(surface,rider,bikeBounds,vehicles) && walk(5,0,false));
-    CHECK(physics.companion()->place==Place::OnFoot);
+    CHECK(physics.companions()[0].place==Place::OnFoot);
     for (int i=0;i<60;++i) CHECK(physics.advanceWalking(surface,rider,0,0,1.0/60,false)!=Step::Waiting);
     CHECK(physics.toggleMotorbikeDriving(surface,rider,bikeBounds,vehicles));
-    CHECK(walk(420,1,false) && apart()>1.2 && apart()<4.5 && physics.companion()->arrivals==1);
+    CHECK(walk(420,1,false) && apart()>1.2 && apart()<4.5 && physics.companions()[0].arrivals==1);
     rider.setCrouch(true);
-    CHECK(walk(60,0,false) && rider.crouchShare()==1.0 && physics.companion()->crouched);
+    CHECK(walk(60,0,false) && rider.crouchShare()==1.0 && physics.companions()[0].crouched);
     const GeoWgs84Ellipsoid::EcefPositionD before = rider.feetPosition();
     CHECK(walk(60,-1,true)); // away from the parked SHERP
     const GeoWgs84Ellipsoid::EcefPositionD after = rider.feetPosition();
     CHECK(std::abs(std::hypot(after.x-before.x,after.y-before.y,after.z-before.z)-MapGlobeWalkingMotion::CrouchSpeedMps)<.1);
     rider.setCrouch(false);
-    CHECK(walk(60,0,false) && rider.crouchShare()==0.0 && !physics.companion()->crouched);
-    physics.dismissCompanion();
-    CHECK(walk(2,0,false) && !physics.companion());
+    CHECK(walk(60,0,false) && rider.crouchShare()==0.0 && !physics.companions()[0].crouched);
+    // Several: none stands in another one, and they come along together.
+    while (physics.callCompanion()) continue;
+    CHECK(physics.companions().size()==MapGlobeTerrainPhysics::MaximumCompanions);
+    CHECK(walk(60,0,false) && walk(300,-1,false) && walk(240,0,false));
+    for (const MapGlobeTerrainPhysics::Companion &one : physics.companions())
+    {
+        CHECK(one.place==Place::OnFoot && one.arrivals==1);
+        const GeoWgs84Ellipsoid::EcefPositionD player = rider.feetPosition();
+        CHECK(std::hypot(one.feet.x-player.x,one.feet.y-player.y,one.feet.z-player.z)<9.0);
+        for (const MapGlobeTerrainPhysics::Companion &other : physics.companions())
+            CHECK(one.id==other.id || std::hypot(one.feet.x-other.feet.x,one.feet.y-other.feet.y,one.feet.z-other.feet.z)>.55);
+    }
+    const int last = physics.companions().back().id;
+    CHECK(physics.dismissCompanion() && physics.companions().size()==MapGlobeTerrainPhysics::MaximumCompanions-1
+        && physics.companions().back().id!=last);
+    physics.dismissCompanions();
+    CHECK(walk(2,0,false) && physics.companions().empty());
     physics.reset();
 
     // All types coexist. Board each buggy from the open driver's side,
@@ -689,16 +704,16 @@ int main()
         CHECK(physics.advanceWalking(surface,carDriver,0,0,1.0/60,false)!=Step::Waiting);
         CHECK(carDriver.cockpitCamera() && !physics.seatedFigureVisible());
         // The companion rides in the other seat and gets off with the driver.
-        physics.callCompanion();
+        CHECK(physics.callCompanion() && physics.callCompanion());
         CHECK(physics.advanceWalking(surface,carDriver,0,0,1.0/60,false)!=Step::Waiting);
-        CHECK(physics.companion()->place==Place::Riding);
+        CHECK(physics.companions()[0].place==Place::Riding && physics.companions()[1].place!=Place::Riding);
         CHECK(physics.toggleSideEntryDriving(surface,carDriver,kindBounds,vehicles,kind));
         CHECK(!physics.drivingVehicle() && !carDriver.drivingVehicle());
         CHECK(physics.advanceWalking(surface,carDriver,0,0,1.0/60,false)!=Step::Waiting);
-        CHECK(physics.companion()->place==Place::OnFoot);
+        CHECK(physics.companions()[0].place==Place::OnFoot);
         physics.reset();
-        CHECK(physics.companion()->place==Place::Away);
-        physics.dismissCompanion();
+        CHECK(physics.companions()[0].place==Place::Away);
+        physics.dismissCompanions();
     }
 
     // A highly magnified, high-latitude view crossing the date line must

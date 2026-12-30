@@ -3,6 +3,7 @@
 
 #include "map/render/map_globe_vehicle_asset.h"
 
+#include <cmath>
 #include <vector>
 
 // Turns the player's movement over the ground into a pose of the walking
@@ -20,6 +21,8 @@ public:
     void useStridesOf(const MapGlobeVehicleAsset &asset);
     // Standing still, looking this way.
     void reset(double heading_deg);
+    // Not in step with others who started at the same time.
+    void startLater(double seconds) { this->clock_s = seconds; this->step_phase = seconds - std::floor(seconds); }
     // Horizontal distance actually covered since the last call.
     void advance(double seconds, double east_m, double north_m, bool airborne);
 

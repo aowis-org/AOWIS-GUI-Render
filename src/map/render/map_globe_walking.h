@@ -57,6 +57,12 @@ public:
     double drivingYaw() const { return this->driving_yaw; }
     double drivingPitch() const { return this->driving_pitch; }
     double chaseDistanceScale() const { return this->chase_distance_scale; }
+    // How close the wheel may get to the vehicle that is driven.
+    void setChaseNearestScale(double scale)
+    {
+        this->chase_nearest_scale = std::min(scale, 1.0);
+        this->chase_distance_scale = std::max(this->chase_distance_scale, this->chase_nearest_scale);
+    }
     void setChaseDefaultAngle(double degrees) { this->chase_default_angle = degrees; }
     double chaseRecoveryAngle(double required, double seconds) const;
     void setChaseCorrection(double degrees) { this->chase_correction = degrees; }
@@ -108,6 +114,10 @@ public:
     // Too close to an obstacle the figure would fill the picture.
     bool playerFigureVisible() const { return followCamera() && followDistanceM() >= FollowHideDistanceM; }
     static constexpr double FollowDistanceM = 3.4;
+    // Mouse wheel: 0.85 to 60 m on foot, up to 12 times as far as usual in a vehicle.
+    static constexpr double FollowNearestScale = 0.25;
+    static constexpr double FollowFarthestScale = 60.0 / FollowDistanceM;
+    static constexpr double ChaseFarthestScale = 12.0;
     static constexpr double FollowPivotHeightM = 1.50;
     static constexpr double FollowHideDistanceM = 0.75;
     // The camera looks at the pivot between the player's shoulders. Distance
@@ -165,6 +175,7 @@ private:
     double driving_pitch = 0.0;
     double chase_distance_scale = 1.0;
     double chase_default_angle = 0.0;
+    double chase_nearest_scale = 0.65;
     double chase_actual_distance = -1.0;
     double chase_correction = 0.0;
     double chase_emergency_yaw = 0.0;

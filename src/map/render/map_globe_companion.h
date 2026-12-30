@@ -4,6 +4,7 @@
 #include "map/render/map_globe_walking_motion.h"
 
 #include <deque>
+#include <vector>
 
 // How the companion follows the player on foot: along his track, so around
 // what he went around, at his pace, crouching when he does. Works in any
@@ -16,6 +17,7 @@ public:
     static constexpr double RestM = 2.0;
     // Too near: steps aside.
     static constexpr double PersonalM = 0.9;
+    static constexpr double BesideOthersM = 1.05;
     // Beyond this he has lost touch and turns up near the player instead.
     static constexpr double LostM = 60.0;
     static constexpr double FastestMps = 8.5;
@@ -34,6 +36,10 @@ public:
         Point self;
         bool player_crouched = false;
         bool self_airborne = false;
+        // Those with a higher rank stop a little farther away.
+        int rank = 0;
+        // Other companions, to keep apart from.
+        std::vector<Point> others;
     };
     struct Decision
     {
@@ -51,6 +57,7 @@ private:
     std::deque<Point> track; // of the player, oldest first
     bool following = false;
     bool aside = false;
+    bool crowded = false;
     bool crouched = false;
     double crouch_delay_s = 0.0;
     double player_x_mps = 0.0;

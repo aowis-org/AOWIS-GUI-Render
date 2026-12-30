@@ -5,6 +5,7 @@
 #include "map/bgfx/map_bgfx_globe_vehicle_lighting.h"
 #include <bgfx/bgfx.h>
 #include <array>
+#include <memory>
 #include <span>
 #include <vector>
 
@@ -18,6 +19,9 @@ public:
     MapBgfxGlobeVehicleGpu(const MapBgfxGlobeVehicleGpu &) = delete;
     MapBgfxGlobeVehicleGpu &operator=(const MapBgfxGlobeVehicleGpu &) = delete;
     bool upload(const MapGlobeVehicleAsset &asset, bool articulateSherp = true, bool articulateMotorbike = false, bool articulateBuggy = false);
+    // The same figure again: with its own pose, but the images and everything
+    // else that never changes only once on the graphics card.
+    bool uploadLike(const MapBgfxGlobeVehicleGpu &other);
     void clear();
     // Moves a skinned figure's vertices (one matrix per slot of the asset's
     // skin, GLB axes) before it is drawn in this frame. No effect without skin.
@@ -54,15 +58,23 @@ private:
         std::array<quint8,4> joints;
         std::array<float,4> weights;
     };
+    // Destroyed with the last batch that draws them.
+    struct Lasting {
+        bgfx::IndexBufferHandle indices = BGFX_INVALID_HANDLE;
+        bgfx::TextureHandle texture = BGFX_INVALID_HANDLE;
+        bgfx::TextureHandle detail = BGFX_INVALID_HANDLE;
+        Lasting() = default;
+        ~Lasting();
+        Lasting(const Lasting &) = delete;
+        Lasting &operator=(const Lasting &) = delete;
+    };
     struct Batch {
         bgfx::VertexBufferHandle vertices = BGFX_INVALID_HANDLE;
         // A skinned batch has indexed, dynamic vertices instead.
         bgfx::DynamicVertexBufferHandle skinned_vertices = BGFX_INVALID_HANDLE;
-        bgfx::IndexBufferHandle indices = BGFX_INVALID_HANDLE;
-        std::vector<SkinVertex> skin;
+        std::shared_ptr<const std::vector<SkinVertex>> skin;
+        std::shared_ptr<Lasting> lasting;
         bool cloth = false;
-        bgfx::TextureHandle texture = BGFX_INVALID_HANDLE;
-        bgfx::TextureHandle detail = BGFX_INVALID_HANDLE;
         MapBgfxGlobeVehicleLighting::Material material;
         bool blend = false;
         int wheel = -1;

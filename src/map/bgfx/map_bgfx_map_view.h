@@ -38,6 +38,7 @@
 
 #include <bgfx/bgfx.h>
 
+#include <QThreadPool>
 #include <QElapsedTimer>
 #include <QEvent>
 #include <QFont>
@@ -236,14 +237,8 @@ public:
     void setPlayerFigureSource(std::function<QByteArray()> source)
     {
         this->player_figure_source = std::move(source);
+        this->companion_figures.clear();
         this->player_figure.clear();
-        requestRedraw();
-    }
-    // The same for the companion who is called with 0.
-    void setCompanionFigureSource(std::function<QByteArray()> source)
-    {
-        this->companion_figure_source = std::move(source);
-        this->companion_figure.clear();
         requestRedraw();
     }
     QString graphicsApiName() const;
@@ -710,7 +705,7 @@ private:
     struct PlayerFigure
     {
         MapBgfxGlobeVehicleGpu gpu;
-        MapGlobeVehicleAsset asset; // skeleton and clips; no meshes or images
+        MapGlobeVehicleAsset asset; // without images
         MapGlobeVehicleBounds bounds; // roomy enough for every pose
         MapGlobeCharacterAnimator animator;
         MapGlobeCharacterCloth cloth;
@@ -728,19 +723,30 @@ private:
     };
     PlayerFigure player_figure;
     std::function<QByteArray()> player_figure_source;
-    // The one that goes with him, called with 0.
-    PlayerFigure companion_figure;
-    std::function<QByteArray()> companion_figure_source;
-    int companion_arrivals = 0;
-    double companion_crouch = 0.0;
-    void advanceCompanionFigure(const MapGlobeWalking &walking, double seconds);
+    // Those who go with him, called with 0: he again, each with a pose of its own.
+    struct CompanionFigure
+    {
+        int id = 0;
+        int arrivals = 0;
+        double crouch = 0.0;
+        PlayerFigure figure;
+    };
+    std::vector<std::unique_ptr<CompanionFigure>> companion_figures; // as companions()
+    void advanceCompanionFigures(const MapGlobeWalking &walking, double seconds);
+    void advanceCompanionFigure(CompanionFigure &own, const MapGlobeTerrainPhysics::Companion &companion,
+                                const MapGlobeWalking &walking, double seconds);
     bool preparePlayerFigure(PlayerFigure &figure, const QByteArray &glb, QString &error);
     bool loadPlayerFigure(PlayerFigure &figure);
     void showPlayerFigure(PlayerFigure &figure, const std::vector<QMatrix4x4> &matrices);
     void movePlayerFigure(PlayerFigure &figure, const GeoWgs84Ellipsoid::EcefPositionD &feet, bool airborne, double seconds);
     void settleSeatedFigure(PlayerFigure &figure, double seconds);
     void advancePlayerFigure(const MapGlobeWalking &walking, double seconds);
-    void appendPlayerFigure(PlayerFigure &figure, std::vector<MapBgfxGlobeVehicleDrawPose> &poses);
+    // All figures on foot. Their clothes are the most work, so they move at the
+    // same time on several processors.
+    void appendFiguresOnFoot(std::vector<MapBgfxGlobeVehicleDrawPose> &poses);
+    void appendPlayerFigure(PlayerFigure &figure, const std::vector<QMatrix4x4> &matrices,
+                            std::vector<MapBgfxGlobeVehicleDrawPose> &poses);
+    QThreadPool figure_workers;
     // Driver and passenger, directly after the vehicle's own pose; only for the driven one.
     void appendSeatedFigures(const MapGlobeVehiclePlacement &vehicle, std::vector<MapBgfxGlobeVehicleDrawPose> &poses);
     void appendSeatedFigure(PlayerFigure &figure, const MapGlobeSeat &seat, const MapGlobeVehiclePlacement &vehicle,

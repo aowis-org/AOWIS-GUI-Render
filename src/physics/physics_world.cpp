@@ -906,7 +906,7 @@ JPH::RefConst<JPH::Shape> uprightCapsule(double radius_m, double height_m) {
     const JPH::ShapeSettings::ShapeResult shape = translated.Create();
     return shape.HasError() ? JPH::RefConst<JPH::Shape>() : JPH::RefConst<JPH::Shape>(shape.Get().GetPtr());
 }
-constexpr std::size_t MaximumCharacters = 8;
+constexpr std::size_t MaximumCharacters = 16;
 }
 World::Character World::addCharacter(Vector feet, double radius_m, double height_m) {
     if (this->impl->characters.size() >= MaximumCharacters || !valid(feet) ||

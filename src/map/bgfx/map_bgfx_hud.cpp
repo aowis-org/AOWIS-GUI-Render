@@ -642,9 +642,9 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
         const QString keys = move_keys.isEmpty()
             ? tr("Arrow keys") : tr("%1 or arrows").arg(move_keys.join(QStringLiteral(" / ")));
 #ifdef Q_OS_WASM
-        QString detail = tr("Left drag: look · %1: move · Shift: run · Ctrl: crouch · Space: jump · 0: companion").arg(keys);
+        QString detail = tr("Left drag: look · %1: move · Shift: run · Ctrl: crouch · Space: jump · 0 / 9: companions").arg(keys);
 #else
-        QString detail = tr("Mouse: look · %1: move · Shift: run · Ctrl: crouch · Space: jump · 0: companion").arg(keys);
+        QString detail = tr("Mouse: look · %1: move · Shift: run · Ctrl: crouch · Space: jump · 0 / 9: companions").arg(keys);
 #endif
         if (this->boarding_stage)
         {

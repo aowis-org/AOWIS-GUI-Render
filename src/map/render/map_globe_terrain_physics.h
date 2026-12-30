@@ -90,12 +90,14 @@ public:
     }
     std::uint64_t occupiedVehicleId() const { return this->occupied_vehicle_id; }
     bool drivingVehicle() const { return this->occupied_vehicle_id != 0; }
-    // Another figure that goes with the player (MapGlobeCompanion): on foot,
-    // or in the passenger seat where the vehicle has one. He stays behind when
-    // the player rides off alone and turns up again when that ends.
+    // Other figures that go with the player (MapGlobeCompanion): on foot, one of
+    // them in the passenger seat where the vehicle has one. They stay behind when
+    // the player drives off without them and turn up again when that ends.
     struct Companion
     {
         enum class Place { Away, OnFoot, Riding };
+        // Never used again for another one.
+        int id = 0;
         Place place = Place::Away;
         GeoWgs84Ellipsoid::EcefPositionD feet;
         bool airborne = false;
@@ -103,9 +105,13 @@ public:
         // Counts the times he was placed anew instead of walking there.
         int arrivals = 0;
     };
-    void callCompanion();
-    void dismissCompanion();
-    const std::optional<Companion> &companion() const { return this->player_companion; }
+    static constexpr std::size_t MaximumCompanions = 12;
+    // One more; false if there are enough or without physics.
+    bool callCompanion();
+    // The one called last; false if there is none.
+    bool dismissCompanion();
+    void dismissCompanions();
+    const std::vector<Companion> &companions() const { return this->player_companions; }
     // The walking player jumps or falls, as of the last step.
     bool playerAirborne() const { return this->player_airborne; }
     void clearVehicleColliders();
@@ -141,14 +147,21 @@ private:
     void cancelBoarding(MapGlobeWalking &walking, bool interrupted);
     MapGlobeWalkingStep advancePlayer(const MapGlobeSurfacePreparation &surface, MapGlobeWalking &walking,
                                       double right, double forward, double seconds, bool running);
-    // Before and after the physics step that moves him and the player.
-    void steerCompanion(const MapGlobeSurfacePreparation &surface, const MapGlobeWalking &walking, double seconds);
-    void followCompanion();
-    bool placeCompanion(const MapGlobeSurfacePreparation &surface, const MapGlobeWalking &walking, double distance_m);
-    void removeCompanionBody();
-    std::optional<Companion> player_companion;
-    MapGlobeCompanion companion_mind;
-    double companion_distance_m = 2.0; // where he turns up next
+    // Before and after the physics step that moves them and the player.
+    void steerCompanions(const MapGlobeSurfacePreparation &surface, const MapGlobeWalking &walking, double seconds);
+    void followCompanions();
+    void steerCompanion(std::size_t index, const MapGlobeSurfacePreparation &surface, const MapGlobeWalking &walking,
+                        double seconds);
+    bool placeCompanion(std::size_t index, const MapGlobeSurfacePreparation &surface, const MapGlobeWalking &walking);
+    void removeCompanionBody(int id);
+    struct CompanionMind
+    {
+        MapGlobeCompanion mind;
+        double distance_m = 2.4; // where he turns up next
+    };
+    std::vector<Companion> player_companions;
+    std::vector<CompanionMind> companion_minds; // of the same ones
+    int next_companion_id = 1;
     MapGlobeWalkingStep advanceBoarding(MapGlobeWalking &walking, double seconds);
     std::optional<BoardingSession> boarding;
     bool boarding_interrupted = false;
