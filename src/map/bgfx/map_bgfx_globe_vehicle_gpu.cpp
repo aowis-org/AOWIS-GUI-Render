@@ -194,7 +194,7 @@ bool MapBgfxGlobeVehicleGpu::upload(const MapGlobeVehicleAsset &asset, bool arti
             const bgfx::Memory *const vertexMemory = bgfx::copy(vertices.data(),static_cast<uint32_t>(vertices.size()*sizeof(Vertex)));
             if (skinned) {
                 batch.skin = std::move(skin);
-                batch.cloth = !primitive.clothFreedom.empty();
+                batch.cloth = !primitive.clothFreedom.empty() || !primitive.hairPoint.empty();
                 batch.skinned_vertices = bgfx::createDynamicVertexBuffer(vertexMemory,layout);
                 batch.indices = bgfx::createIndexBuffer(bgfx::copy(primitive.indices.constData(),
                     static_cast<uint32_t>(primitive.indices.size()*sizeof(quint32))),BGFX_BUFFER_INDEX32);

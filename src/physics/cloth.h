@@ -7,7 +7,7 @@
 #include <vector>
 
 namespace aowis::physics {
-// Garment on an animated figure, simulated as a Jolt soft body in a small
+// Garment or hair on an animated figure, simulated as a Jolt soft body in a small
 // world of its own. Y is up, metres; the origin stays at the figure's feet
 // and the axes do not turn with it. Whether they are right-handed does not
 // matter, as long as everything handed over is in the same ones.
@@ -29,10 +29,31 @@ public:
         Vector from, to;
         double radius = 0;
     };
+    struct Material {
+        double mass_kg = 1.4;
+        // The smaller, the more it resists folding.
+        float bend_compliance = 1.0e-4f;
+        // Pull back into the shape at rest [1/s2]; for a garment `petticoat`
+        // is added where it sinks in towards the body, so a wide one stays wide.
+        float shape_rate = 6.0f;
+        float petticoat_rate = 45.0f;
+        // Share of the air rushing past it feels, and how fast it follows [1/s].
+        float air_share = 0.6f;
+        float air_rate = 2.4f;
+        float damping = 0.6f;
+        float thickness_m = 0.008f;
+    };
     // Vertices at the same place are one, so seams stay closed. Throws
     // std::invalid_argument if the description is unusable.
     Cloth(std::span<const Vertex> vertices, std::span<const std::uint32_t> triangles,
-          std::span<const Capsule> capsules, std::size_t joints);
+          std::span<const Capsule> capsules, std::size_t joints, const Material &material);
+    Cloth(std::span<const Vertex> vertices, std::span<const std::uint32_t> triangles,
+          std::span<const Capsule> capsules, std::size_t joints)
+        : Cloth(vertices, triangles, capsules, joints, Material()) {}
+    // Locks of hair instead of a surface: vertices from root to tip, one lock
+    // after the other; lengths gives the number of each.
+    static std::unique_ptr<Cloth> hair(std::span<const Vertex> vertices, std::span<const std::uint32_t> lengths,
+                                       std::span<const Capsule> capsules, std::size_t joints, const Material &material);
     ~Cloth();
     Cloth(const Cloth &) = delete;
     Cloth &operator=(const Cloth &) = delete;
@@ -47,6 +68,8 @@ public:
     // Current places, in the order of the vertices handed over.
     void positions(std::vector<Point> &result) const;
 private:
+    Cloth(std::span<const Vertex> vertices, std::span<const std::uint32_t> triangles, std::span<const std::uint32_t> lengths,
+          std::span<const Capsule> capsules, std::size_t joints, const Material &material);
     struct Impl;
     std::unique_ptr<Impl> impl;
 };

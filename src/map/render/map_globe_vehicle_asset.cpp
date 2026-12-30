@@ -150,6 +150,17 @@ bool mapGlobeLoadVehicleAsset(const QByteArray &bytes, MapGlobeVehicleAsset &ass
                     primitive.clothFreedom.push_back(metres);
                 }
             }
+            if (attrs.contains("_HAIR_POINT")) {
+                Access point;
+                if (primitive.joints.empty() || !primitive.clothFreedom.empty()
+                    || !access(attrs.value("_HAIR_POINT").toInt(-1),QStringLiteral("SCALAR"),point)
+                    || point.component!=5126 || point.count!=pos.count) return fail(QStringLiteral("Invalid hair"));
+                for (qsizetype i=0;i<pos.count;++i) {
+                    const float along = f32(point.data+i*point.stride);
+                    if (!std::isfinite(along)) return fail(QStringLiteral("Invalid hair"));
+                    primitive.hairPoint.push_back(along);
+                }
+            }
             if(p.contains("indices")) {
                 if(!access(p.value("indices").toInt(-1),QStringLiteral("SCALAR"),idx) || idx.component==5126) return fail(QStringLiteral("Invalid indices"));
                 for(qsizetype i=0;i<idx.count;++i) { const char *v=idx.data+i*idx.stride; const quint32 index=idx.component==5125?u32(v):idx.component==5123?qFromLittleEndian<quint16>(v):quint8(*v); if(index>=quint64(pos.count)) return fail(QStringLiteral("Index out of bounds")); primitive.indices.append(index); }
@@ -215,7 +226,43 @@ bool mapGlobeLoadVehicleAsset(const QByteArray &bytes, MapGlobeVehicleAsset &ass
                 return fail(QStringLiteral("Invalid cloth collider"));
             collider.from = QVector3D(from.at(0).toDouble(),from.at(1).toDouble(),from.at(2).toDouble());
             collider.to = QVector3D(to.at(0).toDouble(),to.at(1).toDouble(),to.at(2).toDouble());
+            collider.hair = item.value("hair").toBool();
             result.skin.clothColliders.push_back(collider);
+        }
+        const QJsonObject extras=skin.value("extras").toObject(), hair=extras.value("hair").toObject();
+        result.skin.clothStiffness = std::clamp(float(extras.value("clothStiffness").toDouble(0.5)),0.0f,1.0f);
+        if (!hair.isEmpty()) {
+            Access place, joint, weight, freedom;
+            if (!access(hair.value("POSITION").toInt(-1),QStringLiteral("VEC3"),place) || place.component!=5126
+                || !access(hair.value("JOINTS_0").toInt(-1),QStringLiteral("VEC4"),joint) || joint.component!=5121 || joint.count!=place.count
+                || !access(hair.value("WEIGHTS_0").toInt(-1),QStringLiteral("VEC4"),weight) || weight.component!=5126 || weight.count!=place.count
+                || !access(hair.value("FREEDOM").toInt(-1),QStringLiteral("SCALAR"),freedom) || freedom.component!=5126 || freedom.count!=place.count)
+                return fail(QStringLiteral("Invalid hair"));
+            for (qsizetype i=0;i<place.count;++i) {
+                const char *const v = place.data+i*place.stride;
+                MapGlobeVehicleSkin::HairPoint point;
+                point.position = QVector3D(f32(v),f32(v+4),f32(v+8));
+                point.freedom = f32(freedom.data+i*freedom.stride);
+                float total = 0;
+                for (int k=0;k<4;++k) {
+                    point.joints[std::size_t(k)] = quint8(joint.data[i*joint.stride+k]);
+                    point.weights[std::size_t(k)] = f32(weight.data+i*weight.stride+4*k);
+                    total += point.weights[std::size_t(k)];
+                    if (point.joints[std::size_t(k)] >= joints.size()) return fail(QStringLiteral("Invalid hair"));
+                }
+                if (!(total > 0.5f && total < 2.0f) || !(point.freedom >= 0.0f && point.freedom < 100.0f)
+                    || !std::isfinite(point.position.x()) || !std::isfinite(point.position.y()) || !std::isfinite(point.position.z()))
+                    return fail(QStringLiteral("Invalid hair"));
+                for (float &share : point.weights) share /= total;
+                result.skin.hair.push_back(point);
+            }
+            qsizetype count = 0;
+            for (const QJsonValue &length : hair.value("lengths").toArray()) {
+                if (length.toInt()<2 || length.toInt()>place.count-count) return fail(QStringLiteral("Invalid hair"));
+                result.skin.hairLengths.push_back(quint32(length.toInt()));
+                count += length.toInt();
+            }
+            if (count!=place.count) return fail(QStringLiteral("Invalid hair"));
         }
     }
     for (const QVector<MapGlobeVehiclePrimitive> &mesh : result.meshes)
@@ -223,6 +270,10 @@ bool mapGlobeLoadVehicleAsset(const QByteArray &bytes, MapGlobeVehicleAsset &ass
             for (const std::array<quint8,4> &joint_slots : primitive.joints)
                 for (quint8 slot : joint_slots)
                     if (slot >= result.skin.nodes.size()) return fail(QStringLiteral("Skin weight without joint"));
+    for (const QVector<MapGlobeVehiclePrimitive> &mesh : result.meshes)
+        for (const MapGlobeVehiclePrimitive &primitive : mesh)
+            for (float along : primitive.hairPoint)
+                if (along >= float(result.skin.hair.size())) return fail(QStringLiteral("Invalid hair"));
     for (const QJsonValue &item : root.value("animations").toArray()) {
         const QJsonObject animation=item.toObject();
         const QJsonArray samplers=animation.value("samplers").toArray();

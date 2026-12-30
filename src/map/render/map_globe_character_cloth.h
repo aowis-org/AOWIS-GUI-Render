@@ -7,10 +7,10 @@
 #include <span>
 #include <vector>
 
-// Moves the clothes of a figure (primitives with clothFreedom) with Jolt:
-// they hang from the skeleton, keep off the body and swing when it moves.
-// Without physics, or without cloth in the figure, vertices() stays empty
-// and the skeleton alone carries them.
+// Moves the clothes and hair of a figure (primitives with clothFreedom or
+// hairPoint) with Jolt: they hang from the skeleton, keep off the body and
+// swing when it moves. Without physics, or without either in the figure,
+// vertices() stays empty and the skeleton alone carries them.
 class MapGlobeCharacterCloth final
 {
 public:
@@ -32,7 +32,7 @@ public:
     // the figure's movement over the ground since the last one.
     void advance(double seconds, std::span<const QMatrix4x4> skin, double heading_deg,
                  double east_mps, double north_mps, double up_mps, bool airborne);
-    // Same axes; all cloth vertices one after the other, in the order of the
+    // Same axes; all their vertices one after the other, in the order of the
     // nodes, primitives and vertices of the asset.
     std::span<const Vertex> vertices() const;
 

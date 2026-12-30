@@ -31,6 +31,9 @@ struct MapGlobeVehiclePrimitive {
     // Per vertex for a cloth, otherwise empty: how many metres it may get
     // away from where the skeleton carries it, 0 where it is sewn on.
     std::vector<float> clothFreedom;
+    // Per vertex for hair, otherwise empty: place along the points of the
+    // skin's hair, between two of them if fractional; negative if it is fixed.
+    std::vector<float> hairPoint;
 };
 struct MapGlobeVehicleMaterial {
     QVector4D baseColor{1,1,1,1};
@@ -67,8 +70,19 @@ struct MapGlobeVehicleSkin {
         int slot = 0;
         QVector3D from, to;
         float radius = 0;
+        bool hair = false; // keeps out hair instead of garments
     };
     std::vector<Collider> clothColliders;
+    float clothStiffness = 0.5f; // 0 like silk to 1 like heavy satin
+    // Middle lines of the locks of hair, root to tip, one after the other.
+    struct HairPoint {
+        QVector3D position;
+        std::array<quint8,4> joints{};
+        std::array<float,4> weights{};
+        float freedom = 0;
+    };
+    std::vector<HairPoint> hair;
+    std::vector<quint32> hairLengths;
 };
 struct MapGlobeVehicleClipChannel {
     enum class Path { Translation, Rotation, Scale };

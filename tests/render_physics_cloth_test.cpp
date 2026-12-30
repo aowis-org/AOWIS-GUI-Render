@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <functional>
+#include <memory>
 #include <numbers>
 #include <stdexcept>
 
@@ -191,6 +192,52 @@ int main()
     bad = model;
     bad.legs[0].radius = -1;
     check(refused(bad), "refuses broken colliders");
+    // Hair: two locks behind a head-sized ball, roots fixed.
+    std::vector<Cloth::Vertex> locks;
+    const std::vector<std::uint32_t> lengths{10, 12};
+    for (std::uint32_t length : lengths)
+        for (std::uint32_t i = 0; i < length; ++i)
+        {
+            Cloth::Vertex vertex;
+            vertex.position = {length == 10 ? -0.05f : 0.05f, 1.6f - 0.05f * float(i), -0.13f};
+            vertex.weights = {1, 0, 0, 0};
+            vertex.freedom = i == 0 ? 0.0f : 0.05f * float(i);
+            locks.push_back(vertex);
+        }
+    const std::vector<Cloth::Capsule> head{{0, {-0.03, 1.55, 0}, {0.03, 1.55, 0}, 0.1}};
+    Cloth::Material strands;
+    strands.shape_rate = 45.0f;
+    strands.petticoat_rate = 0.0f;
+    strands.bend_compliance = 1.0e-5f;
+    strands.mass_kg = 0.3;
+    const std::unique_ptr<Cloth> hair = Cloth::hair(locks, lengths, head, 3, strands);
+    motion.restart = true;
+    hair->advance(1.0 / 60, pose(0), motion);
+    motion.restart = false;
+    // Backwards, so that the air pushes the hair onto the head.
+    motion.velocity = {0, 0, -7};
+    for (int i = 0; i < 240; ++i)
+        check(hair->advance(1.0 / 60, pose(0), motion), "hair moves");
+    hair->positions(places);
+    check(places.size() == locks.size() && std::abs(places[0][1] - 1.6f) < 1e-4f && std::abs(places[10][1] - 1.6f) < 1e-4f, "roots stay");
+    double longest = 0.0, inside = 1.0;
+    for (std::size_t i = 0; i < places.size(); ++i)
+    {
+        inside = std::min(inside, double(std::hypot(std::max(0.0f, std::abs(places[i][0]) - 0.03f), places[i][1] - 1.55f, places[i][2])));
+        if (i + 1 < places.size() && i != 9)
+            longest = std::max(longest, double(std::hypot(places[i + 1][0] - places[i][0], places[i + 1][1] - places[i][1], places[i + 1][2] - places[i][2])));
+    }
+    check(longest < 0.053 && inside > 0.095, "hair keeps its length and off the head");
+    check(places.back()[2] > -0.11f, "hair flies with the air");
+    const std::vector<std::uint32_t> wrong{10, 11};
+    try
+    {
+        Cloth::hair(locks, wrong, head, 3, strands);
+        check(false, "refuses wrong lengths");
+    }
+    catch (const std::invalid_argument &)
+    {
+    }
     if (failures == 0)
         std::puts("Cloth tests passed");
     return failures == 0 ? 0 : 1;

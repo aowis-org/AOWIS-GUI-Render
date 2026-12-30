@@ -24,14 +24,6 @@ constexpr double LongestStepS = 1.0 / 60.0;
 constexpr double LongestRunningStepS = 1.0 / 120.0;
 constexpr float RunningMps = 3.5f;
 constexpr int MostSteps = 8;
-constexpr double ClothMassKg = 1.4;
-// Share of the air rushing past that the cloth feels, and how fast it follows.
-constexpr float AirShare = 0.6f;
-constexpr float AirRate = 2.4f;
-// Seams draw displaced cloth back into its shape. Where it sinks in towards
-// the body a petticoat pushes much harder, so a wide skirt stays wide [1/s2].
-constexpr float ShapeRate = 6.0f;
-constexpr float PetticoatRate = 45.0f;
 // The most a jerk of the figure throws the cloth per call [m/s].
 constexpr float MostPull = 1.2f;
 
@@ -88,6 +80,8 @@ struct Cloth::Impl {
     std::vector<Transform> last;
     JPH::Vec3 last_velocity = JPH::Vec3::sZero();
     bool started = false;
+    Material material;
+    bool hair = false;
 
     static void place(const Limb &limb, const Transform &joint, JPH::Vec3 &centre, JPH::Quat &turn) {
         const JPH::Vec3 a = apply(joint, limb.from), b = apply(joint, limb.to);
@@ -97,11 +91,24 @@ struct Cloth::Impl {
 };
 
 Cloth::Cloth(std::span<const Vertex> vertices, std::span<const std::uint32_t> triangles,
-             std::span<const Capsule> capsules, std::size_t joints) : impl(std::make_unique<Impl>()) {
-    if (vertices.empty() || vertices.size() > 20000 || triangles.empty() || triangles.size() % 3 != 0
-        || joints == 0 || joints > 256 || capsules.size() > 64)
+             std::span<const Capsule> capsules, std::size_t joints, const Material &material)
+    : Cloth(vertices, triangles, {}, capsules, joints, material) {
+}
+
+std::unique_ptr<Cloth> Cloth::hair(std::span<const Vertex> vertices, std::span<const std::uint32_t> lengths,
+                                   std::span<const Capsule> capsules, std::size_t joints, const Material &material) {
+    return std::unique_ptr<Cloth>(new Cloth(vertices, {}, lengths, capsules, joints, material));
+}
+
+Cloth::Cloth(std::span<const Vertex> vertices, std::span<const std::uint32_t> triangles, std::span<const std::uint32_t> lengths,
+             std::span<const Capsule> capsules, std::size_t joints, const Material &material) : impl(std::make_unique<Impl>()) {
+    if (vertices.empty() || vertices.size() > 20000 || triangles.empty() == lengths.empty() || triangles.size() % 3 != 0
+        || joints == 0 || joints > 256 || capsules.size() > 64
+        || !(material.mass_kg > 0.0) || !(material.thickness_m >= 0.0f))
         throw std::invalid_argument("Unusable cloth");
     Impl &own = *this->impl;
+    own.material = material;
+    own.hair = !lengths.empty();
     own.joint_count = joints;
     own.system.Init(JPH::uint(capsules.size() + 2), 0, 1024, 1024, own.layers, own.broad, own.pair);
 
@@ -111,6 +118,11 @@ Cloth::Cloth(std::span<const Vertex> vertices, std::span<const std::uint32_t> tr
     for (const Vertex &vertex : vertices) {
         if (!finite(vertex.position) || !(vertex.freedom >= 0.0f))
             throw std::invalid_argument("Unusable cloth vertex");
+        if (!lengths.empty()) { // locks stay apart, also where their roots meet
+            own.particle.push_back(std::uint32_t(particles.size()));
+            particles.push_back(&vertex);
+            continue;
+        }
         const std::array<long, 3> key{std::lround(vertex.position[0] * 1e5f), std::lround(vertex.position[1] * 1e5f),
                                       std::lround(vertex.position[2] * 1e5f)};
         const std::pair<std::map<std::array<long, 3>, std::uint32_t>::iterator, bool> added =
@@ -118,7 +130,7 @@ Cloth::Cloth(std::span<const Vertex> vertices, std::span<const std::uint32_t> tr
         if (added.second) particles.push_back(&vertex);
         own.particle.push_back(added.first->second);
     }
-    const float inverse_mass = float(double(particles.size()) / ClothMassKg);
+    const float inverse_mass = float(double(particles.size()) / material.mass_kg);
     for (std::size_t i = 0; i < joints; ++i)
         shared->mInvBindMatrices.push_back(JPH::SoftBodySharedSettings::InvBind(JPH::uint32(i), JPH::Mat44::sIdentity()));
     for (std::uint32_t i = 0; i < particles.size(); ++i) {
@@ -145,10 +157,26 @@ Cloth::Cloth(std::span<const Vertex> vertices, std::span<const std::uint32_t> tr
         if (face.IsDegenerate()) continue;
         shared->AddFace(face);
     }
-    if (shared->mFaces.empty() || own.sewn.empty()) throw std::invalid_argument("Unusable cloth");
-    const JPH::SoftBodySharedSettings::VertexAttributes fabric(1.0e-7f, 1.0e-5f, 1.0e-4f,
-        JPH::SoftBodySharedSettings::ELRAType::GeodesicDistance, 1.03f);
-    shared->CreateConstraints(&fabric, 1, JPH::SoftBodySharedSettings::EBendType::Distance);
+    if ((shared->mFaces.empty() && lengths.empty()) || own.sewn.empty()) throw std::invalid_argument("Unusable cloth");
+    if (lengths.empty()) {
+        const JPH::SoftBodySharedSettings::VertexAttributes fabric(1.0e-7f, 1.0e-5f, material.bend_compliance,
+            JPH::SoftBodySharedSettings::ELRAType::GeodesicDistance, 1.03f);
+        shared->CreateConstraints(&fabric, 1, JPH::SoftBodySharedSettings::EBendType::Distance);
+    }
+    else {
+        std::size_t root = 0;
+        for (std::uint32_t length : lengths) {
+            if (length < 2 || length > vertices.size() - root) throw std::invalid_argument("Unusable lock of hair");
+            for (std::uint32_t i = std::uint32_t(root); i + 1 < root + length; ++i) {
+                shared->mEdgeConstraints.push_back(JPH::SoftBodySharedSettings::Edge(i, i + 1, 1.0e-7f));
+                if (i + 2 < root + length)
+                    shared->mEdgeConstraints.push_back(JPH::SoftBodySharedSettings::Edge(i, i + 2, material.bend_compliance));
+            }
+            root += length;
+        }
+        if (root != vertices.size()) throw std::invalid_argument("Unusable lock of hair");
+        shared->CalculateEdgeLengths();
+    }
     shared->Optimize();
 
     JPH::BodyInterface &interface = own.system.GetBodyInterface();
@@ -168,9 +196,9 @@ Cloth::Cloth(std::span<const Vertex> vertices, std::span<const std::uint32_t> tr
     floor.mAllowSleeping = false;
     own.ground = interface.CreateAndAddBody(floor, JPH::EActivation::Activate);
     JPH::SoftBodyCreationSettings garment(shared, JPH::RVec3::sZero(), JPH::Quat::sIdentity(), ClothLayer);
-    garment.mNumIterations = 6;
-    garment.mLinearDamping = 0.6f;
-    garment.mVertexRadius = 0.008f;
+    garment.mNumIterations = own.hair ? 4 : 6;
+    garment.mLinearDamping = material.damping;
+    garment.mVertexRadius = material.thickness_m;
     garment.mFriction = 0.15f;
     garment.mMaxLinearVelocity = 12.0f;
     garment.mUpdatePosition = false;
@@ -215,7 +243,7 @@ bool Cloth::advance(double seconds, std::span<const Transform> joints, const Mot
         own.started = true;
     }
     interface.SetPosition(own.ground, JPH::RVec3(0, motion.grounded ? -0.5f : -3.0f, 0), JPH::EActivation::Activate);
-    const double longest = velocity.LengthSq() > RunningMps * RunningMps ? LongestRunningStepS : LongestStepS;
+    const double longest = !own.hair && velocity.LengthSq() > RunningMps * RunningMps ? LongestRunningStepS : LongestStepS;
     const int steps = seconds > 0.0 ? std::clamp(int(std::ceil(seconds / longest - 1e-6)), 1, MostSteps) : 0;
     const float step = steps > 0 ? float(std::min(seconds, MostSteps * longest) / steps) : 0.0f;
     const JPH::Vec3 pull = restart || steps == 0 ? JPH::Vec3::sZero() : (own.last_velocity - velocity) / float(steps);
@@ -239,8 +267,8 @@ bool Cloth::advance(double seconds, std::span<const Transform> joints, const Mot
             if (i == 0) continue;
             // The figure is the frame of reference: when it speeds up, the
             // cloth stays behind, and the air streams against it.
-            const JPH::Vec3 air = -AirShare * velocity;
-            const float follow = 1.0f - std::exp(-AirRate * step);
+            const JPH::Vec3 air = -own.material.air_share * velocity;
+            const float follow = 1.0f - std::exp(-own.material.air_rate * step);
             const JPH::StridedPtr<const JPH::Vec3> carried = cloth.GetSkinnedVertexPositions();
             JPH::Vec3 waist = JPH::Vec3::sZero();
             for (std::uint32_t k : own.sewn) waist += carried[int(k)] / float(own.sewn.size());
@@ -252,7 +280,7 @@ bool Cloth::advance(double seconds, std::span<const Transform> joints, const Mot
                 outwards.SetY(0.0f);
                 outwards = outwards.NormalizedOr(JPH::Vec3::sZero());
                 vertex.mVelocity += 0.8f * jerk + follow * (air - vertex.mVelocity)
-                    + step * (ShapeRate * back + PetticoatRate * std::max(0.0f, back.Dot(outwards)) * outwards);
+                    + step * (own.material.shape_rate * back + own.material.petticoat_rate * std::max(0.0f, back.Dot(outwards)) * outwards);
             }
         }
         for (const Impl::Limb &limb : own.limbs) {

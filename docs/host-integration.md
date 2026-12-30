@@ -279,6 +279,15 @@ where the joints carry it. `clothColliders` in the `extras` of the skin lists th
 capsules it cannot enter: `joint` (index into the skin), `from` and `to` in the rest
 pose, `radius`. The skirt trails, swings and falls back to its shape; the ground is
 taken as flat at the feet. Without physics the skeleton alone carries it.
+`clothStiffness` in the same `extras` (0 like silk, 1 like heavy satin, default 0.5) sets
+how it folds and swings.
+
+Hair works the same way with strands: `extras.hair` of the skin has accessors
+`POSITION`, `JOINTS_0`, `WEIGHTS_0` and `FREEDOM` for the points along the middle
+lines of all locks, root to tip, and `lengths`, the number of points of each lock.
+Vertices of a hair primitive carry the float `_HAIR_POINT`, their place along these
+points (2.5 is half-way between the third and the fourth), or -1 to stay with the
+skeleton. Colliders with `"hair": true` keep out hair, all others garments.
 
 ### SHERP articulated entrances and boarding
 
