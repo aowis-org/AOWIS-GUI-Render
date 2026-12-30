@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <functional>
 #include <iostream>
 using namespace aowis::physics;
 #define CHECK(x) do { if (!(x)) { std::cerr << "Buggy physics failed at " << __LINE__ << ": " << #x << '\n'; return EXIT_FAILURE; } } while(false)
@@ -85,6 +86,57 @@ static int suspension(const VehicleCollisionShape &buggy)
     return EXIT_SUCCESS;
 }
 
+// Full power and full lock hold a drift instead of a spin, letting go of the
+// keys ends it, and the low first gear climbs a 30 degree slope.
+static int driftAndClimb(const VehicleCollisionShape &buggy)
+{
+    constexpr double degrees = 57.295779513;
+    {
+        World world;
+        CHECK(world.addBox({0,-1,0},{900,1,900},false));
+        BodyState initial, body;
+        initial.center = {0,1.2,0};
+        const World::Body car = world.addDynamicVehicleBody(buggy,initial,900);
+        CHECK(car);
+        const std::function<double()> slide = [&]() {
+            const Vector &v = body.linearVelocity;
+            return std::abs(std::atan2(v.x*body.axisX.x+v.z*body.axisX.z,-(v.x*body.axisZ.x+v.z*body.axisZ.z)))*degrees;
+        };
+        CHECK(world.setVehicleDriveInput(car,{1,0,true}));
+        for (int i=0;i<3000 && std::hypot(body.linearVelocity.x,body.linearVelocity.z)<14.0;++i)
+            CHECK(world.advance(1.0/60) && world.bodyState(car,body));
+        double furthest = 0;
+        for (int i=0;i<210;++i)
+        {
+            CHECK(world.setVehicleDriveInput(car,{1,1,true,i<30}));
+            CHECK(world.advance(1.0/60) && world.bodyState(car,body));
+            CHECK(body.axisY.y > .96);
+            furthest = std::max(furthest,slide());
+        }
+        CHECK(furthest > 15.0 && furthest < 60.0);
+        CHECK(std::hypot(body.linearVelocity.x,body.linearVelocity.z) > 5.0);
+        CHECK(world.setVehicleDriveInput(car,{.5,0,true}));
+        for (int i=0;i<150;++i) CHECK(world.advance(1.0/60) && world.bodyState(car,body));
+        CHECK(slide() < 4.0);
+    }
+    World world;
+    const double tilt = 30.0/degrees, size = 600, rise = size*std::tan(tilt);
+    CHECK(world.addTerrainMesh({},{{-size,rise,-size},{-size,-rise,size},{size,-rise,size},{size,rise,-size}},{0,1,2,0,2,3}));
+    BodyState initial, body;
+    initial.center = {0,1.4,0};
+    initial.axisY = {0,std::cos(tilt),std::sin(tilt)};
+    initial.axisZ = {0,-std::sin(tilt),std::cos(tilt)};
+    const World::Body car = world.addDynamicVehicleBody(buggy,initial,900);
+    CHECK(car);
+    for (int i=0;i<90;++i) CHECK(world.advance(1.0/60));
+    CHECK(world.bodyState(car,body));
+    const double start = body.center.y;
+    CHECK(world.setVehicleDriveInput(car,{1,0}));
+    for (int i=0;i<600;++i) CHECK(world.advance(1.0/60));
+    CHECK(world.bodyState(car,body) && body.center.y > start+3.0);
+    return EXIT_SUCCESS;
+}
+
 int main()
 {
     VehicleCollisionShape buggy;
@@ -97,6 +149,7 @@ int main()
         {{0,-.45,-1.82},{.49,.12,.17},0}};
     CHECK(drive(buggy) == EXIT_SUCCESS);
     CHECK(suspension(buggy) == EXIT_SUCCESS);
+    CHECK(driftAndClimb(buggy) == EXIT_SUCCESS);
 
     VehicleCollisionShape desert;
     desert.buggy = true;
@@ -108,5 +161,6 @@ int main()
         {{0,-0.258,-1.978},{.48,.18,.06},0}};
     CHECK(drive(desert) == EXIT_SUCCESS);
     CHECK(suspension(desert) == EXIT_SUCCESS);
+    CHECK(driftAndClimb(desert) == EXIT_SUCCESS);
     return EXIT_SUCCESS;
 }

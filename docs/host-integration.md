@@ -620,19 +620,25 @@ Camera C switches between the left-seat driver eye and the shared chase
 camera, with the seated visual dummy omitted in FPS and seat fallback.
 Steering and suspension motion apply to the wheels and their shadows.
 The springs are soft (about 1 Hz, lightly damped, 17 cm up and 25 cm down
-from the ride height), so the body leans about 6 degrees in fast curves,
+from the ride height), so the body leans up to 9 degrees in fast curves,
 dives when braking and sways once before it settles. `buggySpring()` derives
 each spring from the weight it carries, so every wheel rests exactly at its
 position in the model.
+
+`BuggyDriver` turns the front wheels as far as the tyres can use at the
+current speed, about 0.75 g of cornering. The buggies' tyres share one grip
+between both directions, so power at low speed or the handbrake break the
+tail loose. The driver steers into the slide and eases off before a spin: with
+throttle and direction held the buggy keeps drifting at 20 to 30 degrees, and
+it straightens within about a second when the direction key is released.
 
 A model can let its suspension move along: nodes named
 `suspension_<wheel>_<part>` follow their wheel with everything below them;
 the wheel is FL, FR, RL or RR, on a motorcycle F or R. The node's origin is
 the point that stays with the frame, a child `<name>_follow` marks the point
 that moves like the wheel, and points between move in proportion; without
-that child the whole part moves with the wheel. The desert buggy and the
-motorcycle (swingarm, drive hub, shock) provide such parts. In the older
-buggy the arms and springs are part of the chassis mesh and stay still.
+that child the whole part moves with the wheel. Both buggies and the
+motorcycle (swingarm, drive hub, shock) provide such parts.
 
 As with other vehicles the host uses its configured movement keys; forward is throttle, backward brakes before selecting
 reverse, left/right steer and Shift allows a higher governed speed.

@@ -252,8 +252,12 @@ struct World::Impl {
         JPH::RVec3 position;
         JPH::Quat rotation;
         interface.GetPositionAndRotation(id, position, rotation);
-        const double speed = -interface.GetLinearVelocity(id).Dot(rotation * JPH::Vec3::sAxisZ());
-        const BuggyControls controls = vehicle.buggyDriver.advance(vehicle.requested,speed,seconds);
+        const JPH::Vec3 velocity = interface.GetLinearVelocity(id);
+        BuggyMotion motion;
+        motion.speed = -velocity.Dot(rotation * JPH::Vec3::sAxisZ());
+        const double sideways = velocity.Dot(rotation * JPH::Vec3::sAxisX());
+        if (motion.speed > 0 && std::hypot(motion.speed,sideways) > 2.0) motion.slide = std::atan2(sideways,motion.speed);
+        const BuggyControls controls = vehicle.buggyDriver.advance(vehicle.requested,motion,seconds);
         buggyOf(vehicle).SetDriverInput(controls.throttle,controls.steer,controls.brake,controls.hold);
         if (!vehicle.buggyDriver.parked()) interface.ActivateBody(id);
     }
@@ -450,7 +454,7 @@ World::Body World::addDynamicBox(Vector halfExtent, const BodyState &initial, do
 
 // The buggies' mass centre: high enough above the ground that they lean in
 // curves, dive when braking and squat when pulling away.
-constexpr double BuggyMassCentreHeight = .74;
+constexpr double BuggyMassCentreHeight = .60;
 constexpr double BuggyMassCentreZ = .08;
 
 static double buggyMassCentreY(const VehicleCollisionShape &shape) {
@@ -567,8 +571,13 @@ World::Body World::addDynamicVehicleBody(const VehicleCollisionShape &shape, con
     else if (shape.buggy)
     {
         JPH::Ref<JPH::WheeledVehicleControllerSettings> controller = new JPH::WheeledVehicleControllerSettings();
-        controller->mEngine.mMaxTorque = 240.0f;
+        controller->mEngine.mMaxTorque = 330.0f;
         controller->mEngine.mMaxRPM = 6500.0f;
+        // Low first gear and late shifts: it keeps pulling on steep climbs.
+        controller->mTransmission.mGearRatios = {3.6f, 2.2f, 1.5f, 1.1f, .85f};
+        controller->mTransmission.mShiftUpRPM = 5600.0f;
+        controller->mTransmission.mShiftDownRPM = 2900.0f;
+        controller->mTransmission.mSwitchTime = .25f;
         controller->mDifferentials.resize(1);
         controller->mDifferentials[0].mLeftWheel = 2;
         controller->mDifferentials[0].mRightWheel = 3;
@@ -598,10 +607,24 @@ World::Body World::addDynamicVehicleBody(const VehicleCollisionShape &shape, con
         else if (shape.buggy)
         {
             JPH::Ref<JPH::WheelSettingsWV> buggyWheel = new JPH::WheelSettingsWV();
-            buggyWheel->mMaxSteerAngle = i < 2 ? .55f : 0.0f;
+            buggyWheel->mMaxSteerAngle = i < 2 ? static_cast<float>(BuggyDriver::MaxSteerAngle) : 0.0f;
             buggyWheel->mMaxBrakeTorque = i < 2 ? 1500.0f : 1100.0f;
             buggyWheel->mMaxHandBrakeTorque = i >= 2 ? 1800.0f : 0.0f;
             buggyWheel->mInertia = 2.1f;
+            // The rear tyres let go a little earlier and more gently than the
+            // front ones: the tail comes round before the nose washes out.
+            if (i >= 2)
+            {
+                // Coarse rear treads, for climbing.
+                buggyWheel->mLongitudinalFriction.mPoints.clear();
+                buggyWheel->mLongitudinalFriction.AddPoint(0.0f, 0.0f);
+                buggyWheel->mLongitudinalFriction.AddPoint(.08f, 1.70f);
+                buggyWheel->mLongitudinalFriction.AddPoint(.40f, 1.60f);
+            }
+            buggyWheel->mLateralFriction.mPoints.clear();
+            buggyWheel->mLateralFriction.AddPoint(0.0f, 0.0f);
+            buggyWheel->mLateralFriction.AddPoint(i < 2 ? 4.0f : 4.5f, i < 2 ? 1.25f : 1.15f);
+            buggyWheel->mLateralFriction.AddPoint(20.0f, i < 2 ? 1.15f : 1.0f);
             wheel = buggyWheel.GetPtr();
         }
         else
@@ -663,7 +686,18 @@ World::Body World::addDynamicVehicleBody(const VehicleCollisionShape &shape, con
     record.trackWidthM = trackWidth;
     record.motorcycle = shape.motorcycle;
     record.buggy = shape.buggy;
-    if (shape.buggy) Impl::buggyOf(record).SetDriverInput(0,0,1,1);
+    if (shape.buggy)
+    {
+        Impl::buggyOf(record).SetDriverInput(0,0,1,1);
+        // A tyre has one grip for both directions: a wheel that spins or locks
+        // has little left to hold sideways. Jolt keeps the two apart.
+        Impl::buggyOf(record).SetTireMaxImpulseCallback([](JPH::uint, float &longitudinal, float &lateral,
+            float suspension, float longitudinalFriction, float lateralFriction, float longitudinalSlip, float, float) {
+            const float used = longitudinalSlip / .16f;
+            longitudinal = longitudinalFriction * suspension;
+            lateral = lateralFriction * suspension * std::max(.42f, 1.0f / std::sqrt(1.0f + used * used));
+        });
+    }
     if (shape.motorcycle)
     {
         JPH::MotorcycleController &controller = Impl::motorcycleOf(record);
