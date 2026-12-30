@@ -91,6 +91,7 @@ bool mapGlobeLoadVehicleAsset(const QByteArray &bytes, MapGlobeVehicleAsset &ass
         }
         material.skinInRoughnessAlpha=material.roughnessImage>=0
             && m.value("extras").toObject().value("skinInRoughnessAlpha").toBool();
+        material.hair=m.value("extras").toObject().value("hair").toBool();
         material.alphaMode=m.value("alphaMode").toString(QStringLiteral("OPAQUE")); material.alphaCutoff=m.value("alphaCutoff").toDouble(0.5); material.doubleSided=m.value("doubleSided").toBool();
         material.metallic=std::clamp(float(p.value("metallicFactor").toDouble(1.0)),0.0f,1.0f);
         material.roughness=std::clamp(float(p.value("roughnessFactor").toDouble(1.0)),0.0f,1.0f);

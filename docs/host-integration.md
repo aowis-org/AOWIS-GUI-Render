@@ -241,7 +241,13 @@ metallicRoughnessTexture (only its green channel, roughness, is used); with
 `"extras": {"skinInRoughnessAlpha": true}` the alpha of the latter is the share of
 living skin, which light penetrates a little. No tangents are needed. A base
 colour texture of at most 64 x 32 pixels counts as our own colour ramp, whose
-coordinates carry baked openness (u) and dust (v). Metallic factors above 0 and
+coordinates carry baked openness (u) and dust (v).
+`"extras": {"hair": true}` lights a material as strands that run along v of its
+texture, from root to tip: surface shine, light through the strands and from
+inside them, and scattering between them. Green of its metallicRoughnessTexture is
+how each strand differs from the others (0.5: not at all), alpha how openly it
+lies. With alphaMode MASK the edge of the alpha becomes coverage, so strands stay
+fine with multisampling. Metallic factors above 0 and
 below 0.5 mean painted metal and get the clear coat.
 
 The silhouette atlas for shadows on the ground also has a D16 depth

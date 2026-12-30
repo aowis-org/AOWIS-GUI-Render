@@ -51,6 +51,9 @@ struct MapGlobeVehicleMaterial {
     int roughnessImage = -1;
     // The alpha of the roughness image is the share of living skin.
     bool skinInRoughnessAlpha = false;
+    // Strands of hair along v of the texture. Its roughness image holds how
+    // each strand differs (green) and how open it lies (alpha).
+    bool hair = false;
 };
 struct MapGlobeVehicleNode {
     QString name;

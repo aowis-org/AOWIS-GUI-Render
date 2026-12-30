@@ -510,6 +510,19 @@ int main(int argc, char **argv)
             photo.materials[0].normalImage = photo.materials[0].roughnessImage = -1;
             expect(gpu.upload(photo,false),"plain upload");
         }
+        // Hair with a soft edge is drawn as coverage and keeps it out of the
+        // window's alpha; without the lighting shader it is cut as usual.
+        photo.materials[0].hair = true;
+        photo.materials[0].alphaMode = QStringLiteral("MASK");
+        expect(gpu.upload(photo,false),"hair upload");
+        for (bool lit : {true,false}) {
+            bgfx::mock::submissions.clear();
+            gpu.draw(0,{1},{2},{3},QMatrix4x4{},nullptr,{4},QVector3D(0,0,1),BGFX_INVALID_HANDLE,{},lit ? &lighting : nullptr,{});
+            expect(bgfx::mock::submissions.size() == 1
+                && bool(bgfx::mock::submissions[0].state & BGFX_STATE_BLEND_ALPHA_TO_COVERAGE) == lit
+                && bool(bgfx::mock::submissions[0].state & BGFX_STATE_WRITE_A) != lit
+                && bool(bgfx::mock::submissions[0].state & BGFX_STATE_WRITE_Z),"hair coverage");
+        }
         gpu.clear();
         lighting.release();
         expect(bgfx::mock::created_textures == bgfx::mock::destroyed_textures,"photo textures released");

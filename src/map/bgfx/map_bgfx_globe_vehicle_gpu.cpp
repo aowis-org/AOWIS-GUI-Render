@@ -34,7 +34,8 @@ QImage materialImage(const MapGlobeVehicleAsset &asset, const MapGlobeVehicleMat
             pixel[3] = static_cast<uchar>(std::lround(pixel[3] *
                 std::clamp(material.baseColor[3],0.0f,1.0f)));
             if (material.alphaMode == QStringLiteral("OPAQUE")) pixel[3]=255;
-            else if (material.alphaMode == QStringLiteral("MASK"))
+            // Hair keeps its soft edge: the shader turns it into coverage.
+            else if (material.alphaMode == QStringLiteral("MASK") && !material.hair)
                 pixel[3] = pixel[3]/255.0f >= material.alphaCutoff ? 255 : 0;
         }
     }
@@ -62,7 +63,7 @@ QImage detailImage(const MapGlobeVehicleAsset &asset, const MapGlobeVehicleMater
             row[4*x] = relief ? relief[4*x] : 128;
             row[4*x+1] = relief ? relief[4*x+1] : 128;
             row[4*x+2] = surface ? surface[4*x+1] : 255;
-            row[4*x+3] = surface && material.skinInRoughnessAlpha ? surface[4*x+3] : 0;
+            row[4*x+3] = surface && (material.skinInRoughnessAlpha || material.hair) ? surface[4*x+3] : material.hair ? 255 : 0;
         }
     }
     return result;
@@ -234,7 +235,9 @@ bool MapBgfxGlobeVehicleGpu::upload(const MapGlobeVehicleAsset &asset, bool arti
                 batch.material.detailed = bgfx::isValid(batch.lasting->detail);
             }
             if (material.alphaMode == QStringLiteral("MASK"))
-                batch.material.alpha_cutoff = 0.5f; // the texture is already cut
+                batch.material.alpha_cutoff = material.hair ? std::clamp(material.alphaCutoff,0.05f,0.95f)
+                                                            : 0.5f; // the texture is already cut
+            batch.material.hair = material.hair;
             if (!(skinned ? bgfx::isValid(batch.skinned_vertices) && bgfx::isValid(batch.lasting->indices) : bgfx::isValid(batch.vertices))
                 || !bgfx::isValid(batch.lasting->texture)) { clear(); return false; }
         }
@@ -407,7 +410,10 @@ unsigned MapBgfxGlobeVehicleGpu::draw(bgfx::ViewId view, bgfx::ProgramHandle pro
                 bgfx::setUniform(modelLight, light);
             }
             bgfx::setTexture(0,sampler,mask ? shadowMask : batch.lasting->texture);
-            bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A |
+            // Fine hair is drawn in part of a pixel's samples. Its coverage must
+            // not reach the alpha of the window.
+            const bool coverage = lit && batch.material.hair && batch.material.alpha_cutoff > 0.0f;
+            bgfx::setState(BGFX_STATE_WRITE_RGB | (coverage ? BGFX_STATE_BLEND_ALPHA_TO_COVERAGE : BGFX_STATE_WRITE_A) |
                 (mask ? (BGFX_STATE_DEPTH_TEST_LEQUAL | BGFX_STATE_WRITE_Z)
                       : (BGFX_STATE_DEPTH_TEST_LEQUAL | BGFX_STATE_MSAA |
                 (blend ? BGFX_STATE_BLEND_ALPHA : BGFX_STATE_WRITE_Z))));

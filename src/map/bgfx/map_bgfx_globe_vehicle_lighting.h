@@ -40,6 +40,7 @@ public:
         // Relief (x, y), roughness and share of skin in the detail texture.
         bool detailed = false;
         float alpha_cutoff = 0.0f; // of cut-out leaves and hair, 0 without
+        bool hair = false; // lit as strands along v of the texture
     };
 
     MapBgfxGlobeVehicleLighting() = default;

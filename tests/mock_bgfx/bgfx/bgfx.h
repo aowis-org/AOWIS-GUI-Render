@@ -19,6 +19,7 @@
 #define BGFX_CLEAR_NONE 0u
 #define BGFX_STATE_BLEND_ALPHA (std::uint64_t(1) << 26)
 #define BGFX_STATE_BLEND_ADD (std::uint64_t(1) << 25)
+#define BGFX_STATE_BLEND_ALPHA_TO_COVERAGE (std::uint64_t(1) << 35)
 #define BGFX_SAMPLER_U_CLAMP (std::uint64_t(1) << 22)
 #define BGFX_SAMPLER_V_CLAMP (std::uint64_t(1) << 23)
 #define BGFX_SAMPLER_COMPARE_LEQUAL (std::uint64_t(1) << 27)
