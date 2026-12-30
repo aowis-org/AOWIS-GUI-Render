@@ -1,4 +1,5 @@
 #include "map/render/map_globe_character.h"
+#include "map/render/map_globe_walking_motion.h"
 
 #include <cmath>
 #include <cstdio>
@@ -59,23 +60,24 @@ void walk(MapGlobeCharacterAnimator &animator, double seconds, double east_mps, 
 
 int main()
 {
+    using namespace MapGlobeWalkingMotion;
     const MapGlobeVehicleAsset asset = fixture();
     MapGlobeCharacterAnimator animator;
     animator.reset(90.0);
     check(near(height(animator, asset), 0.0, 1e-6) && animator.headingDeg() == 90.0, "stands still");
-    walk(animator, 1.0, 0.0, 1.6);
+    walk(animator, 1.0, 0.0, WalkSpeedMps);
     check(near(height(animator, asset), 1.0, 0.01), "walks at walking speed");
     check(near(animator.headingDeg(), 0.0, 0.5), "turns to where he walks");
     // One stride further the pose repeats: the feet do not slide.
     const double phase = animator.phase();
-    for (int i = 0; i < 85; ++i)
-        animator.advance(0.01, 0.0, MapGlobeCharacterAnimator::WalkStrideM / 85, false);
+    for (int i = 0; i < 70; ++i)
+        animator.advance(0.01, 0.0, MapGlobeCharacterAnimator::WalkStrideM / 70, false);
     check(near(std::remainder(animator.phase() - phase, 1.0), 0.0, 0.01), "one stride, one loop");
-    walk(animator, 1.0, 4.5, 0.0);
+    walk(animator, 1.0, RunSpeedMps, 0.0);
     check(near(height(animator, asset), 2.0, 0.01) && near(animator.headingDeg(), 90.0, 0.5), "runs at running speed");
-    walk(animator, 0.05, 4.5, 0.0, true);
+    walk(animator, 0.05, RunSpeedMps, 0.0, true);
     check(animator.airShare() == 0.0, "a bump is no jump");
-    walk(animator, 0.6, 4.5, 0.0, true);
+    walk(animator, 0.6, RunSpeedMps, 0.0, true);
     check(near(height(animator, asset), 5.0, 0.01), "jumps");
     walk(animator, 1.0, 0.0, 0.0);
     check(near(height(animator, asset), 0.0, 0.01) && near(animator.headingDeg(), 90.0, 0.5), "stops and keeps facing");

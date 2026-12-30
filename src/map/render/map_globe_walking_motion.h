@@ -11,8 +11,9 @@
 // applies this local offset to its current WGS84 position.
 namespace MapGlobeWalkingMotion
 {
-inline constexpr double WalkSpeedMps = 1.6;
-inline constexpr double RunSpeedMps = 4.5;
+// A brisk walk and a fast run: a stroll feels slow on open terrain.
+inline constexpr double WalkSpeedMps = 2.2;
+inline constexpr double RunSpeedMps = 7.0;
 inline constexpr double ReferenceDistanceM = 30.0;
 
 struct Offset
