@@ -6,6 +6,7 @@
 #include "geo/geo_wgs84_ellipsoid.h"
 #include "map/bgfx/map_bgfx_globe_terrain_gpu.h"
 #include <span>
+#include <vector>
 
 class MapGlobeCamera;
 struct MapGlobeSurfaceTile;
@@ -31,6 +32,21 @@ struct MapBgfxGlobeVehicleShadowFrame
     MapBgfxGlobeTerrainGpu::Shadow shadow;
     std::array<Region,MapGlobeVehicleShadowAtlas::Slots> regions{};
     unsigned draw_calls = 0;
+    // The same casters for the models themselves, by atlas slot.
+    struct Caster
+    {
+        std::size_t pose = 0;
+        GeoWgs84Ellipsoid::EcefPositionD origin;
+        MapGlobeVehicleShadowFrame light;
+        double radius_m = 0;
+    };
+    std::vector<Caster> casters;
+    bgfx::TextureHandle depth = BGFX_INVALID_HANDLE;
+    int cell_size = 0;
+    // Fills the shadow part of a model's surroundings: itself first, then
+    // the nearest casters that can reach it.
+    void applyTo(std::size_t pose_index, const MapBgfxGlobeVehicleDrawPose &pose,
+                 MapBgfxGlobeVehicleLighting::Scene &scene) const;
     bool affectsTile(const MapGlobeSurfaceTile &tile) const;
 };
 
@@ -52,6 +68,7 @@ public:
 private:
     bool initialize();
     bgfx::TextureHandle atlas = BGFX_INVALID_HANDLE;
+    bgfx::TextureHandle depth_atlas = BGFX_INVALID_HANDLE; // absent if unsupported
     bgfx::TextureHandle caster_pixel = BGFX_INVALID_HANDLE;
     bgfx::FrameBufferHandle frame_buffer = BGFX_INVALID_HANDLE;
     int cell_size = 0;

@@ -21,6 +21,7 @@
 #define BGFX_STATE_BLEND_ADD (std::uint64_t(1) << 25)
 #define BGFX_SAMPLER_U_CLAMP (std::uint64_t(1) << 22)
 #define BGFX_SAMPLER_V_CLAMP (std::uint64_t(1) << 23)
+#define BGFX_SAMPLER_COMPARE_LEQUAL (std::uint64_t(1) << 27)
 #define BGFX_SAMPLER_MIN_POINT (std::uint64_t(1) << 20)
 #define BGFX_SAMPLER_MAG_POINT (std::uint64_t(1) << 21)
 #define BGFX_STATE_WRITE_RGB (std::uint64_t(1) << 0)
@@ -70,7 +71,7 @@ struct VertexLayout
 struct ViewMode { enum Enum { Sequential }; };
 struct Caps { bool originBottomLeft = false; bool homogeneousDepth = false; };
 struct TransientVertexBuffer { std::uint8_t *data = nullptr; std::uint32_t size = 0; };
-struct TextureFormat { enum Enum { RGBA8 }; };
+struct TextureFormat { enum Enum { RGBA8, D16 }; };
 struct UniformType { enum Enum { Mat4, Vec4, Sampler }; };
 struct Memory { std::vector<std::uint8_t> bytes; };
 

@@ -2,6 +2,7 @@
 #define MAP_BGFX_GLOBE_VEHICLE_GPU_H
 
 #include "map/render/map_globe_vehicle_asset.h"
+#include "map/bgfx/map_bgfx_globe_vehicle_lighting.h"
 #include <bgfx/bgfx.h>
 #include <array>
 #include <span>
@@ -25,8 +26,9 @@ public:
     const std::optional<MapGlobeVehicleEntranceRig> &entranceRig() const { return this->entrance_rig; }
     // Matrix maps vehicle-local east/north/up metres to clip space.
     // With a valid shadowMask, submit opaque geometry into a silhouette
-    // target without lighting, blending or depth writes. Wheel motion
-    // uses exactly the same transforms as the normal model.
+    // target without lighting or blending; its depth is the shadow map. Wheel motion
+    // uses exactly the same transforms as the normal model. A ready lighting
+    // replaces program and modelLight for the visible model.
     unsigned draw(bgfx::ViewId view, bgfx::ProgramHandle program,
                   bgfx::UniformHandle viewProjection, bgfx::UniformHandle sampler,
                   const QMatrix4x4 &clipFromVehicle,
@@ -34,7 +36,9 @@ public:
                   bgfx::UniformHandle modelLight = BGFX_INVALID_HANDLE,
                   const QVector3D &lightLocal = QVector3D(0, 0, 1),
                   bgfx::TextureHandle shadowMask = BGFX_INVALID_HANDLE,
-                  const MapGlobeEntrancePose &entrance = {}) const;
+                  const MapGlobeEntrancePose &entrance = {},
+                  const MapBgfxGlobeVehicleLighting *lighting = nullptr,
+                  const MapBgfxGlobeVehicleLighting::Scene &scene = {}) const;
 private:
     // At rest, in the GPU's east/north/up axes.
     struct SkinVertex {
@@ -51,6 +55,7 @@ private:
         bgfx::IndexBufferHandle indices = BGFX_INVALID_HANDLE;
         std::vector<SkinVertex> skin;
         bgfx::TextureHandle texture = BGFX_INVALID_HANDLE;
+        MapBgfxGlobeVehicleLighting::Material material;
         bool blend = false;
         int wheel = -1;
         int entrance_part = -1;

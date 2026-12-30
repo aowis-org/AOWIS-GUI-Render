@@ -1342,6 +1342,8 @@ void MapBgfxMapView::releaseGpuResources()
     this->globe_interaction_projector = GlobeProjector();
     this->entity_style.release();
     this->vehicle_shadow_gpu.release();
+    this->vehicle_lighting.release();
+    this->vehicle_lighting_attempted = false;
     this->vehicle_gpu.clear();
     this->vehicle_bounds.reset();
     this->vehicle_upload_attempted = false;
@@ -2591,12 +2593,18 @@ void MapBgfxMapView::renderGlobe(const QSizeF &logical, bool camera_moving)
     // Bake before submitting terrain. Terrain samples this atlas in its
     // normal material, independently of the engineering heatmap.
     MapBgfxGlobeVehicleShadowFrame shadows;
-    if (this->globe_surface->mapVisible() && this->globe_surface->vehicleShadowsReady()
-        && !vehicle_poses.empty())
+    if (!vehicle_poses.empty())
     {
+        if (!this->vehicle_lighting_attempted)
+        {
+            this->vehicle_lighting_attempted = true;
+            if (!this->vehicle_lighting.initialize(&MapBgfxBackend::loadProgram))
+                qWarning() << "Vehicle lighting unavailable, using the plain model shader";
+        }
         shadows = this->vehicle_shadow_gpu.bake(this->vehicle_shadow_view_id,
             vehicle_resources,this->globe_camera,vehicle_poses);
-        if (shadows.draw_calls>0)
+        if (shadows.draw_calls>0 && this->globe_surface->mapVisible()
+            && this->globe_surface->vehicleShadowsReady())
             inputs.vehicle_shadows = &shadows;
     }
     const MapBgfxGlobeSurface::FrameResult result =
@@ -2646,9 +2654,23 @@ void MapBgfxMapView::renderGlobe(const QSizeF &logical, bool camera_moving)
     }
     // Visible vehicles use the identical poses (including wheel motion)
     // that just cast their shadows onto the terrain.
-    for (const MapBgfxGlobeVehicleDrawPose &pose : vehicle_poses)
+    MapGlobeCameraBasis camera_basis;
+    if (!vehicle_poses.empty())
+        this->globe_camera.viewProjectionMatrix(&camera_basis);
+    const GeoWgs84Ellipsoid::EcefPositionD render_origin = this->globe_camera.renderOriginEcef();
+    for (std::size_t index = 0; index < vehicle_poses.size(); ++index)
     {
-        const QVector3D lightLocal = pose.basis.inverted().mapVector(pose.light_ecef).normalized();
+        const MapBgfxGlobeVehicleDrawPose &pose = vehicle_poses[index];
+        const QMatrix4x4 to_model = pose.basis.inverted();
+        const QVector3D lightLocal = to_model.mapVector(pose.light_ecef).normalized();
+        MapBgfxGlobeVehicleLighting::Scene scene;
+        scene.sun = lightLocal;
+        scene.up = to_model.mapVector(pose.vertical).normalized();
+        scene.eye = to_model.mapVector(QVector3D(
+            float(render_origin.x - pose.origin.x + double(camera_basis.eye.x())),
+            float(render_origin.y - pose.origin.y + double(camera_basis.eye.y())),
+            float(render_origin.z - pose.origin.z + double(camera_basis.eye.z()))));
+        shadows.applyTo(index, pose, scene);
         QMatrix4x4 clip = this->globe_camera.viewProjectionMatrixForOrigin(pose.origin) * pose.basis;
         const bgfx::Caps *caps = bgfx::getCaps();
         if (caps != nullptr && !caps->homogeneousDepth)
@@ -2659,7 +2681,8 @@ void MapBgfxMapView::renderGlobe(const QSizeF &logical, bool camera_moving)
         this->network_frame_stats.draw_calls += pose.gpu->draw(this->map_view_id,
             vehicle_resources.programs[static_cast<std::size_t>(MapBgfxGlobeProgram::Model)],
             vehicle_resources.uniforms.view_projection,vehicle_resources.albedo_sampler,clip,
-            pose.wheels,vehicle_resources.uniforms.model_light,lightLocal,BGFX_INVALID_HANDLE,pose.entrance);
+            pose.wheels,vehicle_resources.uniforms.model_light,lightLocal,BGFX_INVALID_HANDLE,pose.entrance,
+            &this->vehicle_lighting,scene);
     }
 }
 

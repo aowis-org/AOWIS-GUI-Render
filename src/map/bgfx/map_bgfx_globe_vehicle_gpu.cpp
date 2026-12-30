@@ -123,6 +123,15 @@ bool MapBgfxGlobeVehicleGpu::upload(const MapGlobeVehicleAsset &asset, bool arti
             }
             if (this->entrance_rig) batch.entrance_part = this->entrance_rig->nodePart.at(i);
             batch.blend = material.alphaMode == QStringLiteral("BLEND");
+            batch.material.metallic = material.metallic;
+            batch.material.roughness = material.roughness;
+            batch.material.emission = material.emission;
+            // Our own models carry baked openness (u) and dust (v), looked up
+            // in a small colour ramp (tools/vehicle-models in the GUI).
+            batch.material.baked = material.baseColorImage >= 0 && image.width() <= 64 && image.height() <= 32;
+            // Painted metal, as opposed to bare metal, rubber or cloth.
+            if (!batch.blend && material.metallic > 0.0f && material.metallic < 0.5f && material.roughness <= 0.6f)
+                batch.material.coat = material.metallic <= 0.2f ? 0.8f : 0.45f;
             const bgfx::Memory *const vertexMemory = bgfx::copy(vertices.data(),static_cast<uint32_t>(vertices.size()*sizeof(Vertex)));
             if (skinned) {
                 batch.skin = std::move(skin);
@@ -179,12 +188,14 @@ void MapBgfxGlobeVehicleGpu::pose(std::span<const QMatrix4x4> skinMatrices)
 unsigned MapBgfxGlobeVehicleGpu::draw(bgfx::ViewId view, bgfx::ProgramHandle program,
     bgfx::UniformHandle viewProjection, bgfx::UniformHandle sampler, const QMatrix4x4 &clipFromVehicle,
     const aowis::physics::VehicleWheelStates *wheels, bgfx::UniformHandle modelLight, const QVector3D &lightLocal,
-    bgfx::TextureHandle shadowMask, const MapGlobeEntrancePose &entrance) const
+    bgfx::TextureHandle shadowMask, const MapGlobeEntrancePose &entrance,
+    const MapBgfxGlobeVehicleLighting *lighting, const MapBgfxGlobeVehicleLighting::Scene &scene) const
 {
     if (!bgfx::isValid(program) || !bgfx::isValid(viewProjection) || !bgfx::isValid(sampler)) return 0;
     const bool mask = bgfx::isValid(shadowMask);
     if (mask && !bgfx::isValid(modelLight)) return 0;
-    std::array<QMatrix4x4, 4> wheelClip;
+    const bool lit = !mask && lighting && lighting->ready();
+    std::array<QMatrix4x4, 4> wheelClip, wheelPart;
     std::array<QVector3D, 4> wheelLight;
     wheelLight.fill(lightLocal);
     QMatrix4x4 steering, frontSuspension;
@@ -201,7 +212,7 @@ unsigned MapBgfxGlobeVehicleGpu::draw(bgfx::ViewId view, bgfx::ProgramHandle pro
         const std::optional<MapGlobeWheelMotion> motion = mapGlobeWheelMotion(this->wheel_rig->collisionShape.wheels[0].radius,(*wheels)[0]);
         if (motion) frontSuspension.translate(0,0,float(motion->up_m));
     }
-    std::vector<QMatrix4x4> suspensionClip;
+    std::vector<QMatrix4x4> suspensionClip, suspensionPart;
     std::vector<QVector3D> suspensionLight;
     if (wheels && this->wheel_rig)
         for (const MapGlobeSuspensionPart &part : this->wheel_rig->suspensionParts)
@@ -211,6 +222,7 @@ unsigned MapBgfxGlobeVehicleGpu::draw(bgfx::ViewId view, bgfx::ProgramHandle pro
                 this->wheel_rig->collisionShape.wheels[wheel].radius, (*wheels)[wheel], buggy);
             const QMatrix4x4 local = part.transform(motion ? motion->up_m : 0.0);
             suspensionClip.push_back(clipFromVehicle * local);
+            suspensionPart.push_back(local);
             suspensionLight.push_back(local.inverted().mapVector(lightLocal));
         }
     if (wheels && this->wheel_rig)
@@ -228,12 +240,13 @@ unsigned MapBgfxGlobeVehicleGpu::draw(bgfx::ViewId view, bgfx::ProgramHandle pro
             local.rotate(float(motion->radians * 180.0 / std::numbers::pi), 1,0,0);
             local.translate(-pivot);
             wheelClip[i] = clipFromVehicle * local;
+            wheelPart[i] = local;
             wheelLight[i] = local.inverted().mapVector(lightLocal);
         }
     // Geometry was uploaded in its closed world-space pose. Apply only
     // the rigid rest-to-current deltas; no buffer reuploads or scaling.
     const bool animateEntrance = this->entrance_rig && !entrance.closed();
-    std::array<QMatrix4x4, MapGlobeEntrancePartCount> entranceClip;
+    std::array<QMatrix4x4, MapGlobeEntrancePartCount> entranceClip, entrancePart;
     std::array<QVector3D, MapGlobeEntrancePartCount> entranceLight;
     if (animateEntrance)
     {
@@ -249,6 +262,7 @@ unsigned MapBgfxGlobeVehicleGpu::draw(bgfx::ViewId view, bgfx::ProgramHandle pro
                 float(x.z),float(y.z),float(z.z),float(m.translation.z),
                 0,0,0,1);
             entranceClip[i] = clipFromVehicle * local;
+            entrancePart[i] = local;
             entranceLight[i] = local.inverted().mapVector(lightLocal);
         }
     }
@@ -273,7 +287,13 @@ unsigned MapBgfxGlobeVehicleGpu::draw(bgfx::ViewId view, bgfx::ProgramHandle pro
                 : articulatedSuspension ? suspensionClip[std::size_t(batch.suspension)]
                 : articulatedSteering ? clipFromVehicle * steeringDelta : clipFromVehicle;
             bgfx::setUniform(viewProjection,clip.constData());
-            if (bgfx::isValid(modelLight))
+            if (lit)
+                lighting->bind(scene, batch.material, articulatedEntrance
+                    ? entrancePart[std::size_t(batch.entrance_part)]
+                    : articulatedWheel ? wheelPart[std::size_t(batch.wheel)]
+                    : articulatedSuspension ? suspensionPart[std::size_t(batch.suspension)]
+                    : articulatedSteering ? steeringDelta : QMatrix4x4());
+            else if (bgfx::isValid(modelLight))
             {
                 const QVector3D direction = articulatedEntrance
                     ? entranceLight[std::size_t(batch.entrance_part)]
@@ -285,9 +305,10 @@ unsigned MapBgfxGlobeVehicleGpu::draw(bgfx::ViewId view, bgfx::ProgramHandle pro
             }
             bgfx::setTexture(0,sampler,mask ? shadowMask : batch.texture);
             bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A |
-                (mask ? 0 : (BGFX_STATE_DEPTH_TEST_LEQUAL | BGFX_STATE_MSAA |
+                (mask ? (BGFX_STATE_DEPTH_TEST_LEQUAL | BGFX_STATE_WRITE_Z)
+                      : (BGFX_STATE_DEPTH_TEST_LEQUAL | BGFX_STATE_MSAA |
                 (blend ? BGFX_STATE_BLEND_ALPHA : BGFX_STATE_WRITE_Z))));
-            bgfx::submit(view,program);
+            bgfx::submit(view,lit ? lighting->programHandle() : program);
             ++count;
         }
     }

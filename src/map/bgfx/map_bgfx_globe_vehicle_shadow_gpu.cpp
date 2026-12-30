@@ -23,14 +23,16 @@ constexpr double MaxCameraDistanceM = 250.0;
 constexpr double DownSunReachM = 24.0;
 Vector vectorOf(const QVector3D &v) { return {v.x(),v.y(),v.z()}; }
 
-QMatrix4x4 maskMatrix(const LightFrame &light,double radius,int slot,bool bottomLeft)
+// Depth 0.5 at the model's origin, 0 one radius towards the sun.
+QMatrix4x4 maskMatrix(const LightFrame &light,double radius,int slot,bool bottomLeft,bool homogeneousDepth)
 {
     const std::array<double,2> offset = Atlas::clip(slot,0,0,radius,bottomLeft);
     const double sx = 1.0/(radius*Atlas::Columns);
+    const double sz = (homogeneousDepth ? 1.0 : 0.5)/radius;
     const double sy = (bottomLeft ? 1.0 : -1.0)/(radius*Atlas::Rows);
     return QMatrix4x4(float(sx*light.right.x),float(sx*light.right.y),float(sx*light.right.z),float(offset[0]),
         float(sy*light.up.x),float(sy*light.up.y),float(sy*light.up.z),float(offset[1]),
-        0,0,0,0.5f, 0,0,0,1);
+        float(-sz*light.sun.x),float(-sz*light.sun.y),float(-sz*light.sun.z),homogeneousDepth ? 0.0f : 0.5f, 0,0,0,1);
 }
 
 // Only visit the local Web Mercator leaves that could intersect the
@@ -109,7 +111,22 @@ bool MapBgfxGlobeVehicleShadowGpu::initialize()
                 std::uint16_t(Atlas::Columns*size),std::uint16_t(Atlas::Rows*size),
                 false,1,bgfx::TextureFormat::RGBA8,BGFX_TEXTURE_RT | clamp);
             if (!bgfx::isValid(this->atlas)) continue;
-            this->frame_buffer = bgfx::createFrameBuffer(1,&this->atlas,false);
+            constexpr std::uint64_t depthFlags = BGFX_TEXTURE_RT | clamp | BGFX_SAMPLER_COMPARE_LEQUAL;
+            if (bgfx::isTextureValid(0,false,1,bgfx::TextureFormat::D16,depthFlags))
+                this->depth_atlas = bgfx::createTexture2D(
+                    std::uint16_t(Atlas::Columns*size),std::uint16_t(Atlas::Rows*size),
+                    false,1,bgfx::TextureFormat::D16,depthFlags);
+            if (bgfx::isValid(this->depth_atlas)) {
+                const bgfx::TextureHandle targets[2] = {this->atlas,this->depth_atlas};
+                this->frame_buffer = bgfx::createFrameBuffer(2,targets,false);
+                if (!bgfx::isValid(this->frame_buffer)) {
+                    bgfx::destroy(this->depth_atlas);
+                    this->depth_atlas = BGFX_INVALID_HANDLE;
+                }
+            }
+            // Shadows on the ground need no depth.
+            if (!bgfx::isValid(this->frame_buffer))
+                this->frame_buffer = bgfx::createFrameBuffer(1,&this->atlas,false);
             if (bgfx::isValid(this->frame_buffer)) {
                 this->cell_size = size;
                 break;
@@ -130,9 +147,11 @@ void MapBgfxGlobeVehicleShadowGpu::release()
 {
     if (bgfx::isValid(this->frame_buffer)) bgfx::destroy(this->frame_buffer);
     if (bgfx::isValid(this->atlas)) bgfx::destroy(this->atlas);
+    if (bgfx::isValid(this->depth_atlas)) bgfx::destroy(this->depth_atlas);
     if (bgfx::isValid(this->caster_pixel)) bgfx::destroy(this->caster_pixel);
     this->frame_buffer = BGFX_INVALID_HANDLE;
     this->atlas = BGFX_INVALID_HANDLE;
+    this->depth_atlas = BGFX_INVALID_HANDLE;
     this->caster_pixel = BGFX_INVALID_HANDLE;
     this->cell_size = 0;
     this->attempted = false;
@@ -148,6 +167,52 @@ bool MapBgfxGlobeVehicleShadowFrame::affectsTile(const MapGlobeSurfaceTile &tile
             return true;
     }
     return false;
+}
+
+void MapBgfxGlobeVehicleShadowFrame::applyTo(std::size_t pose_index,
+    const MapBgfxGlobeVehicleDrawPose &pose, MapBgfxGlobeVehicleLighting::Scene &scene) const
+{
+    if (!bgfx::isValid(this->depth) || this->cell_size <= 0 || pose.bounds == nullptr) return;
+    const MapGlobeVehicleBounds &bounds = *pose.bounds;
+    const double reach = std::hypot(std::max(std::abs(bounds.minimum.x),std::abs(bounds.maximum.x)),
+        std::max(std::abs(bounds.minimum.y),std::abs(bounds.maximum.y)),
+        std::max(std::abs(bounds.minimum.z),std::abs(bounds.maximum.z)));
+    struct Choice { std::size_t slot; double distance; };
+    std::vector<Choice> choices;
+    for (std::size_t slot=0;slot<this->casters.size();++slot) {
+        const Caster &caster = this->casters[slot];
+        const Vector away{pose.origin.x-caster.origin.x,pose.origin.y-caster.origin.y,pose.origin.z-caster.origin.z};
+        const Vector p = caster.light.project(away);
+        const double across = std::hypot(p.x,p.y);
+        if (caster.pose != pose_index && (across > reach+caster.radius_m
+            || p.z > reach+caster.radius_m || p.z < -DownSunReachM-reach)) continue;
+        choices.push_back({slot,caster.pose == pose_index ? -1.0 : std::hypot(p.x,p.y,p.z)});
+    }
+    std::stable_sort(choices.begin(),choices.end(),[](const Choice &a,const Choice &b) { return a.distance<b.distance; });
+    for (const Choice &choice : choices)
+    {
+        if (scene.shadow_count >= MapBgfxGlobeVehicleLighting::MaxShadows) break;
+        const Caster &caster = this->casters[choice.slot];
+        const LightFrame &light = caster.light;
+        const double radius = caster.radius_m;
+        const Vector away{pose.origin.x-caster.origin.x,pose.origin.y-caster.origin.y,pose.origin.z-caster.origin.z};
+        const Vector offset = light.project(away);
+        const std::array<double,2> centre = Atlas::uv(int(choice.slot),offset.x,offset.y,radius);
+        const double sx = 0.5/(radius*Atlas::Columns), sy = 0.5/(radius*Atlas::Rows), sz = 0.5/radius;
+        const QMatrix4x4 from_origin(
+            float(sx*light.right.x),float(sx*light.right.y),float(sx*light.right.z),float(centre[0]),
+            float(sy*light.up.x),float(sy*light.up.y),float(sy*light.up.z),float(centre[1]),
+            float(-sz*light.sun.x),float(-sz*light.sun.y),float(-sz*light.sun.z),float(0.5-sz*offset.z),
+            0,0,0,1);
+        const std::size_t i = std::size_t(scene.shadow_count++);
+        scene.shadow_matrices[i] = from_origin*pose.basis;
+        const double margin = 1.5/this->cell_size;
+        const double column = double(choice.slot%Atlas::Columns), row = double(choice.slot/Atlas::Columns);
+        scene.shadow_cells[i] = {float((column+margin)/Atlas::Columns),float((row+margin)/Atlas::Rows),
+            float((column+1-margin)/Atlas::Columns),float((row+1-margin)/Atlas::Rows)};
+        scene.shadow_texel_m = std::max(scene.shadow_texel_m,float(2.0*radius/this->cell_size));
+    }
+    scene.shadow_depth = this->depth;
 }
 
 MapBgfxGlobeVehicleShadowFrame MapBgfxGlobeVehicleShadowGpu::bake(
@@ -180,13 +245,15 @@ MapBgfxGlobeVehicleShadowFrame MapBgfxGlobeVehicleShadowGpu::bake(
     });
     const bgfx::Caps *caps = bgfx::getCaps();
     const bool bottomLeft = caps != nullptr && caps->originBottomLeft;
+    const bool homogeneousDepth = caps != nullptr && caps->homogeneousDepth;
     GeoWgs84Ellipsoid::EcefPositionD anchor;
     // The atlas is fully cleared every frame it is used. A missing caster
     // can never leave a previous frame's shadow behind.
     bgfx::setViewFrameBuffer(maskView,this->frame_buffer);
     bgfx::setViewRect(maskView,0,0,std::uint16_t(Atlas::Columns*this->cell_size),
         std::uint16_t(Atlas::Rows*this->cell_size));
-    bgfx::setViewClear(maskView,BGFX_CLEAR_COLOR,0x00000000);
+    bgfx::setViewClear(maskView,std::uint16_t(BGFX_CLEAR_COLOR | (bgfx::isValid(this->depth_atlas) ? BGFX_CLEAR_DEPTH : 0)),
+        0x00000000,1.0f);
     bgfx::setViewMode(maskView,bgfx::ViewMode::Sequential);
     bgfx::setViewTransform(maskView,nullptr,nullptr);
     bgfx::touch(maskView);
@@ -208,7 +275,7 @@ MapBgfxGlobeVehicleShadowFrame MapBgfxGlobeVehicleShadowGpu::bake(
         const double nearSun = nearestCasterDepth(casterBounds,pose,*frame);
         if (!std::isfinite(nearSun) || nearSun<=-DownSunReachM) continue;
         const unsigned casterDraws = vehicle.draw(maskView,program,resources.uniforms.view_projection,
-            resources.albedo_sampler,maskMatrix(*frame,radius,slot,bottomLeft)*pose.basis,pose.wheels,
+            resources.albedo_sampler,maskMatrix(*frame,radius,slot,bottomLeft,homogeneousDepth)*pose.basis,pose.wheels,
             resources.uniforms.model_light,QVector3D(0,0,1),this->caster_pixel,pose.entrance);
         if (casterDraws==0) continue;
         if (slot==0)
@@ -223,9 +290,14 @@ MapBgfxGlobeVehicleShadowFrame MapBgfxGlobeVehicleShadowGpu::bake(
             continue;
         result.regions[std::size_t(slot)] = {lon,lat,
             std::hypot(radius,radius,std::max(DownSunReachM,std::abs(nearSun)))+2.0};
+        result.casters.push_back({candidate.index,pose.origin,*frame,radius});
         result.draw_calls += casterDraws;
     }
     if (result.draw_calls>0)
+    {
         result.shadow.atlas = this->atlas;
+        result.depth = this->depth_atlas;
+        result.cell_size = this->cell_size;
+    }
     return result;
 }

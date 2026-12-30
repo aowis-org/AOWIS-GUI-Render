@@ -697,6 +697,8 @@ private:
     std::optional<MapGlobeVehicleBounds> vehicle_bounds;
     MapBgfxGlobeVehicleGpu vehicle_gpu;
     MapBgfxGlobeVehicleShadowGpu vehicle_shadow_gpu;
+    MapBgfxGlobeVehicleLighting vehicle_lighting;
+    bool vehicle_lighting_attempted = false;
     // The walking player as seen by the camera that follows from behind.
     struct PlayerFigure
     {

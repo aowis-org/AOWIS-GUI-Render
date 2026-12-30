@@ -77,6 +77,10 @@ bool mapGlobeLoadVehicleAsset(const QString &path, MapGlobeVehicleAsset &asset, 
         const int t=p.value("baseColorTexture").toObject().value("index").toInt(-1);
         if (t>=0) { if(t>=textures.size()) return fail(QStringLiteral("Invalid texture index")); material.baseColorImage=textures.at(t).toObject().value("source").toInt(-1); if(material.baseColorImage<0 || material.baseColorImage>=result.images.size()) return fail(QStringLiteral("Invalid image index")); }
         material.alphaMode=m.value("alphaMode").toString(QStringLiteral("OPAQUE")); material.alphaCutoff=m.value("alphaCutoff").toDouble(0.5); material.doubleSided=m.value("doubleSided").toBool();
+        material.metallic=std::clamp(float(p.value("metallicFactor").toDouble(1.0)),0.0f,1.0f);
+        material.roughness=std::clamp(float(p.value("roughnessFactor").toDouble(1.0)),0.0f,1.0f);
+        const QJsonArray emissive=m.value("emissiveFactor").toArray();
+        if (emissive.size()==3) material.emission=QVector3D(emissive.at(0).toDouble(),emissive.at(1).toDouble(),emissive.at(2).toDouble());
         result.materials.append(material);
     }
     for (const QJsonValue &mesh : root.value("meshes").toArray()) {

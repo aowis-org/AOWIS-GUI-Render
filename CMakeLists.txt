@@ -442,6 +442,7 @@ if(AOWIS_RENDER_BUILD_GLOBE_MODELS)
         set_tests_properties(aowis-render-globe-character PROPERTIES LABELS "aowis;geometry")
         add_executable(aowis-render-globe-vehicle-gpu-mock-tests
             src/map/bgfx/map_bgfx_globe_vehicle_gpu.cpp
+            src/map/bgfx/map_bgfx_globe_vehicle_lighting.cpp
             tests/render_globe_vehicle_gpu_mock_test.cpp)
         target_include_directories(aowis-render-globe-vehicle-gpu-mock-tests BEFORE PRIVATE
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/mock_bgfx")
@@ -885,6 +886,8 @@ if(AOWIS_RENDER_BUILD_MAP_CORE)
         src/map/bgfx/map_bgfx_globe_gpu.cpp
         src/map/bgfx/map_bgfx_globe_vehicle_gpu.h
         src/map/bgfx/map_bgfx_globe_vehicle_gpu.cpp
+        src/map/bgfx/map_bgfx_globe_vehicle_lighting.h
+        src/map/bgfx/map_bgfx_globe_vehicle_lighting.cpp
         src/map/bgfx/map_bgfx_globe_tile_index_pool.h
         src/map/bgfx/map_bgfx_globe_tile_index_pool.cpp
         src/map/bgfx/map_bgfx_globe_terrain_buffer_pool.h
@@ -1137,7 +1140,7 @@ if(AOWIS_RENDER_BUILD_MAP)
         foreach(aowis_render_map_test IN ITEMS
                 bgfx_entity_style bgfx_2d_scene bgfx_2d_mesh bgfx_canvas_view bgfx_2d_picking map_bgfx_layer_visibility bgfx_hud bgfx_labels
                 map_bgfx_map_view map_input_focus_policy map_benchmark_key_filter bgfx_frame_coordinator_flush
-                terrain_line_mesh)
+                terrain_line_mesh bgfx_vehicle_lighting)
             string(REPLACE "_" "-" aowis_render_map_test_name "${aowis_render_map_test}")
             add_executable(aowis-render-${aowis_render_map_test_name}-tests
                 tests/${aowis_render_map_test}_test.cpp)

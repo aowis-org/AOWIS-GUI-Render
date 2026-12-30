@@ -89,6 +89,7 @@ MapGlobeVehicleAsset entranceFixture()
     node("door_front_strut_right_rod",0,{.626f,1.915f,1.34435f},true);   // 9
     return asset;
 }
+bgfx::ProgramHandle loadLightingProgram(const char *, const char *) { return {777}; }
 void balanced()
 {
     expect(bgfx::mock::created_static_vertex_buffers == bgfx::mock::destroyed_static_vertex_buffers, "vertex ownership balanced");
@@ -124,8 +125,9 @@ int main(int argc, char **argv)
             "silhouette mask casts only opaque batches");
         expect(bgfx::mock::submissions.size()==2,"two mask submissions");
         for (const auto &submission : bgfx::mock::submissions)
-            expect(submission.state == (BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A),
-                "silhouette overwrites alpha without blending or depth");
+            expect(submission.state == (BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A
+                | BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LEQUAL),
+                "silhouette overwrites alpha without blending and keeps the nearest depth");
         expect(gpu.draw(1,{1},{2},{3},QMatrix4x4{},nullptr,BGFX_INVALID_HANDLE,QVector3D(0,0,1),{5})==0,
             "mask requires black-albedo lighting path");
         expect(gpu.draw(0, {0xffff}, {2}, {3}, QMatrix4x4{}) == 0, "invalid program rejected");
@@ -362,6 +364,45 @@ int main(int argc, char **argv)
         gpu.clear();
         expect(!gpu.entranceRig(),"clear releases entrance rig");
         balanced();
+    }
+    bgfx::mock::reset();
+    {
+        // With lighting: its own program, the shadow map next to the colour,
+        // and a comparing sampler that always has a depth texture.
+        const MapGlobeVehicleAsset wheeled = wheelFixture();
+        MapBgfxGlobeVehicleGpu gpu;
+        expect(gpu.upload(wheeled),"upload for lighting");
+        MapBgfxGlobeVehicleLighting lighting;
+        MapBgfxGlobeVehicleLighting::Scene scene;
+        expect(gpu.draw(0,{1},{2},{3},QMatrix4x4{},nullptr,{4},QVector3D(0,0,1),BGFX_INVALID_HANDLE,{},&lighting,scene) > 0
+            && bgfx::mock::submissions.back().program == 1,"lighting that is not ready falls back");
+        expect(!lighting.initialize(nullptr) && !lighting.ready(),"no loader");
+        expect(lighting.initialize(&loadLightingProgram) && lighting.ready(),"lighting ready");
+        bgfx::mock::texture_bindings.clear();
+        bgfx::mock::submissions.clear();
+        const unsigned draws = gpu.draw(0,{1},{2},{3},QMatrix4x4{},nullptr,{4},QVector3D(0,0,1),BGFX_INVALID_HANDLE,{},&lighting,scene);
+        expect(draws > 0 && bgfx::mock::submissions.size() == draws,"lit draws");
+        for (const bgfx::mock::Submission &submission : bgfx::mock::submissions)
+            expect(submission.program == 777,"lighting program");
+        unsigned compared = 0;
+        for (const bgfx::mock::TextureBinding &binding : bgfx::mock::texture_bindings)
+            if (binding.stage == 1 && binding.texture != 0xffff && (binding.flags & std::uint32_t(BGFX_SAMPLER_COMPARE_LEQUAL)))
+                ++compared;
+        expect(compared == draws,"a depth texture for every draw");
+        scene.shadow_count = 2;
+        scene.shadow_depth = {55};
+        bgfx::mock::texture_bindings.clear();
+        gpu.draw(0,{1},{2},{3},QMatrix4x4{},nullptr,{4},QVector3D(0,0,1),BGFX_INVALID_HANDLE,{},&lighting,scene);
+        expect(bgfx::mock::texture_bindings.front().texture == 55 || bgfx::mock::texture_bindings.back().texture == 55
+            || bgfx::mock::texture_bindings[1].texture == 55,"shadow map bound");
+        // The mask pass keeps the plain program.
+        bgfx::mock::submissions.clear();
+        gpu.draw(0,{1},{2},{3},QMatrix4x4{},nullptr,{4},QVector3D(0,0,1),{5},{},&lighting,scene);
+        expect(bgfx::mock::submissions.front().program == 1,"silhouette with the plain program");
+        const unsigned programs = bgfx::mock::destroyed_programs;
+        lighting.release();
+        expect(bgfx::mock::destroyed_programs == programs+1 && bgfx::mock::created_uniforms == bgfx::mock::destroyed_uniforms,
+            "lighting resources released");
     }
     bgfx::mock::reset();
     {

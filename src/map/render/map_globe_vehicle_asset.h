@@ -35,6 +35,9 @@ struct MapGlobeVehicleMaterial {
     QString alphaMode = QStringLiteral("OPAQUE");
     float alphaCutoff = 0.5f;
     bool doubleSided = false;
+    float metallic = 1.0f;
+    float roughness = 1.0f;
+    QVector3D emission;
 };
 struct MapGlobeVehicleNode {
     QString name;

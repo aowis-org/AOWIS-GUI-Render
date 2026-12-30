@@ -230,6 +230,23 @@ Escape still returns directly to orbit. No driver state is persisted. Coverage i
 spawn HUD park all vehicles; recreated bodies also start parked. A
 rejected input is not queued for a later body.
 
+### Lighting of vehicles and people
+
+`MapBgfxGlobeVehicleLighting` (`fs_globe_vehicle.sc`) lights the models
+physically: the map's sun with a GGX highlight, light and reflections of sky and
+ground, clear coat on paint and reflecting glass, then tone mapping that leaves
+ordinary colours alone. It reads metallicFactor, roughnessFactor and
+emissiveFactor from the GLB; metal and roughness textures are not used. A base
+colour texture of at most 64 x 32 pixels counts as our own colour ramp, whose
+coordinates carry baked openness (u) and dust (v). Metallic factors above 0 and
+below 0.5 mean painted metal and get the clear coat.
+
+The silhouette atlas for shadows on the ground also has a D16 depth
+attachment. Each model compares against up to three casters in it, itself
+first, so models shade themselves and each other. Without sampled depth the
+models stay unshadowed; if the program cannot be loaded, the plain model shader
+draws them as before. Terrain and network do not change.
+
 ### The player's figure
 
 C also works on foot: it switches between the player's eyes and a camera that
