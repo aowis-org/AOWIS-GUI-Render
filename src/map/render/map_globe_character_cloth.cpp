@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <map>
 #include <numbers>
 
@@ -15,6 +16,101 @@
 namespace
 {
 using Cloth = aowis::physics::Cloth;
+
+float smoothStep(float from, float to, float x)
+{
+    const float t = std::clamp((x - from) / (to - from), 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
+// A garment for sitting: what hangs below the hips is gathered into a tube
+// around the legs and carried by thighs and calves instead of the pelvis.
+// Empty if the figure lacks the joints.
+std::vector<Cloth::Vertex> gathered(const MapGlobeVehicleAsset &asset, std::span<const Cloth::Vertex> standing)
+{
+    struct Leg { int thigh = -1, calf = -1, foot = -1; };
+    std::array<Leg, 2> legs;
+    std::array<QVector3D, 3> joint; // of the right leg, at rest
+    for (std::size_t slot = 0; slot < std::size_t(asset.skin.nodes.size()); ++slot)
+    {
+        const MapGlobeVehicleNode &node = asset.nodes.at(asset.skin.nodes.at(qsizetype(slot)));
+        for (std::size_t side = 0; side < 2; ++side)
+        {
+            const QString suffix = side == 0 ? QStringLiteral("_L") : QStringLiteral("_R");
+            const std::array<std::pair<QString, int *>, 3> wanted{{{QStringLiteral("thigh") + suffix, &legs[side].thigh},
+                {QStringLiteral("calf") + suffix, &legs[side].calf}, {QStringLiteral("foot") + suffix, &legs[side].foot}}};
+            for (std::size_t k = 0; k < 3; ++k)
+                if (node.name == wanted[k].first)
+                {
+                    *wanted[k].second = int(slot);
+                    if (side == 1)
+                        joint[k] = node.transform.map(QVector3D());
+                }
+        }
+    }
+    for (const Leg &leg : legs)
+        if (leg.thigh < 0 || leg.calf < 0 || leg.foot < 0)
+            return {};
+    const float hip = joint[0].y(), knee = joint[1].y(), ankle = joint[2].y();
+    // How wide it is at each height, standing.
+    constexpr std::size_t Bands = 24;
+    std::array<float, Bands> wide{}, deep{};
+    const float band = std::max(0.01f, (hip + 0.10f) / float(Bands - 1));
+    for (const Cloth::Vertex &v : standing)
+    {
+        const std::size_t k = std::size_t(std::clamp(v.position[1] / band + 0.5f, 0.0f, float(Bands - 1)));
+        wide[k] = std::max(wide[k], std::abs(v.position[0]));
+        deep[k] = std::max(deep[k], std::abs(v.position[2]));
+    }
+    for (std::size_t k = Bands - 1; k-- > 0;) // without holes
+    {
+        wide[k] = std::max(wide[k], 0.9f * wide[k + 1]);
+        deep[k] = std::max(deep[k], 0.9f * deep[k + 1]);
+    }
+    std::vector<Cloth::Vertex> result(standing.begin(), standing.end());
+    for (Cloth::Vertex &v : result)
+    {
+        const float y = v.position[1];
+        const float below = smoothStep(hip + 0.06f, hip - 0.10f, y);
+        if (!(v.freedom > 0.0f) || below <= 0.0f)
+            continue;
+        const float at = std::clamp(y / band, 0.0f, float(Bands) - 1.001f);
+        const std::size_t k = std::size_t(at);
+        const float across = std::max(0.05f, std::lerp(wide[k], wide[k + 1], at - float(k)));
+        const float along = std::max(0.05f, std::lerp(deep[k], deep[k + 1], at - float(k)));
+        // Down the leg: 0 at the hip, 1 at the knee, 2 at the ankle.
+        const float down = y > knee ? (hip - y) / (hip - knee) : 1.0f + (knee - y) / (knee - ankle);
+        const float t = std::clamp(down, 0.0f, 2.0f);
+        const QVector3D leg = t < 1.0f ? joint[0] + (joint[1] - joint[0]) * t : joint[1] + (joint[2] - joint[1]) * (t - 1.0f);
+        const float flare = 0.075f * std::max(0.0f, t - 1.0f);
+        const float width = leg.x() + 0.105f + flare, depth = 0.115f + flare;
+        const float gx = std::min(1.0f, width / across), gz = std::min(1.0f, depth / along);
+        const float x = v.position[0] * std::lerp(1.0f, gx, below);
+        const float z = std::lerp(v.position[2], leg.z() + v.position[2] * gz, below);
+        v.position = {x, hip - (hip - y) * std::lerp(1.0f, 0.94f, below), z};
+        const float right = smoothStep(-0.07f, 0.07f, x);
+        const float calf = smoothStep(knee + 0.09f, knee - 0.09f, y);
+        // Above the knees the hips still have a share.
+        if (below < 1.0f)
+        {
+            // Two strongest of the old joints and both thighs.
+            std::array<std::size_t, 4> order{0, 1, 2, 3};
+            std::sort(order.begin(), order.end(), [&v](std::size_t a, std::size_t b) { return v.weights[a] > v.weights[b]; });
+            const std::array<std::uint8_t, 4> old = v.joints;
+            const std::array<float, 4> weight = v.weights;
+            const float sum = std::max(1.0e-6f, weight[order[0]] + weight[order[1]]);
+            v.joints = {old[order[0]], old[order[1]], std::uint8_t(legs[0].thigh), std::uint8_t(legs[1].thigh)};
+            v.weights = {(1.0f - below) * weight[order[0]] / sum, (1.0f - below) * weight[order[1]] / sum, below * (1.0f - right), below * right};
+        }
+        else
+        {
+            v.joints = {std::uint8_t(legs[0].thigh), std::uint8_t(legs[1].thigh), std::uint8_t(legs[0].calf), std::uint8_t(legs[1].calf)};
+            v.weights = {(1.0f - right) * (1.0f - calf), right * (1.0f - calf), (1.0f - right) * calf, right * calf};
+        }
+        v.freedom = std::min(v.freedom, 0.012f + 0.05f * std::max(0.0f, t - 0.9f));
+    }
+    return result;
+}
 
 // Turn about the vertical: into axes that do not turn with the figure
 // (right = east, forwards = north), and back.
@@ -67,6 +163,10 @@ struct MapGlobeCharacterCloth::Impl
 
     // Garments
     std::unique_ptr<Cloth> cloth;
+    std::unique_ptr<Cloth> seated_cloth; // made when first needed
+    std::function<std::unique_ptr<Cloth>()> sew_seated;
+    bool seated = false;
+    Cloth *worn() const { return this->seated && this->seated_cloth ? this->seated_cloth.get() : this->cloth.get(); }
     std::vector<quint32> target; // index into shown
     std::vector<quint32> triangles;
     std::vector<quint32> together; // first vertex at the same place, for smooth seams
@@ -154,6 +254,18 @@ void MapGlobeCharacterCloth::build(const MapGlobeVehicleAsset &asset)
             fabric.air_share = 0.75f - 0.30f * stiff;
             fabric.damping = 0.4f + 0.8f * stiff;
             own.cloth = std::make_unique<Cloth>(vertices, own.triangles, body, asset.skin.nodes.size(), fabric);
+            const std::vector<Cloth::Vertex> sitting = gathered(asset, vertices);
+            if (!sitting.empty())
+            {
+                fabric.petticoat_rate = 0.0f;
+                fabric.shape_rate = 60.0f;
+                fabric.air_share = 0.25f;
+                const std::size_t joints = std::size_t(asset.skin.nodes.size());
+                const std::vector<quint32> triangles = own.triangles;
+                own.sew_seated = [sitting, triangles, body, joints, fabric]() {
+                    return std::make_unique<Cloth>(sitting, triangles, body, joints, fabric);
+                };
+            }
         }
         if (!own.strands.empty() && !asset.skin.hair.empty())
         {
@@ -191,6 +303,26 @@ void MapGlobeCharacterCloth::build(const MapGlobeVehicleAsset &asset)
         own.shown.reserve(count);
 }
 
+void MapGlobeCharacterCloth::sit(bool seated)
+{
+    Impl &own = *this->impl;
+    if (own.seated == seated)
+        return;
+    own.seated = seated;
+    own.begin = true;
+    if (!seated || own.seated_cloth || !own.sew_seated)
+        return;
+    try
+    {
+        own.seated_cloth = own.sew_seated();
+    }
+    catch (const std::exception &problem)
+    {
+        qWarning() << "Clothes stay as they hang when standing:" << problem.what();
+        own.sew_seated = nullptr;
+    }
+}
+
 void MapGlobeCharacterCloth::restart()
 {
     this->impl->begin = true;
@@ -198,7 +330,7 @@ void MapGlobeCharacterCloth::restart()
 
 void MapGlobeCharacterCloth::Impl::showCloth(const Heading &heading)
 {
-    this->cloth->positions(this->places);
+    worn()->positions(this->places);
     for (std::size_t i = 0; i < this->places.size(); ++i)
         this->shown[this->target[i]] = {heading.back(this->places[i]), QVector3D()};
     for (std::size_t i = 0; i + 2 < this->triangles.size(); i += 3)
@@ -303,9 +435,9 @@ void MapGlobeCharacterCloth::advance(double seconds, std::span<const QMatrix4x4>
     }
     Cloth::Motion motion;
     motion.velocity = {east_mps, up_mps, north_mps};
-    motion.grounded = !airborne;
+    motion.grounded = !airborne && !own.seated;
     motion.restart = own.begin;
-    if ((own.cloth && !own.cloth->advance(seconds, joints, motion)) || (own.hair && !own.hair->advance(seconds, joints, motion)))
+    if ((own.cloth && !own.worn()->advance(seconds, joints, motion)) || (own.hair && !own.hair->advance(seconds, joints, motion)))
         return;
     own.begin = false;
     own.shown.resize(own.target.size() + own.strands.size());
@@ -316,6 +448,7 @@ void MapGlobeCharacterCloth::advance(double seconds, std::span<const QMatrix4x4>
 }
 #else
 void MapGlobeCharacterCloth::build(const MapGlobeVehicleAsset &) {}
+void MapGlobeCharacterCloth::sit(bool) {}
 void MapGlobeCharacterCloth::restart() {}
 void MapGlobeCharacterCloth::advance(double, std::span<const QMatrix4x4>, double, double, double, double, bool) {}
 #endif

@@ -62,6 +62,7 @@
 #include <array>
 #include <iterator>
 #include <cmath>
+#include <numbers>
 #include <cstdint>
 #include <utility>
 #include <vector>
@@ -932,7 +933,7 @@ MapGlobeWalkingStep MapBgfxMapView::advanceWalkingPhysics(
     {
         this->vehicle_camera_toggle_pending = false;
         walking.toggleDrivingCamera();
-        if (walking.cockpitCamera()) this->terrain_physics.hideMotorbikeRider();
+        if (walking.cockpitCamera()) this->terrain_physics.hideSeatedFigure();
     }
     const bool camera_mode_changed = previous_cockpit != walking.cockpitCamera();
     const std::uint64_t boardingBefore = this->terrain_physics.boardingVehicleId();
@@ -1003,8 +1004,19 @@ void MapBgfxMapView::advancePlayerFigure(const MapGlobeWalking &walking, double 
     if (!walking.followCamera())
     {
         figure.feet.reset();
+        if (!this->terrain_physics.seatedFigureVisible())
+            figure.seated = false;
+        // Clothes and hair keep swinging a little after a stop.
+        else if (seconds > 0.0)
+        {
+            figure.cloth_seconds += seconds;
+            figure.rest_seconds += seconds;
+            if (figure.rest_seconds < 3.0 && !figure.cloth.vertices().empty())
+                requestRedraw();
+        }
         return;
     }
+    figure.seated = false;
     const GeoWgs84Ellipsoid::EcefPositionD feet = walking.feetPosition();
     if (!figure.feet)
     {
@@ -1066,12 +1078,9 @@ bool MapBgfxMapView::preparePlayerFigure(const QByteArray &glb, QString &error)
     return true;
 }
 
-void MapBgfxMapView::appendPlayerFigure(std::vector<MapBgfxGlobeVehicleDrawPose> &poses)
+bool MapBgfxMapView::loadPlayerFigure()
 {
     PlayerFigure &figure = this->player_figure;
-    const std::optional<MapGlobeEyePose> &eye = this->map_model->globeEyePose();
-    if (!figure.visible || !figure.feet || !eye || !eye->ground_walk || eye->transition_distance_m > 0.0)
-        return;
     if (!figure.upload_attempted)
     {
         figure.upload_attempted = true;
@@ -1088,17 +1097,92 @@ void MapBgfxMapView::appendPlayerFigure(std::vector<MapBgfxGlobeVehicleDrawPose>
                 qWarning() << "Player figure failed:" << error;
         }
     }
-    if (!figure.ready)
-        return;
-    const std::vector<QMatrix4x4> matrices = figure.animator.skinMatrices(figure.asset);
-    figure.cloth.advance(figure.cloth_seconds, matrices, figure.animator.headingDeg(), figure.animator.eastMps(),
-                         figure.animator.northMps(), figure.up_mps, figure.airborne);
-    figure.cloth_seconds = 0.0;
+    return figure.ready;
+}
+
+void MapBgfxMapView::showPlayerFigure(const std::vector<QMatrix4x4> &matrices)
+{
+    PlayerFigure &figure = this->player_figure;
     std::vector<MapBgfxGlobeVehicleGpu::PosedVertex> clothes;
     clothes.reserve(figure.cloth.vertices().size());
     for (const MapGlobeCharacterCloth::Vertex &vertex : figure.cloth.vertices())
         clothes.push_back({vertex.position, vertex.normal});
     figure.gpu.pose(matrices, clothes);
+}
+
+void MapBgfxMapView::appendSeatedFigure(const MapGlobeVehiclePlacement &vehicle, std::vector<MapBgfxGlobeVehicleDrawPose> &poses)
+{
+    if (vehicle.id != this->terrain_physics.occupiedVehicleId() || !this->terrain_physics.seatedFigureVisible()
+        || !loadPlayerFigure())
+        return;
+    PlayerFigure &figure = this->player_figure;
+    MapGlobeSeat seat = mapGlobeSeat(vehicle.kind);
+    if (vehicle.kind == MapGlobeVehicleKind::Motorbike && vehicle.wheel_states && this->motorbike_gpu.wheelRig())
+        mapGlobeTurnHandlebar(seat, this->motorbike_gpu.wheelRig()->steeringPivot,
+                              this->motorbike_gpu.wheelRig()->steeringAxis, (*vehicle.wheel_states)[0].steerAngle);
+    const std::vector<QMatrix4x4> matrices = mapGlobeSeatedPose(figure.asset, seat, float(figure.bounds.maximum.y));
+    if (matrices.empty())
+        return;
+    // It shares the simulated transform of the vehicle's body.
+    MapBgfxGlobeVehicleDrawPose pose = poses.back();
+    const QVector3D forward = pose.basis.column(1).toVector3D();
+    double longitude = 0.0;
+    double latitude = 0.0;
+    if (!GeoWgs84Ellipsoid::ecefToGeodetic(pose.origin, &longitude, &latitude))
+        return;
+    const GeoWgs84Ellipsoid::LocalFrame frame = GeoWgs84Ellipsoid::localFrameAtGeodetic(longitude, latitude, 0.0);
+    const double heading = std::atan2(double(QVector3D::dotProduct(forward, frame.east)),
+                                      double(QVector3D::dotProduct(forward, frame.north)));
+    // Along the vehicle's own axes; the wind settles at what the seat gets.
+    QVector3D moving;
+    if (vehicle.physical_state)
+    {
+        const aowis::physics::Vector &v = vehicle.physical_state->linearVelocity;
+        const QVector3D speed(float(v.x), float(v.y), float(v.z));
+        moving = QVector3D(QVector3D::dotProduct(speed, pose.basis.column(0).toVector3D()),
+                           QVector3D::dotProduct(speed, forward), QVector3D::dotProduct(speed, pose.basis.column(2).toVector3D()));
+        const float fast = moving.length();
+        if (fast > 0.1f)
+        {
+            figure.rest_seconds = 0.0;
+            moving *= seat.most_wind_mps * std::tanh(fast / seat.most_wind_mps) / fast;
+        }
+    }
+    if (!figure.seated)
+    {
+        figure.seated = true;
+        figure.cloth.sit(true);
+        figure.cloth.restart();
+        figure.cloth_seconds = figure.rest_seconds = 0.0;
+    }
+    const double east = std::sin(heading) * moving.y() + std::cos(heading) * moving.x();
+    const double north = std::cos(heading) * moving.y() - std::sin(heading) * moving.x();
+    figure.cloth.advance(figure.cloth_seconds, matrices, heading * 180.0 / std::numbers::pi, east, north, moving.z(), false);
+    figure.cloth_seconds = 0.0;
+    showPlayerFigure(matrices);
+    figure.seated_bounds.minimum = {seat.hip.x() - 0.9, seat.hip.y() - 1.0, seat.hip.z() - 1.0};
+    figure.seated_bounds.maximum = {seat.hip.x() + 0.9, seat.hip.y() + 1.2, seat.hip.z() + 1.3};
+    pose.wheels = nullptr;
+    pose.entrance = {};
+    pose.gpu = &figure.gpu;
+    pose.bounds = &figure.seated_bounds;
+    poses.push_back(pose);
+}
+
+void MapBgfxMapView::appendPlayerFigure(std::vector<MapBgfxGlobeVehicleDrawPose> &poses)
+{
+    PlayerFigure &figure = this->player_figure;
+    const std::optional<MapGlobeEyePose> &eye = this->map_model->globeEyePose();
+    if (!figure.visible || !figure.feet || !eye || !eye->ground_walk || eye->transition_distance_m > 0.0)
+        return;
+    if (!loadPlayerFigure())
+        return;
+    figure.cloth.sit(false);
+    const std::vector<QMatrix4x4> matrices = figure.animator.skinMatrices(figure.asset);
+    figure.cloth.advance(figure.cloth_seconds, matrices, figure.animator.headingDeg(), figure.animator.eastMps(),
+                         figure.animator.northMps(), figure.up_mps, figure.airborne);
+    figure.cloth_seconds = 0.0;
+    showPlayerFigure(matrices);
     double longitude = 0.0;
     double latitude = 0.0;
     if (!GeoWgs84Ellipsoid::ecefToGeodetic(*figure.feet, &longitude, &latitude))
@@ -1392,10 +1476,6 @@ void MapBgfxMapView::releaseGpuResources()
     this->motorbike_bounds.reset();
     this->motorbike_upload_attempted = false;
     this->motorbike_ready = false;
-    this->motorbike_rider_gpu.clear();
-    this->motorbike_rider_bounds.reset();
-    this->motorbike_rider_attempted = false;
-    this->motorbike_rider_ready = false;
     this->buggy.clear();
     this->desert_buggy.clear();
     this->player_figure.clear();
@@ -2460,6 +2540,7 @@ void MapBgfxMapView::renderGlobe(const QSizeF &logical, bool camera_moving)
                 vehicle_poses.push_back({origin,basis,lightEcef,frame.up,
                     vehicle.wheel_states ? &*vehicle.wheel_states : nullptr,vehicle.entrancePose(),
                     &this->vehicle_gpu,this->vehicle_bounds ? &*this->vehicle_bounds : nullptr});
+                appendSeatedFigure(vehicle, vehicle_poses);
             }
         }
     }
@@ -2518,27 +2599,7 @@ void MapBgfxMapView::renderGlobe(const QSizeF &logical, bool camera_moving)
                 vehicle_poses.push_back({origin,basis,lightEcef,frame.up,
                     bike.wheel_states ? &*bike.wheel_states : nullptr,{},
                     &this->motorbike_gpu,&*this->motorbike_bounds});
-                // Rider shares exactly the simulated leaned chassis transform.
-                // Do not submit the dummy in FPS or the emergency seat fallback.
-                if (bike.id != this->terrain_physics.occupiedVehicleId()
-                    || !this->terrain_physics.motorbikeRiderVisible()) continue;
-                if (!this->motorbike_rider_attempted)
-                {
-                    this->motorbike_rider_attempted = true;
-                    MapGlobeVehicleAsset rider;
-                    QString error;
-                    if (mapGlobeLoadVehicleAsset(QStringLiteral(":/vehicles/motorbike-rider.glb"),rider,error))
-                    {
-                        this->motorbike_rider_bounds = mapGlobeVehicleBounds(rider);
-                        this->motorbike_rider_ready = this->motorbike_rider_bounds
-                            && this->motorbike_rider_gpu.upload(rider,false);
-                    }
-                    if (!this->motorbike_rider_ready)
-                        qWarning() << "Motorbike rider model failed:" << error;
-                }
-                if (this->motorbike_rider_ready)
-                    vehicle_poses.push_back({origin,basis,lightEcef,frame.up,nullptr,{},
-                        &this->motorbike_rider_gpu,&*this->motorbike_rider_bounds});
+                appendSeatedFigure(bike, vehicle_poses);
             }
         }
     }
@@ -2599,27 +2660,7 @@ void MapBgfxMapView::renderGlobe(const QSizeF &logical, bool camera_moving)
                     vehicle_poses.push_back({origin,basis,lightEcef,frame.up,
                         buggy.wheel_states ? &*buggy.wheel_states : nullptr,{},
                         &model->gpu,&*model->bounds});
-                    // Driver shares the simulated chassis transform.
-                    // Do not submit the dummy in FPS or the emergency seat fallback.
-                    if (buggy.id != this->terrain_physics.occupiedVehicleId()
-                        || !this->terrain_physics.buggyDriverVisible()) continue;
-                    if (!model->driver_attempted)
-                    {
-                        model->driver_attempted = true;
-                        MapGlobeVehicleAsset rider;
-                        QString error;
-                        if (mapGlobeLoadVehicleAsset(model->driver_path,rider,error))
-                        {
-                            model->driver_bounds = mapGlobeVehicleBounds(rider);
-                            model->driver_ready = model->driver_bounds
-                                && model->driver_gpu.upload(rider,false);
-                        }
-                        if (!model->driver_ready)
-                            qWarning() << "Buggy driver model failed:" << model->driver_path << error;
-                    }
-                    if (model->driver_ready)
-                        vehicle_poses.push_back({origin,basis,lightEcef,frame.up,nullptr,{},
-                            &model->driver_gpu,&*model->driver_bounds});
+                    appendSeatedFigure(buggy, vehicle_poses);
                 }
             }
         }
@@ -5150,10 +5191,6 @@ void MapBgfxMapView::BuggyModel::clear()
     this->bounds.reset();
     this->upload_attempted = false;
     this->ready = false;
-    this->driver_gpu.clear();
-    this->driver_bounds.reset();
-    this->driver_attempted = false;
-    this->driver_ready = false;
 }
 
 bool MapBgfxMapView::spawnVehicleAhead(MapGlobeVehicleKind kind, double distance_m)

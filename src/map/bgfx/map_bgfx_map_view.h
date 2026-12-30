@@ -31,6 +31,7 @@
 #include "map/render/map_globe_terrain_navigation.h"
 #include "map/render/map_globe_terrain_physics.h"
 #include "map/render/map_globe_character_cloth.h"
+#include "map/render/map_globe_character_seat.h"
 #include "map/render/map_network_render_symbology.h"
 #include "map/render/map_render_types.h"
 #include "map/render/map_retained_network_scene.h"
@@ -674,24 +675,15 @@ private:
     MapBgfxGlobeVehicleGpu motorbike_gpu;
     bool motorbike_upload_attempted = false;
     bool motorbike_ready = false;
-    MapBgfxGlobeVehicleGpu motorbike_rider_gpu;
-    std::optional<MapGlobeVehicleBounds> motorbike_rider_bounds;
-    bool motorbike_rider_attempted = false;
-    bool motorbike_rider_ready = false;
     // The two buggies differ only in their models.
     struct BuggyModel
     {
         MapGlobeVehicleKind kind;
         QString asset_path;
-        QString driver_path;
         std::optional<MapGlobeVehicleBounds> bounds;
         MapBgfxGlobeVehicleGpu gpu;
         bool upload_attempted = false;
         bool ready = false;
-        std::optional<MapGlobeVehicleBounds> driver_bounds;
-        MapBgfxGlobeVehicleGpu driver_gpu;
-        bool driver_attempted = false;
-        bool driver_ready = false;
 
         void clear();
         const aowis::physics::VehicleCollisionShape *collisionShape() const
@@ -699,17 +691,15 @@ private:
             return this->gpu.wheelRig() ? &this->gpu.wheelRig()->collisionShape : nullptr;
         }
     };
-    BuggyModel buggy{MapGlobeVehicleKind::Buggy, QStringLiteral(":/vehicles/buggy.glb"),
-                     QStringLiteral(":/vehicles/buggy-driver.glb")};
-    BuggyModel desert_buggy{MapGlobeVehicleKind::DesertBuggy, QStringLiteral(":/vehicles/desert-buggy.glb"),
-                            QStringLiteral(":/vehicles/desert-buggy-driver.glb")};
+    BuggyModel buggy{MapGlobeVehicleKind::Buggy, QStringLiteral(":/vehicles/buggy.glb")};
+    BuggyModel desert_buggy{MapGlobeVehicleKind::DesertBuggy, QStringLiteral(":/vehicles/desert-buggy.glb")};
     std::uint64_t next_vehicle_id = 1;
     std::optional<MapGlobeVehicleBounds> vehicle_bounds;
     MapBgfxGlobeVehicleGpu vehicle_gpu;
     MapBgfxGlobeVehicleShadowGpu vehicle_shadow_gpu;
     MapBgfxGlobeVehicleLighting vehicle_lighting;
     bool vehicle_lighting_attempted = false;
-    // The walking player as seen by the camera that follows from behind.
+    // The player as seen from behind, on foot or in the seat of a vehicle.
     struct PlayerFigure
     {
         MapBgfxGlobeVehicleGpu gpu;
@@ -720,6 +710,9 @@ private:
         double cloth_seconds = 0.0; // since the clothes moved last
         double up_mps = 0.0;
         bool airborne = false;
+        bool seated = false; // as shown last
+        double rest_seconds = 0.0; // since the vehicle stopped
+        MapGlobeVehicleBounds seated_bounds; // in the vehicle's axes
         std::optional<GeoWgs84Ellipsoid::EcefPositionD> feet;
         bool upload_attempted = false;
         bool ready = false;
@@ -729,8 +722,12 @@ private:
     PlayerFigure player_figure;
     std::function<QByteArray()> player_figure_source;
     bool preparePlayerFigure(const QByteArray &glb, QString &error);
+    bool loadPlayerFigure();
+    void showPlayerFigure(const std::vector<QMatrix4x4> &matrices);
     void advancePlayerFigure(const MapGlobeWalking &walking, double seconds);
     void appendPlayerFigure(std::vector<MapBgfxGlobeVehicleDrawPose> &poses);
+    // Directly after the vehicle's own pose; only for the driven one.
+    void appendSeatedFigure(const MapGlobeVehiclePlacement &vehicle, std::vector<MapBgfxGlobeVehicleDrawPose> &poses);
     bool vehicle_upload_attempted = false;
     bool vehicle_ready = false;
     mutable MapBgfxGlobeNetwork globe_network;

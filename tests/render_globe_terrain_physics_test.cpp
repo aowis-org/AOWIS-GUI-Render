@@ -588,17 +588,17 @@ int main()
         && (*vehicles[0].wheel_states)[1].grounded && !(*vehicles[0].wheel_states)[2].grounded);
     CHECK(physics.toggleMotorbikeDriving(surface,rider,bikeBounds,vehicles));
     CHECK(rider.drivingVehicle() && rider.cockpitCamera() && physics.occupiedMotorbike()
-        && physics.occupiedVehicleId()==20 && !physics.motorbikeRiderVisible());
+        && physics.occupiedVehicleId()==20 && !physics.seatedFigureVisible());
     rider.toggleDrivingCamera();
     CHECK(physics.advanceWalking(surface,rider,0,0,1.0/60,false)!=Step::Waiting);
-    CHECK(!rider.cockpitCamera() && physics.motorbikeRiderVisible());
+    CHECK(!rider.cockpitCamera() && physics.seatedFigureVisible());
     rider.toggleDrivingCamera();
     CHECK(physics.advanceWalking(surface,rider,0,0,1.0/60,false)!=Step::Waiting);
-    CHECK(rider.cockpitCamera() && !physics.motorbikeRiderVisible());
+    CHECK(rider.cockpitCamera() && !physics.seatedFigureVisible());
     for (int i=0;i<60;++i)
         CHECK(physics.advanceWalking(surface,rider,0,0,1.0/60,false)!=Step::Waiting);
     CHECK(physics.toggleMotorbikeDriving(surface,rider,bikeBounds,vehicles));
-    CHECK(!rider.drivingVehicle() && !physics.drivingVehicle() && !physics.motorbikeRiderVisible());
+    CHECK(!rider.drivingVehicle() && !physics.drivingVehicle() && !physics.seatedFigureVisible());
     CHECK(physics.advanceWalking(surface,rider,0,0,1.0/60,false)!=Step::Waiting);
     physics.reset();
 
@@ -648,13 +648,13 @@ int main()
         for (const auto &wheel : *vehicles[0].wheel_states) CHECK(wheel.grounded);
         CHECK(physics.toggleSideEntryDriving(surface,carDriver,kindBounds,vehicles,kind));
         CHECK(carDriver.cockpitCamera() && physics.occupiedBuggy() && physics.occupiedKind()==kind && physics.occupiedVehicleId()==30
-            && !physics.occupiedMotorbike() && !physics.buggyDriverVisible());
+            && !physics.occupiedMotorbike() && !physics.seatedFigureVisible());
         carDriver.toggleDrivingCamera();
         CHECK(physics.advanceWalking(surface,carDriver,0,0,1.0/60,false)!=Step::Waiting);
-        CHECK(!carDriver.cockpitCamera() && physics.buggyDriverVisible());
+        CHECK(!carDriver.cockpitCamera() && physics.seatedFigureVisible());
         carDriver.toggleDrivingCamera();
         CHECK(physics.advanceWalking(surface,carDriver,0,0,1.0/60,false)!=Step::Waiting);
-        CHECK(carDriver.cockpitCamera() && !physics.buggyDriverVisible());
+        CHECK(carDriver.cockpitCamera() && !physics.seatedFigureVisible());
         CHECK(physics.toggleSideEntryDriving(surface,carDriver,kindBounds,vehicles,kind));
         CHECK(!physics.drivingVehicle() && !carDriver.drivingVehicle());
         physics.reset();

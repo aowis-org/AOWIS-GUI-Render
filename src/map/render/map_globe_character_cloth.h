@@ -26,6 +26,9 @@ public:
 
     void build(const MapGlobeVehicleAsset &asset);
     void clear();
+    // Sitting down gathers a skirt around the legs, and there is no ground at
+    // the origin; the pose then is one of mapGlobeSeatedPose(). Restarts.
+    void sit(bool seated);
     // The next pose is a new beginning, not a movement.
     void restart();
     // Skin matrices of the pose to be shown, in the model's (GLB) axes, and

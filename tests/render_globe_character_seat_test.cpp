@@ -1,0 +1,140 @@
+#include "map/render/map_globe_character_seat.h"
+
+#include <cmath>
+#include <cstdio>
+#include <functional>
+#include <map>
+
+namespace
+{
+int failures = 0;
+void check(bool ok, const char *what, double value = 0.0)
+{
+    if (ok)
+        return;
+    std::fprintf(stderr, "FAIL: %s (%.3f)\n", what, value);
+    ++failures;
+}
+
+constexpr float Height = 1.80f;
+
+// The joints of a standing person, arms spread by 45 degrees.
+MapGlobeVehicleAsset person(float size, float arms = 1.0f)
+{
+    MapGlobeVehicleAsset asset;
+    std::map<QString, int> known;
+    const std::function<void(const QString &, const QString &, QVector3D)> joint = [&](const QString &name, const QString &parent, QVector3D place) {
+        MapGlobeVehicleNode node;
+        node.name = name;
+        node.parent = parent.isEmpty() ? -1 : known.at(parent);
+        node.transform.translate(place * size);
+        known[name] = int(asset.nodes.size());
+        asset.skin.nodes.push_back(int(asset.nodes.size()));
+        QMatrix4x4 inverse;
+        inverse.translate(-place * size);
+        asset.skin.inverseBind.push_back(inverse);
+        asset.nodes.append(node);
+    };
+    joint("pelvis", {}, {0, .90f, 0});
+    joint("spine", "pelvis", {0, 1.02f, 0});
+    joint("spine1", "spine", {0, 1.16f, 0});
+    joint("spine2", "spine1", {0, 1.30f, -.02f});
+    joint("neck", "spine2", {0, 1.50f, -.03f});
+    joint("head", "neck", {0, 1.57f, 0});
+    for (const float s : {-1.0f, 1.0f})
+    {
+        const QString side = s < 0 ? "_L" : "_R";
+        const QVector3D shoulder(s * .20f, 1.41f, -.03f);
+        const std::function<QVector3D(QVector3D)> arm = [&](QVector3D place) { return shoulder + (place - shoulder) * arms; };
+        joint("clavicle" + side, "neck", {s * .07f, 1.44f, -.03f});
+        joint("upper_arm" + side, "clavicle" + side, {s * .20f, 1.41f, -.03f});
+        joint("forearm" + side, "upper_arm" + side, arm({s * .40f, 1.22f, -.03f}));
+        joint("hand" + side, "forearm" + side, arm({s * .57f, 1.04f, .06f}));
+        joint("finger1" + side, "hand" + side, arm({s * .61f, .97f, .13f}));
+        joint("finger4" + side, "hand" + side, arm({s * .64f, .97f, .06f}));
+        joint("thigh" + side, "spine", {s * .09f, .90f, 0});
+        joint("calf" + side, "thigh" + side, {s * .10f, .50f, 0});
+        joint("foot" + side, "calf" + side, {s * .11f, .10f, -.03f});
+        joint("toe" + side, "foot" + side, {s * .14f, .01f, .10f});
+    }
+    return asset;
+}
+
+struct Sitting
+{
+    const MapGlobeVehicleAsset &asset;
+    std::vector<QMatrix4x4> matrices;
+    QVector3D rest(const QString &name) const
+    {
+        for (const MapGlobeVehicleNode &node : this->asset.nodes)
+            if (node.name == name)
+                return node.transform.map(QVector3D());
+        return {};
+    }
+    QVector3D at(const QString &name) const { return carried(name, rest(name)); }
+    QVector3D carried(const QString &name, const QVector3D &point) const
+    {
+        for (std::size_t i = 0; i < this->matrices.size(); ++i)
+            if (this->asset.nodes.at(this->asset.skin.nodes.at(qsizetype(i))).name == name)
+                return this->matrices[i].map(point);
+        return {};
+    }
+};
+}
+
+int main()
+{
+    for (const MapGlobeVehicleKind kind : {MapGlobeVehicleKind::Sherp, MapGlobeVehicleKind::Motorbike,
+                                           MapGlobeVehicleKind::Buggy, MapGlobeVehicleKind::DesertBuggy})
+        for (const std::pair<float, float> build : {std::pair<float, float>{0.94f, 1.0f}, {0.96f, 0.93f}, {1.0f, 1.0f}, {1.03f, 1.0f}})
+        {
+            const float size = build.first;
+            const MapGlobeVehicleAsset asset = person(size, build.second);
+            const MapGlobeSeat seat = mapGlobeSeat(kind);
+            const Sitting sitting{asset, mapGlobeSeatedPose(asset, seat, Height * size)};
+            check(sitting.matrices.size() == std::size_t(asset.skin.nodes.size()), "one matrix per joint", int(kind));
+            if (sitting.matrices.empty())
+                continue;
+            check((sitting.at("pelvis") - seat.hip).length() < 1e-4f, "hips on the seat");
+            check(sitting.at("head").y() + (Height - 1.57f) * size < seat.headroom_y + 0.02f, "head under the roof", sitting.at("head").y());
+            check(sitting.at("head").y() - seat.hip.y() > 0.5f, "sits upright", sitting.at("head").y());
+            for (std::size_t s = 0; s < 2; ++s)
+            {
+                const QString side = s == 0 ? "_L" : "_R";
+                const float outwards = s == 0 ? -1.0f : 1.0f;
+                for (const std::pair<QString, QString> &bone : {std::pair<QString, QString>{"upper_arm", "forearm"}, {"forearm", "hand"},
+                                                                {"thigh", "calf"}, {"calf", "foot"}})
+                {
+                    const float before = (sitting.rest(bone.first + side) - sitting.rest(bone.second + side)).length();
+                    const float after = (sitting.at(bone.first + side) - sitting.at(bone.second + side)).length();
+                    check(std::abs(before - after) < 1e-3f, "bones keep their length", after - before);
+                }
+                // The middle of the palm is up to 5 cm from the axis it holds.
+                const QVector3D knuckles = 0.5f * (sitting.at("finger1" + side) + sitting.at("finger4" + side));
+                check((knuckles - seat.hands[s].grip).length() < 0.065f, "hand at the grip", (knuckles - seat.hands[s].grip).length());
+                check(QVector3D::dotProduct(sitting.at("finger1" + side) - sitting.at("finger4" + side), seat.hands[s].thumb) > 0.0f, "thumb on its side");
+                const QVector3D toe = sitting.rest("toe" + side);
+                const float off = (sitting.carried("foot" + side, {toe.x(), 0.0f, toe.z()}) - seat.feet[s].ball).length();
+                check(off < 0.05f, "foot on the pedal", off);
+                const QVector3D knee = sitting.at("calf" + side);
+                check(knee.z() > sitting.at("thigh" + side).z() + 0.2f, "knee in front of the hip", knee.z());
+                check(outwards * (knee.x() - seat.hip.x()) > 0.0f, "legs not crossed", knee.x());
+            }
+        }
+
+    // The hands go with the handlebar: to the right, the right one comes back.
+    MapGlobeSeat turned = mapGlobeSeat(MapGlobeVehicleKind::Motorbike);
+    const MapGlobeSeat straight = turned;
+    mapGlobeTurnHandlebar(turned, {0, 1.145f, .418f}, {0, .902f, -.431f}, -0.4);
+    const float left = turned.hands[0].grip.z() - straight.hands[0].grip.z(), right = turned.hands[1].grip.z() - straight.hands[1].grip.z();
+    check(left * right < 0.0f && std::abs(left) > 0.05f, "grips turn about the steering head", left);
+    check(std::abs((turned.hands[0].grip - turned.hands[1].grip).length() - (straight.hands[0].grip - straight.hands[1].grip).length()) < 1e-4f,
+          "the handlebar stays rigid");
+
+    MapGlobeVehicleAsset other = person(1.0f);
+    other.nodes[0].name = "hips";
+    check(mapGlobeSeatedPose(other, straight, Height).empty(), "no pose for an unknown skeleton");
+    if (failures == 0)
+        std::puts("Seated figure: ok");
+    return failures == 0 ? 0 : 1;
+}

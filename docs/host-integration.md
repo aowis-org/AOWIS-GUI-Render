@@ -272,6 +272,18 @@ follows, but shows nobody.
 `setPlayerFigureSource()` lets the host offer another GLB of this kind instead;
 the built-in one is used if that is unusable.
 
+In a vehicle's chase view the same figure sits in the driver's seat and moves with
+the simulated body; it is hidden in the cockpit view and when the camera falls back
+to the seat. `mapGlobeSeat()` in `map_globe_character_seat.cpp` gives hips, grips
+and pedals of each vehicle in its model's axes and has to follow the models.
+`mapGlobeSeatedPose()` solves arms and legs from the figure's own bone lengths, so
+people of different height fit; who would touch the roof leans back, who cannot reach the grips bends forwards or rounds the
+back. This needs the joint names of the built-in figure (`pelvis`, `spine`, `spine1`,
+`spine2`, `neck`, `head`, and with `_L`/`_R` `clavicle`, `upper_arm`, `forearm`,
+`hand`, `finger1`, `finger4`, `thigh`, `calf`, `foot`, `toe`); a figure without them
+walks, but does not show in vehicles. Seated, a skirt is gathered around the
+legs and simulated there (`MapGlobeCharacterCloth::sit()`).
+
 Clothes can be simulated by Jolt (`MapGlobeCharacterCloth`, `physics/cloth.h`): a
 skinned primitive with the float attribute `_CLOTH_FREEDOM` hangs from the
 skeleton where the value is 0 and may otherwise move that many metres away from
@@ -441,18 +453,15 @@ there is no SHERP door animation. Both chassis and tire proxy shapes block
 the walking capsule.
 
 C selects the existing terrain-aware chase camera or a model-specific rider
-eye. A separate seated, fixed-pose dummy uses the same simulated chassis
-transform as the bike in chase view; the dummy is not submitted in cockpit
-view or the solver's seat fallback. Wheel spin, front steering/fork travel
+eye. In chase view the player's figure rides the bike (see "The player's figure"). Wheel spin, front steering/fork travel
 and rear suspension travel use current physics snapshots. The mass, torque,
 speed limits and proxy dimensions are initial tuning values, not a validated
 vehicle dynamics model.
 
-The host packages `:/vehicles/motorbike.glb` and
-`:/vehicles/motorbike-rider.glb` and invokes `toggleVehicleDriving` for Enter.
+The host packages `:/vehicles/motorbike.glb` and invokes `toggleVehicleDriving` for Enter.
 The `aowis-render-physics-motorbike` test exercises the Jolt rig and collision
 with a mixed vehicle world; the terrain-physics integration test also covers
-mounting, dismounting and the rider visibility state.
+mounting, dismounting and when the seated figure shows.
 
 ### SHERP terrain shadows
 
@@ -662,8 +671,8 @@ need end-to-end acceptance on their actual Qt kits.
 The walk-mode chooser offers two buggies, `MapGlobeVehicleKind::Buggy`
 (stable value 2) and `DesertBuggy` (3). They share the driver, tuning and
 boarding and differ in their models and collision boxes.
-The host supplies `:/vehicles/buggy.glb`, `:/vehicles/buggy-driver.glb` and
-`:/vehicles/buggy-preview.png`, and the same three with the prefix
+The host supplies `:/vehicles/buggy.glb` and
+`:/vehicles/buggy-preview.png`, and the same two with the prefix
 `desert-buggy`. The models use the same metre-scale GLB frame as SHERP and
 the four named wheel nodes. `mapGlobeBuggyWheelRig()` measures each tire and
 pivot and picks the boxes by the axle positions; it uses a low compound rigid
@@ -676,7 +685,7 @@ mass, braking and steering limits are provisional initial tuning values.
 
 Enter boards a stopped buggy from either side or safely dismounts it.
 Camera C switches between the left-seat driver eye and the shared chase
-camera, with the seated visual dummy omitted in FPS and seat fallback.
+camera, which shows the player's figure at the wheel.
 Steering and suspension motion apply to the wheels and their shadows.
 The springs are soft (about 1 Hz, lightly damped, 17 cm up and 25 cm down
 from the ride height), so the body leans up to 9 degrees in fast curves,
@@ -702,9 +711,8 @@ motorcycle (swingarm, drive hub, shock) provide such parts.
 As with other vehicles the host uses its configured movement keys; forward is throttle, backward brakes before selecting
 reverse, left/right steer and Shift allows a higher governed speed.
 Leaving a rolling buggy keeps its brakes applied until it stands.
-`MapGlobeBuggyEye` and `MapGlobeDesertBuggyEye` are behind the dummies'
-visors and have to follow the driver models (`generate_buggy_driver.py` and
-`EYE` in `desert_buggy_layout.py`, both in the GUI's `tools/vehicle-models`).
+`MapGlobeDesertBuggyEye` is `EYE` in `desert_buggy_layout.py` in the GUI's
+`tools/vehicle-models`.
 The isolated `aowis-render-buggy-driver` test covers input transitions;
 `aowis-render-physics-buggy` covers the Jolt rig on flat ground.
 

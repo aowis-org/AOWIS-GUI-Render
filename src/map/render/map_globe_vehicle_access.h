@@ -150,8 +150,7 @@ inline bool mapGlobeMotorbikeApproach(aowis::physics::Vector feet)
 
 // Side access between the front and rear wheels, beside the low sill.
 inline constexpr aowis::physics::Vector MapGlobeBuggyEye{-.34,1.52,-.12};
-// The eyes of the desert buggy's driver dummy, behind his goggles (EYE in the
-// GUI's tools/vehicle-models/desert_buggy_layout.py).
+// EYE in the GUI's tools/vehicle-models/desert_buggy_layout.py.
 inline constexpr aowis::physics::Vector MapGlobeDesertBuggyEye{-.31,1.29,-.325};
 inline bool mapGlobeBuggyApproach(aowis::physics::Vector feet)
 {

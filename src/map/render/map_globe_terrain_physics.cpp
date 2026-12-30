@@ -690,7 +690,7 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advanceWalking(
                     this->occupied_bounds, walking, this->impl->world, it->second, seconds, false,
                     this->chase_diagnostics,this->occupied_kind);
                 if (this->chase_diagnostics.mode != MapGlobeChaseMode::Waiting)
-                    this->rider_visible = !walking.cockpitCamera() && this->chase_diagnostics.mode != MapGlobeChaseMode::SeatFallback;
+                    this->figure_visible = !walking.cockpitCamera() && this->chase_diagnostics.mode != MapGlobeChaseMode::SeatFallback;
                 if (moved || resetting)
                     return Step::Moved;
             }
@@ -720,7 +720,7 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advanceWalking(
         const bool camera_moved = updateDrivingCamera(surface, this->impl->frame,body,this->occupied_bounds,walking,
                                                        this->impl->world,it->second,seconds,true,this->chase_diagnostics,this->occupied_kind);
         if (this->chase_diagnostics.mode != MapGlobeChaseMode::Waiting)
-            this->rider_visible = !walking.cockpitCamera() && this->chase_diagnostics.mode != MapGlobeChaseMode::SeatFallback;
+            this->figure_visible = !walking.cockpitCamera() && this->chase_diagnostics.mode != MapGlobeChaseMode::SeatFallback;
         return camera_moved || resetting ? Step::Moved : Step::Unchanged;
     }
     // A vanished vehicle/disabled render must not respawn the character
@@ -1097,7 +1097,7 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advanceBoarding(MapGlobeWalking &wal
             this->occupied_vehicle_id = session.id;
             this->occupied_bounds = session.bounds;
             this->occupied_kind = MapGlobeVehicleKind::Sherp;
-            this->rider_visible = false;
+            this->figure_visible = false;
             walking = seated;
         }
         this->boarding.reset();
@@ -1337,7 +1337,7 @@ bool MapGlobeTerrainPhysics::toggleSideEntryDriving(const MapGlobeSurfacePrepara
         this->occupied_vehicle_id = selected;
         this->occupied_bounds = bounds;
         this->occupied_kind = kind;
-        this->rider_visible = false;
+        this->figure_visible = false;
         this->chase_diagnostics.mode = MapGlobeChaseMode::Cockpit;
         walking = seated;
         return true;
@@ -1387,7 +1387,7 @@ bool MapGlobeTerrainPhysics::toggleSideEntryDriving(const MapGlobeSurfacePrepara
         this->occupied_vehicle_id = 0;
         this->occupied_bounds = {};
         this->occupied_kind = MapGlobeVehicleKind::Sherp;
-        this->rider_visible = false;
+        this->figure_visible = false;
         this->chase_diagnostics = {};
         const bool outside = walking.outsideView();
         walking = MapGlobeWalking(coordinate.longitude_deg,coordinate.latitude_deg,height+.05,facing->heading);
@@ -1459,7 +1459,7 @@ void MapGlobeTerrainPhysics::reset()
     this->occupied_vehicle_id = 0;
     this->occupied_bounds = {};
     this->occupied_kind = MapGlobeVehicleKind::Sherp;
-    this->rider_visible = false;
+    this->figure_visible = false;
     this->boarding.reset();
     this->boarding_interrupted = false;
     this->chase_diagnostics = {};

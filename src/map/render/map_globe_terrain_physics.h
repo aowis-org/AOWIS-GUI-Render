@@ -71,9 +71,10 @@ public:
     // Either buggy; occupiedKind() tells which.
     bool occupiedBuggy() const { return drivingVehicle() && mapGlobeVehicleIsBuggy(this->occupied_kind); }
     MapGlobeVehicleKind occupiedKind() const { return this->occupied_kind; }
-    bool motorbikeRiderVisible() const { return occupiedMotorbike() && this->rider_visible; }
-    bool buggyDriverVisible() const { return occupiedBuggy() && this->rider_visible; }
-    void hideMotorbikeRider() { this->rider_visible = false; }
+    // The player in the driver's seat: not through his own eyes, nor when the
+    // camera had to fall back to the seat.
+    bool seatedFigureVisible() const { return drivingVehicle() && this->figure_visible; }
+    void hideSeatedFigure() { this->figure_visible = false; }
     std::uint64_t boardingVehicleId() const { return this->boarding ? this->boarding->id : 0; }
     std::optional<MapGlobeBoarding::Sample> boardingSample() const
     {
@@ -136,7 +137,7 @@ private:
     std::uint64_t occupied_vehicle_id = 0;
     MapGlobeVehicleBounds occupied_bounds{};
     MapGlobeVehicleKind occupied_kind = MapGlobeVehicleKind::Sherp;
-    bool rider_visible = false;
+    bool figure_visible = false;
     MapGlobeChaseDiagnostics chase_diagnostics;
 };
 
