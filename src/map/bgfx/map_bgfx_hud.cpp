@@ -606,7 +606,7 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
 
     // Crosshair (MapRenderHudWidget: :/icon/crosshair.png, 60x60 keep aspect).
     if (!this->crosshair_image.isNull() && !this->vehicle_menu_open
-        && !(this->driving_active && this->chase_camera))
+        && !(this->walking_active && this->chase_camera))
     {
         QSizeF size = QSizeF(this->crosshair_image.size());
         size.scale(CrosshairExtentPx, CrosshairExtentPx, Qt::KeepAspectRatio);
@@ -638,7 +638,7 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
                 : this->buggy_active ? tr("Driving buggy — C: camera · M: map · Enter: exit · Esc: return to map")
                 : tr("Driving SHERP — C: camera · M: map · Enter: exit · Esc: return to map"))
             : this->vehicle_menu_open ? tr("Vehicles")
-            : tr("Walking — M: map · Tab: vehicles · Enter: board · Esc: return to map");
+            : tr("Walking — C: camera · M: map · Tab: vehicles · Enter: board · Esc: return to map");
         const QString keys = move_keys.isEmpty()
             ? tr("Arrow keys") : tr("%1 or arrows").arg(move_keys.join(QStringLiteral(" / ")));
 #ifdef Q_OS_WASM

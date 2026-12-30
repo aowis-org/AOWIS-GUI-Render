@@ -3,6 +3,8 @@
 
 #include "map/render/map_globe_vehicle_asset.h"
 #include <bgfx/bgfx.h>
+#include <array>
+#include <span>
 #include <vector>
 
 // Owns static vehicle GPU resources. Create and clear on the render thread,
@@ -16,6 +18,9 @@ public:
     MapBgfxGlobeVehicleGpu &operator=(const MapBgfxGlobeVehicleGpu &) = delete;
     bool upload(const MapGlobeVehicleAsset &asset, bool articulateSherp = true, bool articulateMotorbike = false, bool articulateBuggy = false);
     void clear();
+    // Moves a skinned figure's vertices (one matrix per slot of the asset's
+    // skin, GLB axes) before it is drawn in this frame. No effect without skin.
+    void pose(std::span<const QMatrix4x4> skinMatrices);
     const std::optional<MapGlobeVehicleWheelRig> &wheelRig() const { return this->wheel_rig; }
     const std::optional<MapGlobeVehicleEntranceRig> &entranceRig() const { return this->entrance_rig; }
     // Matrix maps vehicle-local east/north/up metres to clip space.
@@ -31,8 +36,20 @@ public:
                   bgfx::TextureHandle shadowMask = BGFX_INVALID_HANDLE,
                   const MapGlobeEntrancePose &entrance = {}) const;
 private:
+    // At rest, in the GPU's east/north/up axes.
+    struct SkinVertex {
+        std::array<float,3> position;
+        std::array<float,3> normal;
+        std::array<float,2> uv;
+        std::array<quint8,4> joints;
+        std::array<float,4> weights;
+    };
     struct Batch {
         bgfx::VertexBufferHandle vertices = BGFX_INVALID_HANDLE;
+        // A skinned batch has indexed, dynamic vertices instead.
+        bgfx::DynamicVertexBufferHandle skinned_vertices = BGFX_INVALID_HANDLE;
+        bgfx::IndexBufferHandle indices = BGFX_INVALID_HANDLE;
+        std::vector<SkinVertex> skin;
         bgfx::TextureHandle texture = BGFX_INVALID_HANDLE;
         bool blend = false;
         int wheel = -1;

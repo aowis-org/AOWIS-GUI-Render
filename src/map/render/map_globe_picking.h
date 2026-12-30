@@ -21,6 +21,8 @@ struct MapGlobeEyePose
     // Positive only during a map/walk camera flight. Controls projection
     // depth independently of the retained orbit rig; not a physics pose.
     double transition_distance_m = 0.0;
+    // Horizontal distance to a walker the camera follows from behind.
+    double behind_player_m = 0.0;
 };
 
 struct MapGlobeScreenRayParameters

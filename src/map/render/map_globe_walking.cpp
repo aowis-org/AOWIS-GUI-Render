@@ -112,7 +112,14 @@ bool MapGlobeWalking::chaseStateChanged(const MapGlobeWalking &previous) const
 
 void MapGlobeWalking::zoomChaseCamera(double steps)
 {
-    if (!this->driving_vehicle || this->cockpit_camera || !std::isfinite(steps) || steps == 0.0)
+    if (!std::isfinite(steps) || steps == 0.0)
+        return;
+    if (followCamera())
+    {
+        this->follow_scale = std::clamp(this->follow_scale * std::exp(-0.15 * steps), 0.45, 3.0);
+        return;
+    }
+    if (!this->driving_vehicle || this->cockpit_camera)
         return;
     this->chase_reset_active = false;
     this->chase_transition_active = false;
@@ -121,6 +128,8 @@ void MapGlobeWalking::zoomChaseCamera(double steps)
 
 void MapGlobeWalking::resetChaseCamera()
 {
+    if (followCamera())
+        this->follow_scale = 1.0;
     if (this->driving_vehicle && !this->cockpit_camera)
     {
         this->chase_reset_active = true;
@@ -219,12 +228,83 @@ bool MapGlobeWalking::setDrivingCamera(const GeoWgs84Ellipsoid::EcefPositionD &e
     return changed;
 }
 
+namespace
+{
+// Following from slightly above also when looking at the horizon.
+constexpr double FollowTiltDeg = 9.0;
+constexpr double FollowMinimumHeightM = 0.25;
+}
+
+double MapGlobeWalking::followDistanceM() const
+{
+    double distance = followRequestedDistanceM();
+    if (this->follow_distance_m >= 0.0)
+        distance = std::min(distance, this->follow_distance_m);
+    else
+    {
+        // Without an obstacle query at least stay above level ground.
+        const double rise = std::sin(qDegreesToRadians(std::clamp(this->elevation_deg - FollowTiltDeg,
+                                                                  -MaxElevationDeg, MaxElevationDeg)));
+        if (rise > 0.0)
+            distance = std::min(distance, (FollowPivotHeightM - FollowMinimumHeightM) / rise);
+    }
+    return distance;
+}
+
+GeoWgs84Ellipsoid::EcefPositionD MapGlobeWalking::followPivot() const
+{
+    return GeoWgs84Ellipsoid::geodeticToEcefD(this->longitude_deg, this->latitude_deg,
+                                            this->ground_height_m + FollowPivotHeightM);
+}
+
+QVector3D MapGlobeWalking::followDirection() const
+{
+    return lookPose(this->elevation_deg - FollowTiltDeg).orientation.rotatedVector(QVector3D(0, 0, -1));
+}
+
+bool MapGlobeWalking::resolveFollowDistance(double permitted_m, double seconds)
+{
+    if (!followCamera() || !std::isfinite(permitted_m))
+        return false;
+    const double previous = followDistanceM();
+    const double target = std::clamp(permitted_m, 0.0, followRequestedDistanceM());
+    if (this->follow_distance_m < 0.0 || target <= previous)
+        this->follow_distance_m = target;
+    else
+    {
+        const double dt = std::isfinite(seconds) ? std::max(0.0, seconds) : 0.0;
+        this->follow_distance_m = previous + (target - previous) * (1.0 - std::exp(-7.0 * dt));
+        if (target - this->follow_distance_m < 0.001)
+            this->follow_distance_m = target;
+    }
+    return std::abs(this->follow_distance_m - previous) > 1e-6;
+}
+
 MapGlobeEyePose MapGlobeWalking::eyePose() const
 {
     if (this->boarding_pose)
         return *this->boarding_pose;
+    if (!followCamera())
+        return headPose();
+    MapGlobeEyePose pose = lookPose(this->elevation_deg - FollowTiltDeg);
+    const GeoWgs84Ellipsoid::EcefPositionD pivot = followPivot();
+    const QVector3D direction = followDirection();
+    const double distance = followDistanceM();
+    pose.eye = {pivot.x - distance * double(direction.x()), pivot.y - distance * double(direction.y()),
+                pivot.z - distance * double(direction.z())};
+    pose.behind_player_m = distance * std::cos(qDegreesToRadians(this->elevation_deg - FollowTiltDeg));
+    return pose;
+}
+
+MapGlobeEyePose MapGlobeWalking::headPose() const
+{
+    return lookPose(this->elevation_deg);
+}
+
+MapGlobeEyePose MapGlobeWalking::lookPose(double elevation_deg) const
+{
     const double heading = qDegreesToRadians(this->heading_deg);
-    const double elevation = qDegreesToRadians(this->elevation_deg);
+    const double elevation = qDegreesToRadians(std::clamp(elevation_deg, -MaxElevationDeg, MaxElevationDeg));
     const GeoWgs84Ellipsoid::LocalFrame frame = GeoWgs84Ellipsoid::localFrameAtGeodetic(
         this->longitude_deg, this->latitude_deg, this->ground_height_m);
     const QVector3D right = frame.east * float(std::cos(heading))

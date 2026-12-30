@@ -42,7 +42,7 @@ public:
     // During front entry/exit the visual head is independent of the
     // reserved grounded character. Physics owns the transient override.
     bool boardingVehicle() const { return this->boarding_pose.has_value(); }
-    void beginBoardingCamera() { if (!this->driving_vehicle && !this->boarding_pose) this->boarding_pose = eyePose(); }
+    void beginBoardingCamera() { if (!this->driving_vehicle && !this->boarding_pose) this->boarding_pose = headPose(); }
     void beginExitCamera() { if (this->driving_vehicle && !this->boarding_pose) this->boarding_pose = eyePose(); }
     bool setBoardingCamera(const GeoWgs84Ellipsoid::EcefPositionD &eye,
         double heading_deg, double elevation_deg);
@@ -85,6 +85,7 @@ public:
     void toggleDrivingCamera() {
         if (!this->driving_vehicle || this->boarding_pose) return;
         this->cockpit_camera = !this->cockpit_camera;
+        this->outside_view = !this->cockpit_camera;
         this->driving_yaw = this->driving_pitch = 0.0;
         this->chase_reset_active = false;
         this->chase_actual_distance = -1.0;
@@ -93,6 +94,31 @@ public:
         this->chase_clear_seconds = 0.0;
         clearChaseTransition();
     }
+    // The player's choice between looking through the eyes and following from
+    // behind. Kept on entering and leaving vehicles.
+    bool outsideView() const { return this->outside_view; }
+    void setOutsideView(bool outside) { this->outside_view = outside; }
+    // The same for a player on foot.
+    void toggleWalkingCamera() {
+        if (this->driving_vehicle || this->boarding_pose) return;
+        this->outside_view = !this->outside_view;
+        this->follow_distance_m = -1.0;
+    }
+    bool followCamera() const { return this->outside_view && !this->driving_vehicle && !this->boarding_pose; }
+    // Too close to an obstacle the figure would fill the picture.
+    bool playerFigureVisible() const { return followCamera() && followDistanceM() >= FollowHideDistanceM; }
+    static constexpr double FollowDistanceM = 3.4;
+    static constexpr double FollowPivotHeightM = 1.50;
+    static constexpr double FollowHideDistanceM = 0.75;
+    // The camera looks at the pivot between the player's shoulders. Distance
+    // without obstacles, and as limited by the last query for obstacles.
+    double followRequestedDistanceM() const { return FollowDistanceM * this->follow_scale; }
+    double followDistanceM() const;
+    GeoWgs84Ellipsoid::EcefPositionD followPivot() const;
+    // Direction from the camera to the pivot, a unit vector in ECEF.
+    QVector3D followDirection() const;
+    // In at once, out again smoothly. True if the camera moved.
+    bool resolveFollowDistance(double permitted_m, double seconds);
     // Held by the driver; has no effect on foot.
     void setHandbrake(bool pulled) { this->handbrake_pulled = pulled; }
     bool handbrake() const { return this->handbrake_pulled && this->driving_vehicle; }
@@ -102,15 +128,22 @@ public:
     bool takeJumpRequest() { const bool requested = this->jump_requested; this->jump_requested = false; return requested; }
     bool drivingVehicle() const { return this->driving_vehicle; }
 
+    // What is drawn: from the eyes, from behind, or the boarding animation.
     MapGlobeEyePose eyePose() const;
+    // From the walker's eyes, whichever camera is chosen.
+    MapGlobeEyePose headPose() const;
 
 private:
+    MapGlobeEyePose lookPose(double elevation_deg) const;
     double longitude_deg;
     double latitude_deg;
     double ground_height_m;
     double heading_deg;
     double elevation_deg = 0.0;
     bool jump_requested = false;
+    bool outside_view = false;
+    double follow_scale = 1.0;
+    double follow_distance_m = -1.0; // negative: no obstacle query yet
     bool handbrake_pulled = false;
     std::optional<MapGlobeEyePose> boarding_pose;
     bool driving_vehicle = false;

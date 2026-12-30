@@ -1691,7 +1691,9 @@ void testWalkingHud()
     hud.setChaseCamera(true);
     req(!crosshairShown(), "no crosshair in the chase camera");
     hud.setDrivingActive(false);
-    req(crosshairShown(), "crosshair again after getting out");
+    req(!crosshairShown(), "no crosshair following the player on foot");
+    hud.setChaseCamera(false);
+    req(crosshairShown(), "crosshair again through the player's eyes");
     hud.setWalkingActive(false);
     hud.build(&canvas, &cache, frameInputs(false), palette);
     req(walk_button_x() > 0.0, "Walk is available again after returning to orbit");

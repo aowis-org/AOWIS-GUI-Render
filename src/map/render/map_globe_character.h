@@ -1,0 +1,46 @@
+#ifndef MAP_GLOBE_CHARACTER_H
+#define MAP_GLOBE_CHARACTER_H
+
+#include "map/render/map_globe_vehicle_asset.h"
+
+#include <vector>
+
+// Turns the player's movement over the ground into a pose of the walking
+// figure: which way it faces and how its clips "idle", "walk", "run" and "air"
+// are blended. Independent of physics, input and the GPU.
+class MapGlobeCharacterAnimator
+{
+public:
+    // Ground covered by one loop (two steps) of the clips; the same as in the
+    // GUI's tools/character-models/generate_explorer.py, or the feet slide.
+    static constexpr double WalkStrideM = 1.36;
+    static constexpr double RunStrideM = 2.70;
+
+    // Standing still, looking this way.
+    void reset(double heading_deg);
+    // Horizontal distance actually covered since the last call.
+    void advance(double seconds, double east_m, double north_m, bool airborne);
+
+    double headingDeg() const { return this->heading_deg; }
+    double speedMps() const;
+    // Position in the step, 0 to 1; the right heel lands at 0.
+    double phase() const { return this->step_phase; }
+    // Share of the running clip in the gait, and of the jump in the whole.
+    double runShare() const;
+    double airShare() const { return this->air_share; }
+
+    // One matrix per slot of the skin, from the rest position to the current
+    // one in the model's (GLB) axes. Empty if a clip or the skeleton is missing.
+    std::vector<QMatrix4x4> skinMatrices(const MapGlobeVehicleAsset &asset) const;
+
+private:
+    double heading_deg = 0.0;
+    double east_mps = 0.0;
+    double north_mps = 0.0;
+    double step_phase = 0.0;
+    double clock_s = 0.0;
+    double air_seconds = 0.0;
+    double air_share = 0.0;
+};
+
+#endif // MAP_GLOBE_CHARACTER_H

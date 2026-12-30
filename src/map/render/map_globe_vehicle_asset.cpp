@@ -9,6 +9,7 @@
 #include <cstring>
 #include <functional>
 #include <cmath>
+#include <limits>
 #include <utility>
 
 namespace {
@@ -53,7 +54,7 @@ bool mapGlobeLoadVehicleAsset(const QString &path, MapGlobeVehicleAsset &asset, 
         a.component=o.value("componentType").toInt();
         const int size=a.component==5126 || a.component==5125 ? 4 : a.component==5123 ? 2 : a.component==5121 ? 1 : 0;
         if (!size) return false;
-        const int width=size*(type==QStringLiteral("VEC3")?3:type==QStringLiteral("VEC2")?2:1);
+        const int width=size*(type==QStringLiteral("MAT4")?16:type==QStringLiteral("VEC4")?4:type==QStringLiteral("VEC3")?3:type==QStringLiteral("VEC2")?2:1);
         a.stride=views.at(vi).toObject().value("byteStride").toInt(width);
         a.count=o.value("count").toInt(-1); const qsizetype start=o.value("byteOffset").toInt(0);
         if (a.count<=0 || a.stride<width || start<0 || start>length || length-start<width || a.count-1>(length-start-width)/a.stride) return false;
@@ -100,6 +101,26 @@ bool mapGlobeLoadVehicleAsset(const QString &path, MapGlobeVehicleAsset &asset, 
                     return fail(QStringLiteral("Non-finite vehicle vertex"));
                 primitive.vertices.append(vertex);
             }
+            if (attrs.contains("JOINTS_0")) {
+                Access joint, weight;
+                if (!access(attrs.value("JOINTS_0").toInt(-1),QStringLiteral("VEC4"),joint) || joint.component!=5121 || joint.count!=pos.count
+                    || !access(attrs.value("WEIGHTS_0").toInt(-1),QStringLiteral("VEC4"),weight) || weight.component!=5126 || weight.count!=pos.count)
+                    return fail(QStringLiteral("Unsupported skin weights"));
+                for (qsizetype i=0;i<pos.count;++i) {
+                    std::array<quint8,4> joint_slots{};
+                    std::array<float,4> shares{};
+                    float total = 0;
+                    for (int k=0;k<4;++k) {
+                        joint_slots[std::size_t(k)] = quint8(joint.data[i*joint.stride+k]);
+                        shares[std::size_t(k)] = f32(weight.data+i*weight.stride+4*k);
+                        total += shares[std::size_t(k)];
+                    }
+                    if (!(total > 0.5f && total < 2.0f)) return fail(QStringLiteral("Invalid skin weights"));
+                    for (float &share : shares) share /= total;
+                    primitive.joints.push_back(joint_slots);
+                    primitive.weights.push_back(shares);
+                }
+            }
             if(p.contains("indices")) {
                 if(!access(p.value("indices").toInt(-1),QStringLiteral("SCALAR"),idx) || idx.component==5126) return fail(QStringLiteral("Invalid indices"));
                 for(qsizetype i=0;i<idx.count;++i) { const char *v=idx.data+i*idx.stride; const quint32 index=idx.component==5125?u32(v):idx.component==5123?qFromLittleEndian<quint16>(v):quint8(*v); if(index>=quint64(pos.count)) return fail(QStringLiteral("Index out of bounds")); primitive.indices.append(index); }
@@ -111,6 +132,7 @@ bool mapGlobeLoadVehicleAsset(const QString &path, MapGlobeVehicleAsset &asset, 
     }
     const QJsonArray nodes=root.value("nodes").toArray(), scenes=root.value("scenes").toArray();
     QVector<bool> visited(nodes.size(),false);
+    QVector<int> flattened(nodes.size(),-1);
     std::function<bool(int,const QMatrix4x4 &,int,int)> visit = [&](int i,const QMatrix4x4 &parent,int depth,int parentIndex) {
         if(i<0 || i>=nodes.size() || visited.at(i) || depth>256) return false;
         visited[i]=true; const QJsonObject n=nodes.at(i).toObject(); QMatrix4x4 local;
@@ -120,7 +142,16 @@ bool mapGlobeLoadVehicleAsset(const QString &path, MapGlobeVehicleAsset &asset, 
         const QMatrix4x4 world=parent*local; const int mesh=n.value("mesh").toInt(-1);
         if(mesh < -1 || mesh>=result.meshes.size()) return false;
         const int nodeIndex = int(result.nodes.size());
-        result.nodes.append(MapGlobeVehicleNode{n.value("name").toString(),mesh,world,parentIndex});
+        flattened[i] = nodeIndex;
+        MapGlobeVehicleNode flat;
+        flat.name = n.value("name").toString();
+        flat.mesh = mesh;
+        flat.transform = world;
+        flat.parent = parentIndex;
+        if (t.size()==3) flat.translation = QVector3D(t.at(0).toDouble(),t.at(1).toDouble(),t.at(2).toDouble());
+        if (r.size()==4) flat.rotation = QQuaternion(r.at(3).toDouble(),r.at(0).toDouble(),r.at(1).toDouble(),r.at(2).toDouble());
+        if (s.size()==3) flat.scale = QVector3D(s.at(0).toDouble(),s.at(1).toDouble(),s.at(2).toDouble());
+        result.nodes.append(flat);
         for(const QJsonValue &child:n.value("children").toArray()) if(!visit(child.toInt(-1),world,depth+1,nodeIndex)) return false;
         return true;
     };
@@ -128,6 +159,73 @@ bool mapGlobeLoadVehicleAsset(const QString &path, MapGlobeVehicleAsset &asset, 
     if(scene<0 || scene>=scenes.size()) return fail(QStringLiteral("Invalid scene"));
     for(const QJsonValue &node:scenes.at(scene).toObject().value("nodes").toArray()) if(!visit(node.toInt(-1),QMatrix4x4(),0,-1)) return fail(QStringLiteral("Invalid node hierarchy"));
     if(result.meshes.isEmpty() || result.nodes.isEmpty()) return fail(QStringLiteral("Empty vehicle scene"));
+    const std::function<int(int)> flatNode = [&](int i) { return i>=0 && i<flattened.size() ? flattened.at(i) : -1; };
+    const QJsonArray skins=root.value("skins").toArray();
+    if (skins.size()>1) return fail(QStringLiteral("More than one skeleton"));
+    if (!skins.isEmpty()) {
+        const QJsonObject skin=skins.at(0).toObject();
+        const QJsonArray joints=skin.value("joints").toArray();
+        Access bind;
+        if (joints.isEmpty() || joints.size()>256 || !access(skin.value("inverseBindMatrices").toInt(-1),QStringLiteral("MAT4"),bind)
+            || bind.component!=5126 || bind.count!=joints.size()) return fail(QStringLiteral("Invalid skeleton"));
+        for (qsizetype i=0;i<joints.size();++i) {
+            const int node = flatNode(joints.at(i).toInt(-1));
+            if (node<0) return fail(QStringLiteral("Invalid skeleton joint"));
+            QMatrix4x4 inverse;
+            for (int k=0;k<16;++k) inverse(k%4,k/4) = f32(bind.data+i*bind.stride+4*k);
+            result.skin.nodes.push_back(node);
+            result.skin.inverseBind.push_back(inverse);
+        }
+    }
+    for (const QVector<MapGlobeVehiclePrimitive> &mesh : result.meshes)
+        for (const MapGlobeVehiclePrimitive &primitive : mesh)
+            for (const std::array<quint8,4> &joint_slots : primitive.joints)
+                for (quint8 slot : joint_slots)
+                    if (slot >= result.skin.nodes.size()) return fail(QStringLiteral("Skin weight without joint"));
+    for (const QJsonValue &item : root.value("animations").toArray()) {
+        const QJsonObject animation=item.toObject();
+        const QJsonArray samplers=animation.value("samplers").toArray();
+        MapGlobeVehicleClip clip;
+        clip.name = animation.value("name").toString();
+        float first = std::numeric_limits<float>::max(), last = 0;
+        for (const QJsonValue &entry : animation.value("channels").toArray()) {
+            const QJsonObject channel=entry.toObject(), target=channel.value("target").toObject();
+            const int si=channel.value("sampler").toInt(-1);
+            if (si<0 || si>=samplers.size()) return fail(QStringLiteral("Invalid animation sampler"));
+            const QJsonObject sampler=samplers.at(si).toObject();
+            const QString path=target.value("path").toString(), interpolation=sampler.value("interpolation").toString(QStringLiteral("LINEAR"));
+            MapGlobeVehicleClipChannel result_channel;
+            result_channel.node = flatNode(target.value("node").toInt(-1));
+            result_channel.step = interpolation==QStringLiteral("STEP");
+            const bool rotation = path==QStringLiteral("rotation");
+            result_channel.path = rotation ? MapGlobeVehicleClipChannel::Path::Rotation
+                : path==QStringLiteral("scale") ? MapGlobeVehicleClipChannel::Path::Scale : MapGlobeVehicleClipChannel::Path::Translation;
+            Access time, value;
+            if (result_channel.node<0 || (!rotation && path!=QStringLiteral("translation") && path!=QStringLiteral("scale"))
+                || (!result_channel.step && interpolation!=QStringLiteral("LINEAR"))
+                || !access(sampler.value("input").toInt(-1),QStringLiteral("SCALAR"),time) || time.component!=5126
+                || !access(sampler.value("output").toInt(-1),rotation ? QStringLiteral("VEC4") : QStringLiteral("VEC3"),value)
+                || value.component!=5126 || value.count!=time.count) return fail(QStringLiteral("Unsupported animation channel"));
+            for (qsizetype i=0;i<time.count;++i) {
+                const float seconds = f32(time.data+i*time.stride);
+                const char *v = value.data+i*value.stride;
+                const QVector4D key(f32(v),f32(v+4),f32(v+8),rotation ? f32(v+12) : 0.0f);
+                if (!std::isfinite(seconds) || (!result_channel.times.empty() && seconds<=result_channel.times.back())
+                    || !std::isfinite(key.x()) || !std::isfinite(key.y()) || !std::isfinite(key.z()) || !std::isfinite(key.w()))
+                    return fail(QStringLiteral("Invalid animation key"));
+                result_channel.times.push_back(seconds);
+                result_channel.values.push_back(key);
+            }
+            first = std::min(first,result_channel.times.front());
+            last = std::max(last,result_channel.times.back());
+            clip.channels.push_back(std::move(result_channel));
+        }
+        if (clip.channels.empty()) continue;
+        for (MapGlobeVehicleClipChannel &channel : clip.channels)
+            for (float &seconds : channel.times) seconds -= first;
+        clip.duration = last-first;
+        result.clips.push_back(std::move(clip));
+    }
     asset=std::move(result); error.clear(); return true;
 }
 

@@ -45,6 +45,8 @@ void MapBgfxGlobeVehicleGpu::clear()
 {
     for (const Batch &batch : this->batches) {
         if (bgfx::isValid(batch.vertices)) bgfx::destroy(batch.vertices);
+        if (bgfx::isValid(batch.skinned_vertices)) bgfx::destroy(batch.skinned_vertices);
+        if (bgfx::isValid(batch.indices)) bgfx::destroy(batch.indices);
         if (bgfx::isValid(batch.texture)) bgfx::destroy(batch.texture);
     }
     this->batches.clear();
@@ -74,7 +76,22 @@ bool MapBgfxGlobeVehicleGpu::upload(const MapGlobeVehicleAsset &asset, bool arti
         const QMatrix3x3 normal = node.transform.normalMatrix();
         for (const MapGlobeVehiclePrimitive &primitive : asset.meshes[node.mesh]) {
             std::vector<Vertex> vertices;
-            for (quint32 index : primitive.indices) {
+            // A skinned mesh stays indexed and keeps its rest pose here.
+            // By the glTF rules its node's own transform does not count.
+            const bool skinned = !primitive.joints.empty();
+            std::vector<SkinVertex> skin;
+            if (skinned) {
+                for (qsizetype k = 0; k < primitive.vertices.size(); ++k) {
+                    const MapGlobeVehicleVertex &v = primitive.vertices[k];
+                    const QVector3D p = enu(v.position), n = enu(v.normal);
+                    vertices.push_back({p.x(),p.y(),p.z(),n.x(),n.y(),n.z(),v.uv.x(),v.uv.y(),0});
+                    skin.push_back({{p.x(),p.y(),p.z()},{n.x(),n.y(),n.z()},{v.uv.x(),v.uv.y()},
+                        primitive.joints[std::size_t(k)],primitive.weights[std::size_t(k)]});
+                }
+                for (quint32 index : primitive.indices)
+                    if (index >= vertices.size()) { clear(); return false; }
+            }
+            else for (quint32 index : primitive.indices) {
                 if (index >= static_cast<quint64>(primitive.vertices.size())) { clear(); return false; }
                 const MapGlobeVehicleVertex &v = primitive.vertices[index];
                 const QVector3D p = enu(node.transform.map(v.position));
@@ -106,12 +123,58 @@ bool MapBgfxGlobeVehicleGpu::upload(const MapGlobeVehicleAsset &asset, bool arti
             }
             if (this->entrance_rig) batch.entrance_part = this->entrance_rig->nodePart.at(i);
             batch.blend = material.alphaMode == QStringLiteral("BLEND");
-            batch.vertices = bgfx::createVertexBuffer(bgfx::copy(vertices.data(),static_cast<uint32_t>(vertices.size()*sizeof(Vertex))),layout);
+            const bgfx::Memory *const vertexMemory = bgfx::copy(vertices.data(),static_cast<uint32_t>(vertices.size()*sizeof(Vertex)));
+            if (skinned) {
+                batch.skin = std::move(skin);
+                batch.skinned_vertices = bgfx::createDynamicVertexBuffer(vertexMemory,layout);
+                batch.indices = bgfx::createIndexBuffer(bgfx::copy(primitive.indices.constData(),
+                    static_cast<uint32_t>(primitive.indices.size()*sizeof(quint32))),BGFX_BUFFER_INDEX32);
+            }
+            else batch.vertices = bgfx::createVertexBuffer(vertexMemory,layout);
             batch.texture = bgfx::createTexture2D(static_cast<uint16_t>(image.width()),static_cast<uint16_t>(image.height()),false,1,bgfx::TextureFormat::RGBA8,0,bgfx::copy(image.constBits(),static_cast<uint32_t>(image.sizeInBytes())));
-            if (!bgfx::isValid(batch.vertices) || !bgfx::isValid(batch.texture)) { clear(); return false; }
+            if (!(skinned ? bgfx::isValid(batch.skinned_vertices) && bgfx::isValid(batch.indices) : bgfx::isValid(batch.vertices))
+                || !bgfx::isValid(batch.texture)) { clear(); return false; }
         }
     }
     return !this->batches.empty();
+}
+void MapBgfxGlobeVehicleGpu::pose(std::span<const QMatrix4x4> skinMatrices)
+{
+    // Rows of each matrix with the up and forward axes swapped on both sides.
+    std::vector<std::array<float,12>> matrices;
+    matrices.reserve(skinMatrices.size());
+    constexpr std::array<int,4> swapped{0,2,1,3};
+    for (const QMatrix4x4 &m : skinMatrices) {
+        std::array<float,12> rows{};
+        for (int row = 0; row < 3; ++row)
+            for (int column = 0; column < 4; ++column)
+                rows[std::size_t(4*row+column)] = m(swapped[std::size_t(row)],swapped[std::size_t(column)]);
+        matrices.push_back(rows);
+    }
+    std::vector<Vertex> vertices;
+    for (const Batch &batch : this->batches) {
+        if (batch.skin.empty()) continue;
+        vertices.clear();
+        vertices.reserve(batch.skin.size());
+        for (const SkinVertex &v : batch.skin) {
+            std::array<float,12> m{};
+            for (std::size_t k = 0; k < 4; ++k) {
+                if (v.weights[k] <= 0.0f || v.joints[k] >= matrices.size()) continue;
+                const std::array<float,12> &joint = matrices[v.joints[k]];
+                for (std::size_t c = 0; c < 12; ++c) m[c] += v.weights[k]*joint[c];
+            }
+            const std::array<float,3> &p = v.position;
+            const std::array<float,3> &n = v.normal;
+            const float nx = m[0]*n[0]+m[1]*n[1]+m[2]*n[2];
+            const float ny = m[4]*n[0]+m[5]*n[1]+m[6]*n[2];
+            const float nz = m[8]*n[0]+m[9]*n[1]+m[10]*n[2];
+            const float scale = 1.0f/std::max(1e-6f,std::sqrt(nx*nx+ny*ny+nz*nz));
+            vertices.push_back({m[0]*p[0]+m[1]*p[1]+m[2]*p[2]+m[3],
+                m[4]*p[0]+m[5]*p[1]+m[6]*p[2]+m[7],m[8]*p[0]+m[9]*p[1]+m[10]*p[2]+m[11],
+                nx*scale,ny*scale,nz*scale,v.uv[0],v.uv[1],0});
+        }
+        bgfx::update(batch.skinned_vertices,0,bgfx::copy(vertices.data(),static_cast<uint32_t>(vertices.size()*sizeof(Vertex))));
+    }
 }
 unsigned MapBgfxGlobeVehicleGpu::draw(bgfx::ViewId view, bgfx::ProgramHandle program,
     bgfx::UniformHandle viewProjection, bgfx::UniformHandle sampler, const QMatrix4x4 &clipFromVehicle,
@@ -194,7 +257,11 @@ unsigned MapBgfxGlobeVehicleGpu::draw(bgfx::ViewId view, bgfx::ProgramHandle pro
         if (mask && blend) continue; // Glass is not an opaque caster.
         for (const Batch &batch : this->batches) {
             if (batch.blend != blend) continue;
-            bgfx::setVertexBuffer(0,batch.vertices);
+            if (bgfx::isValid(batch.skinned_vertices)) {
+                bgfx::setVertexBuffer(0,batch.skinned_vertices);
+                bgfx::setIndexBuffer(batch.indices);
+            }
+            else bgfx::setVertexBuffer(0,batch.vertices);
             const bool articulatedEntrance = animateEntrance && batch.entrance_part >= 0;
             const bool articulatedWheel = wheels && this->wheel_rig && batch.wheel >= 0;
             const bool articulatedSuspension = !suspensionClip.empty() && batch.suspension >= 0;

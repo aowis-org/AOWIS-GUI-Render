@@ -262,7 +262,7 @@ inline const Memory *makeRef(const void *data, std::uint32_t bytes)
         std::memcpy(memory->bytes.data(), data, bytes);
     return memory;
 }
-inline IndexBufferHandle createIndexBuffer(const Memory *memory)
+inline IndexBufferHandle createIndexBuffer(const Memory *memory, std::uint16_t = 0)
 {
     ++mock::created_static_index_buffers;
     mock::last_static_indices = memory->bytes;

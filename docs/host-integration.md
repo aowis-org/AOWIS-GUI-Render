@@ -230,6 +230,23 @@ Escape still returns directly to orbit. No driver state is persisted. Coverage i
 spawn HUD park all vehicles; recreated bodies also start parked. A
 rejected input is not queued for a later body.
 
+### The player's figure
+
+C also works on foot: it switches between the player's eyes and a camera that
+follows from behind, showing a walking figure. `MapGlobeWalking::outsideView()`
+keeps the choice when boarding and leaving vehicles. The mouse turns the
+camera, movement stays relative to it and the figure turns to where it goes.
+The mouse wheel changes the distance, right-click resets it; terrain and vehicles
+between player and camera pull the camera in.
+
+The host supplies `:/characters/explorer.glb`: one skeleton of up to 256 joints,
+meshes with JOINTS_0 (unsigned byte) and WEIGHTS_0 (float) and the looping,
+in-place clips `idle`, `walk`, `run` and `air` with LINEAR or STEP keys. Phase 0
+of `walk` and `run` is the landing right heel. Their strides are
+`WalkStrideM` and `RunStrideM` in `map_globe_character.h`; that class blends
+the clips by the distance actually covered. Without the file the camera still
+follows, but shows nobody.
+
 ### SHERP articulated entrances and boarding
 
 The host-provided closed GLB can optionally contain eight named front

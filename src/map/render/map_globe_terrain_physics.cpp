@@ -192,13 +192,19 @@ std::optional<BoardingPath> buildBoardingPath(
     const std::optional<GeoWgs84Ellipsoid::EcefPositionD> feet = stagingGround(surface,frame,body,bounds,rear);
     if (!feet) return std::nullopt;
     const Vector localFeet = toModel(body,bounds,frame.toLocal({feet->x,feet->y,feet->z}));
-    const Camera initial = modelCamera(frame,body,bounds,walking.eyePose());
+    const Camera initial = modelCamera(frame,body,bounds,walking.headPose());
     if (!finite(initial.eye) || !std::isfinite(initial.yaw) || !std::isfinite(initial.pitch))
         return std::nullopt;
     const BoardingPath path(initial,localFeet.y+MapGlobeWalking::EyeHeightM,initialDoor);
     if (!transferPathClear(path,world,ignored,body,bounds))
         return std::nullopt;
     return path;
+}
+
+void showSeatView(MapGlobeWalking &walking, bool outside)
+{
+    if (walking.cockpitCamera() == outside)
+        walking.toggleDrivingCamera();
 }
 
 // Build the chase pose in a tangent frame at the actual vehicle rather
@@ -799,7 +805,23 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advanceWalking(
         return waiting();
     }
     const Vector ecef = this->impl->frame.toEcef(state.feet);
-    return walking.setFeetPosition({ecef.x, ecef.y, ecef.z}) ? Step::Moved : Step::Unchanged;
+    this->player_airborne = state.ground == aowis::physics::CharacterGroundState::InAir;
+    bool moved = walking.setFeetPosition({ecef.x, ecef.y, ecef.z});
+    if (walking.followCamera())
+    {
+        // Keep terrain and vehicles out of the line from the player's back
+        // to the camera; the player's own capsule is not part of the query.
+        constexpr double radius = 0.18;
+        const GeoWgs84Ellipsoid::EcefPositionD pivot = walking.followPivot();
+        const QVector3D direction = walking.followDirection();
+        const double distance = walking.followRequestedDistanceM();
+        const double fraction = this->impl->world.cameraCastFraction(
+            this->impl->frame.toLocal({pivot.x, pivot.y, pivot.z}),
+            this->impl->frame.toLocal({pivot.x - distance * direction.x(), pivot.y - distance * direction.y(),
+                                       pivot.z - distance * direction.z()}), radius);
+        moved = walking.resolveFollowDistance(distance * fraction, seconds) || moved;
+    }
+    return moved ? Step::Moved : Step::Unchanged;
 #else
     (void)surface;
     (void)walking;
@@ -1060,6 +1082,7 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advanceBoarding(MapGlobeWalking &wal
             this->walking_started = true;
             this->occupied_vehicle_id = 0;
             this->occupied_bounds = {};
+            landing->setOutsideView(walking.outsideView());
             walking = *landing;
         }
         else
@@ -1067,8 +1090,7 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advanceBoarding(MapGlobeWalking &wal
             MapGlobeWalking seated = walking;
             if (!seated.setDrivingCamera(eye->eye,eye->heading,eye->pitch))
                 return abort();
-            if (!seated.cockpitCamera())
-                seated.toggleDrivingCamera();
+            showSeatView(seated,seated.outsideView());
             if (!this->impl->world.removeCharacter(this->impl->character))
                 return abort();
             this->impl->character = 0;
@@ -1215,8 +1237,8 @@ bool MapGlobeTerrainPhysics::toggleDriving(const MapGlobeSurfacePreparation &sur
         // A chase view cannot fly through the solid hull to reach the
         // seat. Cut to cockpit only when the entire exit has been accepted.
         MapGlobeWalking visual = walking;
-        if (!visual.cockpitCamera())
-            visual.toggleDrivingCamera();
+        showSeatView(visual,false);
+        visual.setOutsideView(walking.outsideView());
         const Camera initial{DriverEye.eye,visual.drivingYaw(),visual.drivingPitch()};
         const std::optional<BoardingEye> eye = boardingEye(this->impl->frame,body,bounds,initial);
         if (!eye)
@@ -1297,7 +1319,7 @@ bool MapGlobeTerrainPhysics::toggleSideEntryDriving(const MapGlobeSurfacePrepara
             const double distance = std::hypot(localFeet.x,localFeet.z+(buggy ? .12 : .45));
             if (distance < nearest)
             {
-                const GeoWgs84Ellipsoid::EcefPositionD eye = walking.eyePose().eye;
+                const GeoWgs84Ellipsoid::EcefPositionD eye = walking.headPose().eye;
                 if (this->impl->world.cameraCastFraction(this->impl->frame.toLocal({eye.x,eye.y,eye.z}),
                     fromModel(body,bounds,seatEye),.12,it->second) < .999) continue;
                 selected = placement.id; selectedBody = body; nearest = distance;
@@ -1308,7 +1330,7 @@ bool MapGlobeTerrainPhysics::toggleSideEntryDriving(const MapGlobeSurfacePrepara
         if (!seat) return false;
         MapGlobeWalking seated = walking;
         if (!seated.setDrivingCamera(seat->eye,seat->heading,seat->pitch)) return false;
-        if (!seated.cockpitCamera()) seated.toggleDrivingCamera();
+        showSeatView(seated,seated.outsideView());
         parkVehicles();
         if (!this->impl->world.removeCharacter(this->impl->character)) return false;
         this->impl->character = 0;
@@ -1367,7 +1389,9 @@ bool MapGlobeTerrainPhysics::toggleSideEntryDriving(const MapGlobeSurfacePrepara
         this->occupied_kind = MapGlobeVehicleKind::Sherp;
         this->rider_visible = false;
         this->chase_diagnostics = {};
+        const bool outside = walking.outsideView();
         walking = MapGlobeWalking(coordinate.longitude_deg,coordinate.latitude_deg,height+.05,facing->heading);
+        walking.setOutsideView(outside);
         return true;
     }
 #else

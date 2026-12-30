@@ -1,0 +1,100 @@
+#include "map/render/map_globe_character.h"
+
+#include <cmath>
+#include <cstdio>
+
+namespace
+{
+int failures = 0;
+void check(bool ok, const char *what)
+{
+    if (ok)
+        return;
+    std::fprintf(stderr, "FAIL: %s\n", what);
+    ++failures;
+}
+bool near(double a, double b, double tolerance)
+{
+    return std::abs(a - b) <= tolerance;
+}
+
+// One joint whose height tells which clip and which moment is shown.
+MapGlobeVehicleAsset fixture()
+{
+    MapGlobeVehicleAsset asset;
+    MapGlobeVehicleNode root;
+    root.name = QStringLiteral("hips");
+    asset.nodes = {root};
+    asset.skin.nodes = {0};
+    asset.skin.inverseBind = {QMatrix4x4()};
+    const std::array<std::pair<const char *, float>, 4> clips{{{"idle", 0.0f}, {"walk", 1.0f}, {"run", 2.0f}, {"air", 5.0f}}};
+    for (const std::pair<const char *, float> &entry : clips)
+    {
+        MapGlobeVehicleClipChannel height;
+        height.node = 0;
+        height.path = MapGlobeVehicleClipChannel::Path::Translation;
+        height.times = {0.0f, 1.0f};
+        height.values = {QVector4D(0, entry.second, 0, 0), QVector4D(entry.second > 0 ? 1 : 0, entry.second, 0, 0)};
+        MapGlobeVehicleClip clip;
+        clip.name = QString::fromLatin1(entry.first);
+        clip.duration = 1.0f;
+        clip.channels = {height};
+        asset.clips.push_back(clip);
+    }
+    return asset;
+}
+
+double height(const MapGlobeCharacterAnimator &animator, const MapGlobeVehicleAsset &asset)
+{
+    const std::vector<QMatrix4x4> matrices = animator.skinMatrices(asset);
+    return matrices.size() == 1 ? double(matrices[0](1, 3)) : -1.0;
+}
+
+void walk(MapGlobeCharacterAnimator &animator, double seconds, double east_mps, double north_mps, bool airborne = false)
+{
+    for (int i = 0; i < int(std::lround(seconds * 60)); ++i)
+        animator.advance(1.0 / 60, east_mps / 60, north_mps / 60, airborne);
+}
+}
+
+int main()
+{
+    const MapGlobeVehicleAsset asset = fixture();
+    MapGlobeCharacterAnimator animator;
+    animator.reset(90.0);
+    check(near(height(animator, asset), 0.0, 1e-6) && animator.headingDeg() == 90.0, "stands still");
+    walk(animator, 1.0, 0.0, 1.6);
+    check(near(height(animator, asset), 1.0, 0.01), "walks at walking speed");
+    check(near(animator.headingDeg(), 0.0, 0.5), "turns to where he walks");
+    // One stride further the pose repeats: the feet do not slide.
+    const double phase = animator.phase();
+    for (int i = 0; i < 85; ++i)
+        animator.advance(0.01, 0.0, MapGlobeCharacterAnimator::WalkStrideM / 85, false);
+    check(near(std::remainder(animator.phase() - phase, 1.0), 0.0, 0.01), "one stride, one loop");
+    walk(animator, 1.0, 4.5, 0.0);
+    check(near(height(animator, asset), 2.0, 0.01) && near(animator.headingDeg(), 90.0, 0.5), "runs at running speed");
+    walk(animator, 0.05, 4.5, 0.0, true);
+    check(animator.airShare() == 0.0, "a bump is no jump");
+    walk(animator, 0.6, 4.5, 0.0, true);
+    check(near(height(animator, asset), 5.0, 0.01), "jumps");
+    walk(animator, 1.0, 0.0, 0.0);
+    check(near(height(animator, asset), 0.0, 0.01) && near(animator.headingDeg(), 90.0, 0.5), "stops and keeps facing");
+    // Turns the short way over the back.
+    animator.reset(170.0);
+    walk(animator, 0.1, -1.6 * std::sin(0.17), -1.6 * std::cos(0.17));
+    check(std::abs(animator.headingDeg()) > 169.0, "short way round");
+    // Uneven frames, no time, placed elsewhere.
+    animator.reset(0.0);
+    animator.advance(0.0, 1.0, 1.0, false);
+    animator.advance(1.0 / 60, 500.0, 0.0, false);
+    check(animator.speedMps() == 0.0, "teleport is no step");
+    for (int i = 0; i < 240; ++i)
+        animator.advance(1.0 / 120, 0.0, i % 2 ? 0.0 : 1.6 / 60, false);
+    check(near(animator.speedMps(), 1.6, 0.12), "steady at uneven physics steps");
+    MapGlobeVehicleAsset incomplete = asset;
+    incomplete.clips.pop_back();
+    check(animator.skinMatrices(incomplete).empty(), "missing clip is reported");
+    if (failures == 0)
+        std::puts("Globe character tests passed");
+    return failures == 0 ? 0 : 1;
+}

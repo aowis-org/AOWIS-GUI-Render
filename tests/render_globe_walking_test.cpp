@@ -3,6 +3,8 @@
 
 #include <cmath>
 #include <cstdio>
+#include <numbers>
+#include <optional>
 #include <limits>
 
 namespace
@@ -235,6 +237,48 @@ int main()
     const MapGlobeWalking edge(179.99999, 0.0, 0.0, 90.0);
     const auto across = mapGlobeVehicleSpawnAhead(edge.eyePose(), 8.0);
     check(across && across->longitude_deg < -179.9, "vehicle spawn wraps antimeridian");
+
+    // Following the player from behind.
+    MapGlobeWalking followed(8.0, 50.0, 400.0, 30.0);
+    followed.look(0.0, -11.0);
+    const MapGlobeEyePose eyes = followed.eyePose();
+    followed.toggleWalkingCamera();
+    check(followed.followCamera() && followed.outsideView() && !followed.chaseCamera(), "camera follows on foot");
+    check(followed.playerFigureVisible(), "figure visible in the follow camera");
+    const MapGlobeEyePose behind = followed.eyePose();
+    double (*const separation)(const GeoWgs84Ellipsoid::EcefPositionD &, const GeoWgs84Ellipsoid::EcefPositionD &) =
+        [](const GeoWgs84Ellipsoid::EcefPositionD &a, const GeoWgs84Ellipsoid::EcefPositionD &b) {
+        return std::hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+    };
+    check(near(separation(behind.eye, followed.followPivot()), MapGlobeWalking::FollowDistanceM, 1e-3), "follow distance");
+    check(near(separation(followed.headPose().eye, eyes.eye), 0.0, 1e-6), "eyes stay with the player");
+    check(behind.ground_walk && near(behind.behind_player_m, MapGlobeWalking::FollowDistanceM * std::cos(20.0 * std::numbers::pi / 180.0), 1e-6),
+          "horizontal distance to the player");
+    const std::optional<MapGlobeVehicleSpawn> from_eyes = mapGlobeVehicleSpawnAhead(eyes, 8.0);
+    const std::optional<MapGlobeVehicleSpawn> from_behind = mapGlobeVehicleSpawnAhead(behind, 8.0 + behind.behind_player_m);
+    check(from_eyes && from_behind && near(displacementM(MapGlobeWalking(from_eyes->longitude_deg, from_eyes->latitude_deg, 0, 0),
+        MapGlobeWalking(from_behind->longitude_deg, from_behind->latitude_deg, 0, 0)), 0.0, 0.01), "vehicles spawn ahead of the player");
+    check(followed.resolveFollowDistance(1.0, 0.016) && near(followed.followDistanceM(), 1.0, 1e-9), "obstacle pulls the camera in at once");
+    check(followed.resolveFollowDistance(100.0, 0.016) && followed.followDistanceM() < 1.5, "camera returns smoothly");
+    for (int i = 0; i < 200; ++i)
+        followed.resolveFollowDistance(100.0, 0.016);
+    check(near(followed.followDistanceM(), MapGlobeWalking::FollowDistanceM, 1e-9), "camera returns fully");
+    followed.zoomChaseCamera(100.0);
+    check(followed.followDistanceM() > 1.4 && followed.followDistanceM() < 1.6, "nearest zoom");
+    followed.resetChaseCamera();
+    followed.resolveFollowDistance(0.4, 0.016);
+    check(!followed.playerFigureVisible(), "figure hidden when squeezed against it");
+    // Without obstacle queries: not below level ground.
+    MapGlobeWalking level_ground(8.0, 50.0, 400.0, 0.0);
+    level_ground.toggleWalkingCamera();
+    level_ground.look(0.0, 89.0);
+    double follow_lon = 0.0, follow_lat = 0.0, follow_height = 0.0;
+    GeoWgs84Ellipsoid::ecefToGeodetic(level_ground.eyePose().eye, &follow_lon, &follow_lat, &follow_height);
+    check(follow_height > 400.2, "follow camera above level ground");
+    // The choice survives a drive.
+    check(level_ground.setDrivingCamera(eyes.eye, 0.0, 0.0) && level_ground.chaseCamera() && !level_ground.followCamera(), "outside view in a vehicle");
+    level_ground.toggleDrivingCamera();
+    check(!level_ground.outsideView() && level_ground.cockpitCamera(), "inside view chosen in a vehicle");
 
     if (failures == 0)
         std::puts("Globe walking tests passed");

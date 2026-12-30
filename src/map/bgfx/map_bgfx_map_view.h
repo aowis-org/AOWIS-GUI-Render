@@ -9,6 +9,7 @@
 #include "map/bgfx/map_bgfx_2d_symbology.h"
 #include "map/bgfx/map_bgfx_globe_network.h"
 #include "map/bgfx/map_bgfx_globe_vehicle_gpu.h"
+#include "map/render/map_globe_character.h"
 #include "map/bgfx/map_bgfx_globe_vehicle_shadow_gpu.h"
 #include "map/bgfx/map_bgfx_globe_icon_index.h"
 #include "map/bgfx/map_bgfx_globe_height_cache.h"
@@ -696,6 +697,22 @@ private:
     std::optional<MapGlobeVehicleBounds> vehicle_bounds;
     MapBgfxGlobeVehicleGpu vehicle_gpu;
     MapBgfxGlobeVehicleShadowGpu vehicle_shadow_gpu;
+    // The walking player as seen by the camera that follows from behind.
+    struct PlayerFigure
+    {
+        MapBgfxGlobeVehicleGpu gpu;
+        MapGlobeVehicleAsset asset; // skeleton and clips; no meshes or images
+        MapGlobeVehicleBounds bounds; // roomy enough for every pose
+        MapGlobeCharacterAnimator animator;
+        std::optional<GeoWgs84Ellipsoid::EcefPositionD> feet;
+        bool upload_attempted = false;
+        bool ready = false;
+        bool visible = false;
+        void clear();
+    };
+    PlayerFigure player_figure;
+    void advancePlayerFigure(const MapGlobeWalking &walking, double seconds);
+    void appendPlayerFigure(std::vector<MapBgfxGlobeVehicleDrawPose> &poses);
     bool vehicle_upload_attempted = false;
     bool vehicle_ready = false;
     mutable MapBgfxGlobeNetwork globe_network;

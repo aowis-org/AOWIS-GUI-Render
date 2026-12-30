@@ -8,6 +8,7 @@
 
 #include <QImage>
 #include <QMatrix4x4>
+#include <QQuaternion>
 #include <QString>
 #include <QVector>
 #include <QVector2D>
@@ -23,6 +24,10 @@ struct MapGlobeVehiclePrimitive {
     QVector<MapGlobeVehicleVertex> vertices;
     QVector<quint32> indices;
     int material = -1;
+    // Per vertex for a skinned mesh, otherwise empty: up to four slots of
+    // the asset's skin with weights adding up to one.
+    std::vector<std::array<quint8,4>> joints;
+    std::vector<std::array<float,4>> weights;
 };
 struct MapGlobeVehicleMaterial {
     QVector4D baseColor{1,1,1,1};
@@ -36,12 +41,36 @@ struct MapGlobeVehicleNode {
     int mesh = -1;
     QMatrix4x4 transform;
     int parent = -1; // index in flattened, parent-before-child scene
+    // The same transform relative to the parent, the pose without a clip.
+    QVector3D translation;
+    QQuaternion rotation;
+    QVector3D scale{1,1,1};
+};
+// Skeleton of a skinned figure, slots as used by the primitives.
+struct MapGlobeVehicleSkin {
+    std::vector<int> nodes; // index into the flattened nodes
+    std::vector<QMatrix4x4> inverseBind;
+};
+struct MapGlobeVehicleClipChannel {
+    enum class Path { Translation, Rotation, Scale };
+    int node = -1;
+    Path path = Path::Rotation;
+    bool step = false;
+    std::vector<float> times; // seconds from the start of the clip
+    std::vector<QVector4D> values; // rotations as x, y, z, w
+};
+struct MapGlobeVehicleClip {
+    QString name;
+    float duration = 0;
+    std::vector<MapGlobeVehicleClipChannel> channels;
 };
 struct MapGlobeVehicleAsset {
     QVector<QVector<MapGlobeVehiclePrimitive>> meshes;
     QVector<MapGlobeVehicleNode> nodes;
     QVector<MapGlobeVehicleMaterial> materials;
     QVector<QImage> images;
+    MapGlobeVehicleSkin skin; // empty without a skeleton
+    std::vector<MapGlobeVehicleClip> clips;
 };
 // Part of a visible suspension that follows one wheel, in the GPU's ENU
 // convention. A point p rises by (share + dot(shareGradient, p)) times the

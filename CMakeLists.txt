@@ -372,6 +372,9 @@ if(AOWIS_RENDER_BUILD_GLOBE_MODELS)
         src/map/render/map_globe_vehicle_kind.h
         src/map/render/map_globe_vehicle_asset.h
         src/map/render/map_globe_vehicle_asset.cpp
+        src/map/render/map_globe_character.h
+        src/map/render/map_globe_character.cpp
+        src/map/render/map_globe_walking_motion.h
         src/map/render/map_globe_reservoir_model.cpp)
     add_library(AOWIS::RenderGlobe ALIAS aowis-render-globe)
     target_compile_features(aowis-render-globe PUBLIC cxx_std_20)
@@ -433,6 +436,10 @@ if(AOWIS_RENDER_BUILD_GLOBE_MODELS)
         target_link_libraries(aowis-render-globe-vehicle-asset-tests PRIVATE AOWIS::RenderGlobe)
         add_test(NAME aowis-render-globe-vehicle-asset COMMAND aowis-render-globe-vehicle-asset-tests)
         set_tests_properties(aowis-render-globe-vehicle-asset PROPERTIES LABELS "aowis;geometry")
+        add_executable(aowis-render-globe-character-tests tests/render_globe_character_test.cpp)
+        target_link_libraries(aowis-render-globe-character-tests PRIVATE AOWIS::RenderGlobe)
+        add_test(NAME aowis-render-globe-character COMMAND aowis-render-globe-character-tests)
+        set_tests_properties(aowis-render-globe-character PROPERTIES LABELS "aowis;geometry")
         add_executable(aowis-render-globe-vehicle-gpu-mock-tests
             src/map/bgfx/map_bgfx_globe_vehicle_gpu.cpp
             tests/render_globe_vehicle_gpu_mock_test.cpp)

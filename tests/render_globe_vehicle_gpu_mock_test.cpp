@@ -3,6 +3,8 @@
 #include <iostream>
 #include <cmath>
 #include <numbers>
+#include <cstring>
+#include <functional>
 
 namespace {
 int failures = 0;
@@ -360,6 +362,43 @@ int main(int argc, char **argv)
         gpu.clear();
         expect(!gpu.entranceRig(),"clear releases entrance rig");
         balanced();
+    }
+    bgfx::mock::reset();
+    {
+        // A skinned triangle: up and forward swap between GLB and GPU axes.
+        MapGlobeVehicleAsset figure;
+        MapGlobeVehiclePrimitive skinned;
+        skinned.vertices = {{{0,1,0},{0,1,0},{}},{{1,0,0},{0,1,0},{}},{{0,0,2},{0,0,1},{}}};
+        skinned.indices = {0,1,2};
+        skinned.joints = {{0,1,0,0},{0,0,0,0},{1,0,0,0}};
+        skinned.weights = {{.5f,.5f,0,0},{1,0,0,0},{1,0,0,0}};
+        figure.meshes = {{skinned}};
+        MapGlobeVehicleNode node;
+        node.mesh = 0;
+        node.transform.translate(9,9,9); // not applied to a skinned mesh
+        figure.nodes = {node};
+        MapBgfxGlobeVehicleGpu gpu;
+        expect(gpu.upload(figure,false),"skinned upload");
+        expect(bgfx::mock::created_static_vertex_buffers == 0 && bgfx::mock::created_vertex_buffers == 1
+            && bgfx::mock::created_static_index_buffers == 1,"skinned vertices are dynamic and indexed");
+        QMatrix4x4 still, moved;
+        moved.translate(0,4,2);
+        moved.rotate(90,1,0,0); // GLB: up turns to forward
+        const std::array<QMatrix4x4,2> joints{still,moved};
+        gpu.pose(joints);
+        expect(bgfx::mock::vertex_update_history.size() == 1,"one update per batch");
+        std::array<float,27> values{};
+        expect(bgfx::mock::vertex_update_history.back().bytes.size() == sizeof(values),"all vertices updated");
+        std::memcpy(values.data(),bgfx::mock::vertex_update_history.back().bytes.data(),sizeof(values));
+        const std::function<bool(std::size_t,float)> at = [&](std::size_t i,float v) { return std::abs(values[i]-v) < 1e-5f; };
+        // Vertex 0: half (0,1,0), half (0,4,3) in GLB; vertex 2: (0,2,2).
+        expect(at(0,0) && at(1,1.5f) && at(2,2.5f),"blended position in GPU axes");
+        expect(at(4,std::sqrt(.5f)) && at(5,std::sqrt(.5f)),"blended normal has unit length");
+        expect(at(9,1) && at(10,0) && at(11,0),"vertex on the resting joint stays");
+        expect(at(18,0) && at(19,2) && at(20,2),"vertex on the moving joint");
+        expect(draw(gpu) == 1 && bgfx::mock::submissions.back().indexed,"indexed draw");
+        gpu.clear();
+        expect(bgfx::mock::destroyed_vertex_buffers == 1 && bgfx::mock::destroyed_static_index_buffers == 1,"skinned buffers released");
     }
     return failures == 0 ? 0 : 1;
 }

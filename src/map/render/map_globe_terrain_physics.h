@@ -88,6 +88,8 @@ public:
     }
     std::uint64_t occupiedVehicleId() const { return this->occupied_vehicle_id; }
     bool drivingVehicle() const { return this->occupied_vehicle_id != 0; }
+    // The walking player jumps or falls, as of the last step.
+    bool playerAirborne() const { return this->player_airborne; }
     void clearVehicleColliders();
     std::size_t vehicleColliderCount() const;
     void reset();
@@ -128,6 +130,7 @@ private:
     bool coverage_ready = false;
     // Keep the published player position across a physics-frame rebase.
     bool walking_started = false;
+    bool player_airborne = false;
     // Keep occupancy across a local physics-frame rebuild, not across
     // a walk-mode reset. IDs refer to the stable Render placements.
     std::uint64_t occupied_vehicle_id = 0;

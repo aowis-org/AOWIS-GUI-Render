@@ -379,7 +379,7 @@ int main()
         const auto previous_eye = driver.eyePose().eye;
         CHECK(physics.advanceWalking(surface,driver,0,0,1.0/60.0,false) == Step::Moved);
         if (!driver.boardingVehicle())
-            CHECK(distance(previous_eye,driver.eyePose().eye) < .02);
+            CHECK(distance(previous_eye,driver.headPose().eye) < .02);
         physics.captureVehicleStates(vehicles);
     }
     CHECK(descending && exit_ticks <= 211 && !driver.boardingVehicle() && !physics.drivingVehicle());
@@ -394,6 +394,32 @@ int main()
     const QVector3D look = driver.eyePose().orientation.rotatedVector(QVector3D(0,0,-1));
     const double facing = MapGlobeBoarding::dot({look.x(),look.y(),look.z()},vehicles[0].physical_state->axisZ);
     CHECK(facing > .55 && facing < .86);
+    // He drove in the chase view, so the camera now follows him on foot.
+    CHECK(driver.followCamera());
+    for (int i=0;i<90;++i)
+        CHECK(physics.advanceWalking(surface,driver,0,0,1.0/60.0,false) != Step::Waiting);
+    CHECK(!physics.playerAirborne() && driver.playerFigureVisible());
+    // From behind him over flat ground nothing limits the camera ...
+    CHECK(driver.followDistanceM() > 3.3);
+    // ... looking up steeply, the ground does.
+    CHECK(driver.look(0,70));
+    CHECK(physics.advanceWalking(surface,driver,0,0,1.0/60.0,false) == Step::Moved);
+    CHECK(driver.followDistanceM() > 1.0 && driver.followDistanceM() < 1.6);
+    CHECK(driver.look(0,-70));
+    for (int i=0;i<120;++i)
+        physics.advanceWalking(surface,driver,0,0,1.0/60.0,false);
+    CHECK(driver.followDistanceM() > 3.3);
+    // With his back to the vehicle the camera stays in front of its hull.
+    double closest = 10.0;
+    for (int i=0;i<24;++i)
+    {
+        CHECK(driver.look(15,0));
+        physics.advanceWalking(surface,driver,0,0,1.0/60.0,false);
+        closest = std::min(closest,driver.followDistanceM());
+    }
+    CHECK(closest > .1 && closest < 2.0);
+    driver.toggleWalkingCamera();
+    CHECK(!driver.followCamera() && distance(driver.eyePose().eye,driver.headPose().eye) < 1e-6);
     // Immediately after the landing, walk away from the partly faced
     // vehicle without waiting for the independent entrance closure.
     for (int i=0;i<6;++i)
