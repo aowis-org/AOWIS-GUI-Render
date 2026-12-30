@@ -214,7 +214,7 @@ bounds. During driving the character capsule is removed and the ordinary
 walking navigation tick instead mixes the same configurable movement
 actions into skid-steer drive commands. The eye follows an elevated
 chase camera with mouse-controlled orbit and a level horizon. The mouse wheel
-changes distance and right-click animates the requested orbit back to default.
+changes distance and a middle click animates the requested orbit back to default.
 C toggles between chase and the approximate first-person driver eye inside
 the SHERP. The chase solver retracts or raises the orbit against collision
 geometry, searches alternate azimuths when needed, and temporarily uses the
@@ -256,8 +256,14 @@ C also works on foot: it switches between the player's eyes and a camera that
 follows from behind, showing a walking figure. `MapGlobeWalking::outsideView()`
 keeps the choice when boarding and leaving vehicles. The mouse turns the
 camera, movement stays relative to it and the figure turns to where it goes.
-The mouse wheel changes the distance, right-click resets it; terrain and vehicles
+The mouse wheel changes the distance, a middle click resets it; terrain and vehicles
 between player and camera pull the camera in.
+
+Holding the right button zooms in, on foot and in vehicles, and the wheel then sets
+how much (`MapGlobeWalkingZoom`, 1.5 to 12 times, remembered). The host multiplies
+`MapGlobeEyePose::magnification` by its factor and passes its share to
+`MapGlobeWalking::setEyesShare()`: on foot the following camera goes to the
+player's eyes meanwhile, so that the figure is not in the way.
 
 The host supplies `:/characters/explorer.glb`: one skeleton of up to 256 joints,
 meshes with JOINTS_0 (unsigned byte) and WEIGHTS_0 (float) and the looping,

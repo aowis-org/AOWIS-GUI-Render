@@ -1,4 +1,5 @@
 #include "map/render/map_globe_walking.h"
+#include "map/render/map_globe_walking_zoom.h"
 #include "map/render/map_globe_vehicle_spawn.h"
 
 #include <functional>
@@ -298,6 +299,38 @@ int main()
     for (int i = 0; i < 200; ++i)
         step();
     check(near(standing.followDistanceM(), standing.followRequestedDistanceM(), 1e-9) && !step(), "up to the asked distance");
+    // Zooming in from behind goes to the player's eyes.
+    MapGlobeWalkingZoom zoom;
+    check(!zoom.advance(0.1) && near(zoom.factor(), 1.0) && near(zoom.share(), 0.0), "not zoomed at first");
+    zoom.setHeld(true);
+    check(zoom.advance(0.02) && zoom.factor() > 1.0 && zoom.factor() < MapGlobeWalkingZoom::DefaultFactor, "zooms in smoothly");
+    for (int i = 0; i < 100; ++i)
+        zoom.advance(0.02);
+    check(near(zoom.factor(), MapGlobeWalkingZoom::DefaultFactor, 1e-9) && near(zoom.share(), 1.0) && !zoom.advance(0.02), "zoomed in");
+    zoom.turn(2.0);
+    check(zoom.chosenFactor() > MapGlobeWalkingZoom::DefaultFactor && zoom.advance(0.02), "the wheel zooms further");
+    zoom.turn(1000.0);
+    check(near(zoom.chosenFactor(), MapGlobeWalkingZoom::FarthestFactor), "largest zoom");
+    zoom.turn(-1000.0);
+    check(near(zoom.chosenFactor(), MapGlobeWalkingZoom::NearestFactor), "smallest zoom");
+    zoom.setHeld(false);
+    for (int i = 0; i < 100; ++i)
+        zoom.advance(0.02);
+    check(near(zoom.factor(), 1.0) && near(zoom.share(), 0.0), "back when released");
+    check(near(zoom.chosenFactor(), MapGlobeWalkingZoom::NearestFactor), "chosen zoom is remembered");
+    MapGlobeWalking zoomed(8.0, 50.0, 400.0, 30.0);
+    zoomed.toggleWalkingCamera();
+    check(zoomed.playerFigureVisible() && zoomed.eyePose().behind_player_m > 3.0, "followed before zooming");
+    zoomed.setEyesShare(1.0);
+    const MapGlobeEyePose zoomed_pose = zoomed.eyePose();
+    const MapGlobeEyePose eyes_pose = zoomed.headPose();
+    check(near(std::hypot(zoomed_pose.eye.x - eyes_pose.eye.x, zoomed_pose.eye.y - eyes_pose.eye.y,
+                          zoomed_pose.eye.z - eyes_pose.eye.z), 0.0, 1e-6)
+              && qFuzzyCompare(zoomed_pose.orientation, eyes_pose.orientation) && near(zoomed_pose.behind_player_m, 0.0),
+          "zoomed camera is at the eyes");
+    check(!zoomed.playerFigureVisible(), "figure is out of the way while zoomed");
+    zoomed.setEyesShare(0.0);
+    check(zoomed.playerFigureVisible(), "figure is back after zooming");
     // Without obstacle queries: not below level ground.
     MapGlobeWalking level_ground(8.0, 50.0, 400.0, 0.0);
     level_ground.toggleWalkingCamera();

@@ -642,9 +642,9 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
         const QString keys = move_keys.isEmpty()
             ? tr("Arrow keys") : tr("%1 or arrows").arg(move_keys.join(QStringLiteral(" / ")));
 #ifdef Q_OS_WASM
-        QString detail = tr("Left drag: look · %1: move · Shift: run · Ctrl: crouch · Space: jump · 0 / 9: companions").arg(keys);
+        QString detail = tr("Left drag: look · Right button: zoom · %1: move · Shift: run · Ctrl: crouch · Space: jump · 0 / 9: companions").arg(keys);
 #else
-        QString detail = tr("Mouse: look · %1: move · Shift: run · Ctrl: crouch · Space: jump · 0 / 9: companions").arg(keys);
+        QString detail = tr("Mouse: look · Right button: zoom · %1: move · Shift: run · Ctrl: crouch · Space: jump · 0 / 9: companions").arg(keys);
 #endif
         if (this->boarding_stage)
         {
@@ -666,15 +666,15 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
         else if (this->driving_active && this->motorcycle_active)
             detail = this->vehicle_interaction_failed
                 ? tr("Dismount unavailable — stop and clear space on either side")
-                : tr("%1: ride · Forward: throttle · Backward: brake, then walk back · Shift: faster · Space: handbrake").arg(keys);
+                : tr("%1: ride · Forward: throttle · Backward: brake, then walk back · Shift: faster · Space: handbrake · Right button: zoom").arg(keys);
         else if (this->driving_active && this->buggy_active)
             detail = this->vehicle_interaction_failed
                 ? tr("Exit unavailable — stop and clear space on either side")
-                : tr("%1: drive · Shift: faster · Space: handbrake · Mouse: look · Release keys: coast").arg(keys);
+                : tr("%1: drive · Shift: faster · Space: handbrake · Mouse: look · Right button: zoom · Release keys: coast").arg(keys);
         else if (this->driving_active)
             detail = this->vehicle_interaction_failed
                 ? tr("Exit unavailable — clear space at the front or rear and try Enter")
-                : tr("%1: drive · Shift: faster · Space: handbrake · Mouse: look · Release keys: coast").arg(keys);
+                : tr("%1: drive · Shift: faster · Space: handbrake · Mouse: look · Right button: zoom · Release keys: coast").arg(keys);
         else if (this->vehicle_menu_open)
             detail = this->vehicle_entrance_preview_failed
                 ? tr("Entrance test unavailable — approach a stopped SHERP · Tab / Esc: close")

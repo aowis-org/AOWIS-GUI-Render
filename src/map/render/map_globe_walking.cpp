@@ -317,13 +317,20 @@ MapGlobeEyePose MapGlobeWalking::eyePose() const
         return *this->boarding_pose;
     if (!followCamera())
         return headPose();
-    MapGlobeEyePose pose = lookPose(this->elevation_deg - FollowTiltDeg);
+    const double behind = 1.0 - this->eyes_share;
+    MapGlobeEyePose pose = lookPose(this->elevation_deg - behind * FollowTiltDeg);
     const GeoWgs84Ellipsoid::EcefPositionD pivot = followPivot();
     const QVector3D direction = followDirection();
     const double distance = followDistanceM();
     pose.eye = {pivot.x - distance * double(direction.x()), pivot.y - distance * double(direction.y()),
                 pivot.z - distance * double(direction.z())};
-    pose.behind_player_m = distance * std::cos(qDegreesToRadians(this->elevation_deg - FollowTiltDeg));
+    if (this->eyes_share > 0.0)
+    {
+        const GeoWgs84Ellipsoid::EcefPositionD eyes = headPose().eye;
+        pose.eye = {eyes.x + behind * (pose.eye.x - eyes.x), eyes.y + behind * (pose.eye.y - eyes.y),
+                    eyes.z + behind * (pose.eye.z - eyes.z)};
+    }
+    pose.behind_player_m = behind * distance * std::cos(qDegreesToRadians(this->elevation_deg - FollowTiltDeg));
     return pose;
 }
 

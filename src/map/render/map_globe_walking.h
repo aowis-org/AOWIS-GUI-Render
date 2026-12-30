@@ -112,7 +112,10 @@ public:
     }
     bool followCamera() const { return this->outside_view && !this->driving_vehicle && !this->boarding_pose; }
     // Too close to an obstacle the figure would fill the picture.
-    bool playerFigureVisible() const { return followCamera() && followDistanceM() >= FollowHideDistanceM; }
+    bool playerFigureVisible() const { return followCamera() && (1.0 - this->eyes_share) * followDistanceM() >= FollowHideDistanceM; }
+    // Zooming in from behind would show the player's back: the camera goes
+    // forward to the eyes, from 0 behind to 1 there. No effect elsewhere.
+    void setEyesShare(double share) { this->eyes_share = std::clamp(share, 0.0, 1.0); }
     static constexpr double FollowDistanceM = 3.4;
     // Mouse wheel: 0.85 to 60 m on foot, up to 12 times as far as usual in a vehicle.
     static constexpr double FollowNearestScale = 0.25;
@@ -164,6 +167,7 @@ private:
     bool jump_requested = false;
     bool outside_view = false;
     double follow_scale = 1.0;
+    double eyes_share = 0.0;
     double follow_distance_m = -1.0; // negative: no obstacle query yet
     bool handbrake_pulled = false;
     bool crouch_held = false;
