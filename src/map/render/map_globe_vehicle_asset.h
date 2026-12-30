@@ -64,7 +64,7 @@ struct MapGlobeVehicleWheelRig {
     QVector<bool> nodeFrontSuspension;
     QVector3D steeringPivot;
     QVector3D steeringAxis;
-    // Moving suspension of a buggy whose model provides it (see
+    // Moving suspension of a buggy or motorcycle whose model provides it (see
     // docs/host-integration.md); -1 for all other nodes.
     QVector<int> nodeSuspension;
     std::vector<MapGlobeSuspensionPart> suspensionParts;

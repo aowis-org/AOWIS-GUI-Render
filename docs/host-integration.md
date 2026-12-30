@@ -626,13 +626,15 @@ each spring from the weight it carries, so every wheel rests exactly at its
 position in the model.
 
 A model can let its suspension move along: nodes named
-`suspension_<FL|FR|RL|RR>_<part>` follow their wheel with everything below
-them. The node's origin is the point that stays with the frame, a child
-`<name>_follow` marks the point that moves like the wheel, and points between
-move in proportion; without that child the whole part moves with the wheel.
-The desert buggy provides these parts. In the older buggy the arms and
-springs are part of the chassis mesh and stay still. As with other vehicles the host uses its configured
-movement keys; forward is throttle, backward brakes before selecting
+`suspension_<wheel>_<part>` follow their wheel with everything below them;
+the wheel is FL, FR, RL or RR, on a motorcycle F or R. The node's origin is
+the point that stays with the frame, a child `<name>_follow` marks the point
+that moves like the wheel, and points between move in proportion; without
+that child the whole part moves with the wheel. The desert buggy and the
+motorcycle (swingarm, drive hub, shock) provide such parts. In the older
+buggy the arms and springs are part of the chassis mesh and stay still.
+
+As with other vehicles the host uses its configured movement keys; forward is throttle, backward brakes before selecting
 reverse, left/right steer and Shift allows a higher governed speed.
 Leaving a rolling buggy keeps its brakes applied until it stands.
 `MapGlobeBuggyEye` and `MapGlobeDesertBuggyEye` are behind the dummies'

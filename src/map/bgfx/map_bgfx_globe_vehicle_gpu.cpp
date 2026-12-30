@@ -96,7 +96,7 @@ bool MapBgfxGlobeVehicleGpu::upload(const MapGlobeVehicleAsset &asset, bool arti
             if (this->wheel_rig)
             {
                 batch.wheel = this->wheel_rig->nodeWheel.at(i);
-                if (this->wheel_rig->collisionShape.buggy)
+                if (!this->wheel_rig->nodeSuspension.isEmpty())
                     batch.suspension = this->wheel_rig->nodeSuspension.at(i);
                 if (this->wheel_rig->collisionShape.motorcycle)
                 {
@@ -140,12 +140,12 @@ unsigned MapBgfxGlobeVehicleGpu::draw(bgfx::ViewId view, bgfx::ProgramHandle pro
     }
     std::vector<QMatrix4x4> suspensionClip;
     std::vector<QVector3D> suspensionLight;
-    if (buggy)
+    if (wheels && this->wheel_rig)
         for (const MapGlobeSuspensionPart &part : this->wheel_rig->suspensionParts)
         {
             const std::size_t wheel = std::size_t(part.wheel);
             const std::optional<MapGlobeWheelMotion> motion = mapGlobeWheelMotion(
-                this->wheel_rig->collisionShape.wheels[wheel].radius, (*wheels)[wheel], true);
+                this->wheel_rig->collisionShape.wheels[wheel].radius, (*wheels)[wheel], buggy);
             const QMatrix4x4 local = part.transform(motion ? motion->up_m : 0.0);
             suspensionClip.push_back(clipFromVehicle * local);
             suspensionLight.push_back(local.inverted().mapVector(lightLocal));
@@ -197,7 +197,7 @@ unsigned MapBgfxGlobeVehicleGpu::draw(bgfx::ViewId view, bgfx::ProgramHandle pro
             bgfx::setVertexBuffer(0,batch.vertices);
             const bool articulatedEntrance = animateEntrance && batch.entrance_part >= 0;
             const bool articulatedWheel = wheels && this->wheel_rig && batch.wheel >= 0;
-            const bool articulatedSuspension = buggy && batch.suspension >= 0;
+            const bool articulatedSuspension = !suspensionClip.empty() && batch.suspension >= 0;
             const bool articulatedSteering = bike && batch.steering && !articulatedWheel;
             const QMatrix4x4 &steeringDelta = batch.frontSuspension ? frontSuspension : steering;
             const QMatrix4x4 clip = articulatedEntrance

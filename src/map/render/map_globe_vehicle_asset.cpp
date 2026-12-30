@@ -242,14 +242,17 @@ QMatrix4x4 MapGlobeSuspensionPart::transform(double wheel_up_m) const
                       0,0,0,1);
 }
 
-// Nodes "suspension_<FL|FR|RL|RR>_<part>" with everything below them. The
+// Nodes "suspension_<wheel>_<part>" with everything below them; the wheel is
+// FL, FR, RL or RR, on a motorcycle F or R. The
 // node's origin is the point that stays with the frame, its child
 // "..._follow" the point that moves like the wheel; without that child the
 // whole part does.
 static void readSuspensionParts(const MapGlobeVehicleAsset &asset, MapGlobeVehicleWheelRig &rig)
 {
-    const std::array<QString, 4> prefixes{QStringLiteral("suspension_FL_"), QStringLiteral("suspension_FR_"),
-        QStringLiteral("suspension_RL_"), QStringLiteral("suspension_RR_")};
+    const QStringList prefixes = rig.collisionShape.motorcycle
+        ? QStringList{QStringLiteral("suspension_F_"), QStringLiteral("suspension_R_")}
+        : QStringList{QStringLiteral("suspension_FL_"), QStringLiteral("suspension_FR_"),
+                      QStringLiteral("suspension_RL_"), QStringLiteral("suspension_RR_")};
     const std::function<QVector3D(qsizetype)> origin = [&](qsizetype node) {
         const QVector3D p = asset.nodes.at(node).transform.map(QVector3D{});
         return QVector3D(p.x(), p.z(), p.y());
@@ -365,7 +368,9 @@ std::optional<MapGlobeVehicleWheelRig> mapGlobeMotorbikeWheelRig(const MapGlobeV
     rig.collisionShape.characterBoxes = {
         {relative(0,1.22,.36),{.45,.09,.13},0},
         {relative(0,1.08,-.75),{.19,.12,.27},0},
-        {relative(0,1.36,.54),{.20,.15,.09},0}};
+        {relative(0,1.36,.54),{.20,.15,.09},0},
+        {relative(-.37,.68,-.72),{.11,.18,.22},0},   // luggage cases
+        {relative(.37,.68,-.72),{.11,.18,.22},0}};
     const std::array<QString,2> names{QStringLiteral("12 FRONT_WHEEL | local Y axle"),
         QStringLiteral("21 REAR_WHEEL | local Y axle")};
     std::array<bool,2> found{};
@@ -420,6 +425,7 @@ std::optional<MapGlobeVehicleWheelRig> mapGlobeMotorbikeWheelRig(const MapGlobeV
             return std::nullopt;
         rig.collisionShape.wheels[i] = {relative(p.x(),p.y(),p.z()),radius[i],width[i]};
     }
+    readSuspensionParts(asset, rig);
     return rig;
 }
 
