@@ -1,6 +1,7 @@
 #include "map/render/map_globe_walking.h"
 #include "map/render/map_globe_vehicle_spawn.h"
 
+#include <functional>
 #include <cmath>
 #include <cstdio>
 #include <numbers>
@@ -277,6 +278,26 @@ int main()
     followed.resetChaseCamera();
     followed.resolveFollowDistance(0.4, 0.016);
     check(!followed.playerFigureVisible(), "figure hidden when squeezed against it");
+    // The wheel while standing still: every step works on a copy, which the
+    // host keeps only when the step reports a change.
+    MapGlobeWalking standing(8.0, 50.0, 400.0, 0.0);
+    standing.toggleWalkingCamera();
+    const std::function<bool()> step = [&standing]()
+    {
+        MapGlobeWalking state = standing;
+        const bool changed = state.resolveFollowDistance(state.followRequestedDistanceM(), 0.05);
+        if (changed)
+            standing = state;
+        return changed;
+    };
+    check(step() && !step(), "first distance is kept, then nothing changes");
+    standing.zoomChaseCamera(5.0);
+    check(step() && !step(), "zooming in while standing still moves the camera");
+    standing.zoomChaseCamera(-10.0);
+    check(step(), "zooming out while standing still moves the camera");
+    for (int i = 0; i < 200; ++i)
+        step();
+    check(near(standing.followDistanceM(), standing.followRequestedDistanceM(), 1e-9) && !step(), "up to the asked distance");
     // Without obstacle queries: not below level ground.
     MapGlobeWalking level_ground(8.0, 50.0, 400.0, 0.0);
     level_ground.toggleWalkingCamera();

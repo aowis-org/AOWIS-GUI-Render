@@ -1310,22 +1310,8 @@ void MapBgfxMapView::appendFiguresOnFoot(std::vector<MapBgfxGlobeVehicleDrawPose
             steps.push_back({&figure, {}});
     };
     add(this->player_figure);
-    // Nobody stands in the camera: who is this close to it is left out.
-    const std::function<bool(const PlayerFigure &)> in_the_way = [&eye](const PlayerFigure &figure)
-    {
-        constexpr double CloseM = 0.8;
-        constexpr double HeadM = 1.8;
-        if (!figure.feet)
-            return false;
-        const double x = eye->eye.x - figure.feet->x, y = eye->eye.y - figure.feet->y, z = eye->eye.z - figure.feet->z;
-        const double radius = std::hypot(figure.feet->x, figure.feet->y, figure.feet->z);
-        const double above = (x * figure.feet->x + y * figure.feet->y + z * figure.feet->z) / radius;
-        const double beside = std::sqrt(std::max(0.0, x * x + y * y + z * z - above * above));
-        return std::hypot(beside, above - std::clamp(above, 0.0, HeadM)) < CloseM;
-    };
     for (const std::unique_ptr<CompanionFigure> &companion : this->companion_figures)
-        if (!in_the_way(companion->figure))
-            add(companion->figure);
+        add(companion->figure);
     const std::function<void(Step &)> move = [](Step &step)
     {
         PlayerFigure &figure = *step.figure;

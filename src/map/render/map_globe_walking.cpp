@@ -294,6 +294,9 @@ bool MapGlobeWalking::resolveFollowDistance(double permitted_m, double seconds)
 {
     if (!followCamera() || !std::isfinite(permitted_m))
         return false;
+    // Hosts copy the state back only on a change: compare what is stored, not
+    // followDistanceM(), which has a new wheel distance in it already.
+    const double stored = this->follow_distance_m;
     const double previous = followDistanceM();
     const double target = std::clamp(permitted_m, 0.0, followRequestedDistanceM());
     if (this->follow_distance_m < 0.0 || target <= previous)
@@ -305,7 +308,7 @@ bool MapGlobeWalking::resolveFollowDistance(double permitted_m, double seconds)
         if (target - this->follow_distance_m < 0.001)
             this->follow_distance_m = target;
     }
-    return std::abs(this->follow_distance_m - previous) > 1e-6;
+    return stored < 0.0 || std::abs(this->follow_distance_m - stored) > 1e-6;
 }
 
 MapGlobeEyePose MapGlobeWalking::eyePose() const
