@@ -220,7 +220,8 @@ void MapGlobeCharacterCloth::build(const MapGlobeVehicleAsset &asset)
             for (std::size_t i = 0; i < primitive.clothFreedom.size(); ++i)
             {
                 const QVector3D p = primitive.vertices.at(qsizetype(i)).position;
-                vertices.push_back({{p.x(), p.y(), p.z()}, primitive.joints[i], primitive.weights[i], primitive.clothFreedom[i]});
+                vertices.push_back({{p.x(), p.y(), p.z()}, primitive.joints[i], primitive.weights[i], primitive.clothFreedom[i],
+                                    primitive.clothSoftness.empty() ? 0.0f : primitive.clothSoftness[i]});
                 own.target.push_back(count++);
             }
             if (!primitive.clothFreedom.empty())

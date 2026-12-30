@@ -68,6 +68,7 @@ struct Cloth::Impl {
     JPH::PhysicsSystem system;
     std::vector<std::uint32_t> particle; // per vertex handed over
     std::vector<std::uint32_t> sewn; // particles without freedom
+    std::vector<float> softness; // per particle
     std::size_t joint_count = 0;
     struct Limb {
         JPH::BodyID body;
@@ -116,7 +117,7 @@ Cloth::Cloth(std::span<const Vertex> vertices, std::span<const std::uint32_t> tr
     std::map<std::array<long, 3>, std::uint32_t> known;
     std::vector<const Vertex *> particles;
     for (const Vertex &vertex : vertices) {
-        if (!finite(vertex.position) || !(vertex.freedom >= 0.0f))
+        if (!finite(vertex.position) || !(vertex.freedom >= 0.0f) || !(vertex.softness >= 0.0f && vertex.softness <= 1.0f))
             throw std::invalid_argument("Unusable cloth vertex");
         if (!lengths.empty()) { // locks stay apart, also where their roots meet
             own.particle.push_back(std::uint32_t(particles.size()));
@@ -136,6 +137,7 @@ Cloth::Cloth(std::span<const Vertex> vertices, std::span<const std::uint32_t> tr
     for (std::uint32_t i = 0; i < particles.size(); ++i) {
         const Vertex &vertex = *particles[i];
         if (!(vertex.freedom > 0.0f)) own.sewn.push_back(i);
+        own.softness.push_back(vertex.softness);
         shared->mVertices.push_back(JPH::SoftBodySharedSettings::Vertex(
             JPH::Float3(vertex.position[0], vertex.position[1], vertex.position[2]), JPH::Float3(0, 0, 0),
             vertex.freedom > 0.0f ? inverse_mass : 0.0f));
@@ -159,9 +161,17 @@ Cloth::Cloth(std::span<const Vertex> vertices, std::span<const std::uint32_t> tr
     }
     if ((shared->mFaces.empty() && lengths.empty()) || own.sewn.empty()) throw std::invalid_argument("Unusable cloth");
     if (lengths.empty()) {
-        const JPH::SoftBodySharedSettings::VertexAttributes fabric(1.0e-7f, 1.0e-5f, material.bend_compliance,
-            JPH::SoftBodySharedSettings::ELRAType::GeodesicDistance, 1.03f);
-        shared->CreateConstraints(&fabric, 1, JPH::SoftBodySharedSettings::EBendType::Distance);
+        // A particle weighs less than a gram, so a compliance only tells above
+        // about 1e-3: the material alone never folds as easily as soft parts do.
+        constexpr float ShearCompliance = 1.0e-5f, LimpShear = 1.0e-1f, LimpBend = 1.0f;
+        const float limper = std::max(1.0f, LimpBend / std::max(material.bend_compliance, 1.0e-9f));
+        std::vector<JPH::SoftBodySharedSettings::VertexAttributes> fabric;
+        fabric.reserve(own.softness.size());
+        for (float soft : own.softness)
+            fabric.push_back(JPH::SoftBodySharedSettings::VertexAttributes(1.0e-7f,
+                ShearCompliance * std::pow(LimpShear / ShearCompliance, soft), material.bend_compliance * std::pow(limper, soft),
+                JPH::SoftBodySharedSettings::ELRAType::GeodesicDistance, 1.03f + 0.10f * soft));
+        shared->CreateConstraints(fabric.data(), JPH::uint(fabric.size()), JPH::SoftBodySharedSettings::EBendType::Distance);
     }
     else {
         std::size_t root = 0;
@@ -282,8 +292,9 @@ bool Cloth::advance(double seconds, std::span<const Transform> joints, const Mot
                 JPH::Vec3 outwards = carried[int(k)] - waist;
                 outwards.SetY(0.0f);
                 outwards = outwards.NormalizedOr(JPH::Vec3::sZero());
+                const float shape = 1.0f - 0.8f * own.softness[k];
                 vertex.mVelocity += 0.8f * jerk + follow * (air - vertex.mVelocity)
-                    + step * (pull_back * own.material.shape_rate * back + pull_back * own.material.petticoat_rate * std::max(0.0f, back.Dot(outwards)) * outwards);
+                    + step * shape * (pull_back * own.material.shape_rate * back + pull_back * own.material.petticoat_rate * std::max(0.0f, back.Dot(outwards)) * outwards);
             }
         }
         for (const Impl::Limb &limb : own.limbs) {

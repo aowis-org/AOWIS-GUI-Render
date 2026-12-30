@@ -150,6 +150,16 @@ bool mapGlobeLoadVehicleAsset(const QByteArray &bytes, MapGlobeVehicleAsset &ass
                     primitive.clothFreedom.push_back(metres);
                 }
             }
+            if (attrs.contains("_CLOTH_SOFTNESS")) {
+                Access softness;
+                if (primitive.clothFreedom.empty() || !access(attrs.value("_CLOTH_SOFTNESS").toInt(-1),QStringLiteral("SCALAR"),softness)
+                    || softness.component!=5126 || softness.count!=pos.count) return fail(QStringLiteral("Invalid cloth"));
+                for (qsizetype i=0;i<pos.count;++i) {
+                    const float soft = f32(softness.data+i*softness.stride);
+                    if (!(soft >= 0.0f && soft <= 1.0f)) return fail(QStringLiteral("Invalid cloth"));
+                    primitive.clothSoftness.push_back(soft);
+                }
+            }
             if (attrs.contains("_HAIR_POINT")) {
                 Access point;
                 if (primitive.joints.empty() || !primitive.clothFreedom.empty()

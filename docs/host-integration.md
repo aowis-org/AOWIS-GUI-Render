@@ -312,7 +312,9 @@ capsules it cannot enter: `joint` (index into the skin), `from` and `to` in the 
 pose, `radius`. The skirt trails, swings and falls back to its shape; the ground is
 taken as flat at the feet. Without physics the skeleton alone carries it.
 `clothStiffness` in the same `extras` (0 like silk, 1 like heavy satin, default 0.5) sets
-how it folds and swings.
+how it folds and swings. Parts that should be limp all the same, such as puff sleeves on
+a stiff dress, carry the optional float attribute `_CLOTH_SOFTNESS` from 0 (as the
+material) to 1 (folds and creases freely).
 
 Hair works the same way with strands: `extras.hair` of the skin has accessors
 `POSITION`, `JOINTS_0`, `WEIGHTS_0` and `FREEDOM` for the points along the middle

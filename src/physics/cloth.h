@@ -22,6 +22,8 @@ public:
         std::array<float, 4> weights{};
         // How far it may get away from where the joints carry it; 0 is sewn on.
         float freedom = 0;
+        // 0: folds as the material says; 1: limp, folds and creases freely.
+        float softness = 0;
     };
     // Part of the body the cloth cannot enter, ends at rest.
     struct Capsule {

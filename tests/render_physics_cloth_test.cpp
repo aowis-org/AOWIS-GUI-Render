@@ -170,6 +170,42 @@ int main()
             check(false, "settles after stopping and turning");
             break;
         }
+    // The same skirt, limp: it sinks towards the legs instead of standing out.
+    {
+        Skirt limp = model;
+        for (Cloth::Vertex &vertex : limp.vertices)
+            vertex.softness = 1.0f;
+        std::array<double, 2> stands{};
+        for (std::size_t which = 0; which < 2; ++which)
+        {
+            Cloth garment(which == 0 ? model.vertices : limp.vertices, model.triangles, model.legs, 3);
+            Cloth::Motion rest;
+            rest.restart = true;
+            garment.advance(1.0 / 60, pose(0), rest);
+            rest.restart = false;
+            for (int i = 0; i < 300; ++i)
+                garment.advance(1.0 / 60, pose(0), rest);
+            garment.positions(places);
+            for (int k = 0; k < Around; ++k)
+            {
+                const Cloth::Point &p = places[std::size_t((Rows - 1) * (Around + 1) + k)];
+                stands[which] += std::hypot(p[0], p[2]) / Around;
+            }
+        }
+        std::printf("hem stands out %.3f m, limp %.3f m\n", stands[0], stands[1]);
+        check(stands[1] < stands[0] - 0.02, "soft parts hang limp");
+        limp.vertices[0].softness = 1.5f;
+        bool refused = false;
+        try
+        {
+            Cloth wrong(limp.vertices, limp.triangles, limp.legs, 3);
+        }
+        catch (const std::invalid_argument &)
+        {
+            refused = true;
+        }
+        check(refused, "softness above 1 is refused");
+    }
     // Unusable input changes nothing.
     std::array<Cloth::Transform, 3> broken = pose(0);
     broken[1][5] = std::nanf("");

@@ -31,6 +31,7 @@ struct MapGlobeVehiclePrimitive {
     // Per vertex for a cloth, otherwise empty: how many metres it may get
     // away from where the skeleton carries it, 0 where it is sewn on.
     std::vector<float> clothFreedom;
+    std::vector<float> clothSoftness; // empty, or 0..1 per vertex
     // Per vertex for hair, otherwise empty: place along the points of the
     // skin's hair, between two of them if fractional; negative if it is fixed.
     std::vector<float> hairPoint;
