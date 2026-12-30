@@ -6,6 +6,7 @@
 #include <span>
 #include "map/bgfx/map_bgfx_2d_snapshot_adapter.h"
 #include "map/core/map_input_focus_policy.h"
+#include "map/core/map_input_focus_window.h"
 #include "map/core/map_benchmark_key_filter.h"
 
 #include "map/bgfx/bgfx_antialiasing.h"
@@ -444,22 +445,11 @@ bool MapBgfxMapView::focusLossIsInternalPointerRouting() const
         return false;
     if (QGuiApplication::mouseButtons() == Qt::NoButton)
         return false;
-    if (QGuiApplication::applicationState() != Qt::ApplicationActive)
-        return false;
-    QWindow *focus_window = QGuiApplication::focusWindow();
-    if (focus_window == nullptr)
-        return false;
-    QWindow *focus_top_level = focus_window;
-    while (focus_top_level->parent() != nullptr)
-        focus_top_level = focus_top_level->parent();
-    QWindow *map_top_level = this->native_window;
-    while (map_top_level->parent() != nullptr)
-        map_top_level = map_top_level->parent();
-    const bool internal = focus_top_level == map_top_level;
+    const bool internal = mapInputFocusWithin(this->native_window);
     if (MapRenderDiagnostics::enabled())
         qInfo() << "AOWIS map input: focus change during pointer press"
                 << (internal ? "kept (internal routing)" : "cancels navigation")
-                << "focus window" << focus_window;
+                << "focus window" << QGuiApplication::focusWindow();
     return internal;
 }
 #endif
@@ -702,7 +692,12 @@ bool MapBgfxMapView::eventFilter(QObject *watched, QEvent *event)
             // A click (on the map or a HUD element) must also bring keyboard
             // focus back to the map, otherwise zoom/pan keys keep going to
             // the previous widget.
-            if (!this->hud.vehicleMenuOpen())
+            // A walker has the keys already and clicks to zoom: activating
+            // windows again would only send focus losses, which end the walk.
+            const std::optional<MapGlobeEyePose> &eye_pose = this->map_model->globeEyePose();
+            const bool walker_has_keys = eye_pose && eye_pose->ground_walk
+                && mapInputFocusWithin(this->native_window);
+            if (!this->hud.vehicleMenuOpen() && !walker_has_keys)
                 this->host->mapViewFocusNavigationInput(Qt::MouseFocusReason);
             return this->navigation_mouse_press(static_cast<QMouseEvent *>(event));
         }
@@ -748,7 +743,11 @@ void MapBgfxMapView::handleFocusOut()
     if (focusLossIsInternalPointerRouting())
         return;
 #endif
-    parkSherpVehicles();
+    // While walking the host decides whether the focus is really gone; a
+    // vehicle must not brake because of a click.
+    const std::optional<MapGlobeEyePose> &eye_pose = this->map_model->globeEyePose();
+    if (!eye_pose || !eye_pose->ground_walk)
+        parkSherpVehicles();
     if (this->navigation_cancel)
         this->navigation_cancel();
     this->hud.closePopup();

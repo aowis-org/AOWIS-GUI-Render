@@ -272,13 +272,20 @@ int main()
         followed.resolveFollowDistance(100.0, 0.016);
     check(near(followed.followDistanceM(), MapGlobeWalking::FollowDistanceM, 1e-9), "camera returns fully");
     followed.zoomChaseCamera(100.0);
-    check(followed.followDistanceM() > MapGlobeWalking::FollowHideDistanceM && followed.followDistanceM() < 0.9, "nearest zoom");
+    check(followed.followDistanceM() > MapGlobeWalking::FollowShoulderFromM && followed.followDistanceM() < 0.9, "nearest zoom");
     check(followed.playerFigureVisible(), "still seen from there");
     followed.zoomChaseCamera(-100.0);
     check(near(followed.followRequestedDistanceM(), 60.0, 1e-9), "farthest zoom");
     followed.resetChaseCamera();
     followed.resolveFollowDistance(0.4, 0.016);
-    check(!followed.playerFigureVisible(), "figure hidden when squeezed against it");
+    check(followed.playerFigureVisible(), "figure still drawn when squeezed against it");
+    for (const double squeezed : {0.8, 0.7, 0.6, 0.5, 0.4, 0.3, 0.2, 0.1, 0.0})
+    {
+        followed.resolveFollowDistance(squeezed, 0.016);
+        const GeoWgs84Ellipsoid::EcefPositionD eye = followed.eyePose().eye;
+        const GeoWgs84Ellipsoid::EcefPositionD head = followed.headPose().eye;
+        check(std::hypot(eye.x - head.x, eye.y - head.y, eye.z - head.z) > 0.3, "camera never inside the head");
+    }
     // The wheel while standing still: every step works on a copy, which the
     // host keeps only when the step reports a change.
     MapGlobeWalking standing(8.0, 50.0, 400.0, 0.0);
@@ -299,7 +306,7 @@ int main()
     for (int i = 0; i < 200; ++i)
         step();
     check(near(standing.followDistanceM(), standing.followRequestedDistanceM(), 1e-9) && !step(), "up to the asked distance");
-    // Zooming in from behind goes to the player's eyes.
+    // Zooming in from behind goes past the player's shoulder.
     MapGlobeWalkingZoom zoom;
     check(!zoom.advance(0.1) && near(zoom.factor(), 1.0) && near(zoom.share(), 0.0), "not zoomed at first");
     zoom.setHeld(true);
@@ -325,10 +332,10 @@ int main()
     const MapGlobeEyePose zoomed_pose = zoomed.eyePose();
     const MapGlobeEyePose eyes_pose = zoomed.headPose();
     check(near(std::hypot(zoomed_pose.eye.x - eyes_pose.eye.x, zoomed_pose.eye.y - eyes_pose.eye.y,
-                          zoomed_pose.eye.z - eyes_pose.eye.z), 0.0, 1e-6)
+                          zoomed_pose.eye.z - eyes_pose.eye.z), MapGlobeWalking::FollowShoulderAsideM, 1e-6)
               && qFuzzyCompare(zoomed_pose.orientation, eyes_pose.orientation) && near(zoomed_pose.behind_player_m, 0.0),
-          "zoomed camera is at the eyes");
-    check(!zoomed.playerFigureVisible(), "figure is out of the way while zoomed");
+          "zoomed camera is at the shoulder");
+    check(zoomed.playerFigureVisible(), "figure is never hidden while zoomed");
     zoomed.setEyesShare(0.0);
     check(zoomed.playerFigureVisible(), "figure is back after zooming");
     // Without obstacle queries: not below level ground.

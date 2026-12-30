@@ -111,10 +111,11 @@ public:
         this->follow_distance_m = -1.0;
     }
     bool followCamera() const { return this->outside_view && !this->driving_vehicle && !this->boarding_pose; }
-    // Too close to an obstacle the figure would fill the picture.
-    bool playerFigureVisible() const { return followCamera() && (1.0 - this->eyes_share) * followDistanceM() >= FollowHideDistanceM; }
+    // Always, however close the camera is: it then passes her at the shoulder
+    // instead of going through her.
+    bool playerFigureVisible() const { return followCamera(); }
     // Zooming in from behind would show the player's back: the camera goes
-    // forward to the eyes, from 0 behind to 1 there. No effect elsewhere.
+    // forward to the shoulder, from 0 behind to 1 there. No effect elsewhere.
     void setEyesShare(double share) { this->eyes_share = std::clamp(share, 0.0, 1.0); }
     static constexpr double FollowDistanceM = 3.4;
     // Mouse wheel: 0.85 to 60 m on foot, up to 12 times as far as usual in a vehicle.
@@ -122,7 +123,11 @@ public:
     static constexpr double FollowFarthestScale = 60.0 / FollowDistanceM;
     static constexpr double ChaseFarthestScale = 12.0;
     static constexpr double FollowPivotHeightM = 1.50;
-    static constexpr double FollowHideDistanceM = 0.75;
+    // Nearer than the first distance the camera moves beside the head, where
+    // it is at the second one.
+    static constexpr double FollowShoulderFromM = 0.8;
+    static constexpr double FollowShoulderAtM = 0.4;
+    static constexpr double FollowShoulderAsideM = 0.32;
     // The camera looks at the pivot between the player's shoulders. Distance
     // without obstacles, and as limited by the last query for obstacles.
     double followRequestedDistanceM() const { return FollowDistanceM * this->follow_scale; }

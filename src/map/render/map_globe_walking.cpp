@@ -317,18 +317,24 @@ MapGlobeEyePose MapGlobeWalking::eyePose() const
         return *this->boarding_pose;
     if (!followCamera())
         return headPose();
-    const double behind = 1.0 - this->eyes_share;
+    const double distance = followDistanceM();
+    const double close = std::clamp((FollowShoulderFromM - distance) / (FollowShoulderFromM - FollowShoulderAtM), 0.0, 1.0);
+    const double shoulder = std::max(this->eyes_share, close);
+    const double behind = 1.0 - shoulder;
     MapGlobeEyePose pose = lookPose(this->elevation_deg - behind * FollowTiltDeg);
     const GeoWgs84Ellipsoid::EcefPositionD pivot = followPivot();
     const QVector3D direction = followDirection();
-    const double distance = followDistanceM();
     pose.eye = {pivot.x - distance * double(direction.x()), pivot.y - distance * double(direction.y()),
                 pivot.z - distance * double(direction.z())};
-    if (this->eyes_share > 0.0)
+    if (shoulder > 0.0)
     {
-        const GeoWgs84Ellipsoid::EcefPositionD eyes = headPose().eye;
-        pose.eye = {eyes.x + behind * (pose.eye.x - eyes.x), eyes.y + behind * (pose.eye.y - eyes.y),
-                    eyes.z + behind * (pose.eye.z - eyes.z)};
+        // Aside first, then forward: clear of the hair all the way.
+        const QVector3D right = pose.orientation.rotatedVector(QVector3D(1, 0, 0));
+        const double aside = FollowShoulderAsideM * std::min(1.0, 2.0 * shoulder);
+        const GeoWgs84Ellipsoid::EcefPositionD head = headPose().eye;
+        pose.eye = {head.x + behind * (pose.eye.x - head.x) + aside * double(right.x()),
+                    head.y + behind * (pose.eye.y - head.y) + aside * double(right.y()),
+                    head.z + behind * (pose.eye.z - head.z) + aside * double(right.z())};
     }
     pose.behind_player_m = behind * distance * std::cos(qDegreesToRadians(this->elevation_deg - FollowTiltDeg));
     return pose;

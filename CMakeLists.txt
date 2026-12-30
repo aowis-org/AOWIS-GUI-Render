@@ -1138,6 +1138,7 @@ if(AOWIS_RENDER_BUILD_MAP)
         src/map/bgfx/map_bgfx_map_view.cpp
         src/map/core/map_frame_pacer.h
         src/map/core/map_input_focus_policy.h
+        src/map/core/map_input_focus_window.h
         src/map/core/map_benchmark_key_filter.h)
     add_library(AOWIS::RenderMap ALIAS aowis-render-map)
     set_target_properties(aowis-render-map PROPERTIES AUTOMOC ON)
