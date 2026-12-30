@@ -990,6 +990,7 @@ MapGlobeWalkingStep MapBgfxMapView::advanceWalkingPhysics(
 void MapBgfxMapView::PlayerFigure::clear()
 {
     this->gpu.clear();
+    this->cloth.clear();
     this->asset = {};
     this->upload_attempted = false;
     this->ready = false;
@@ -1009,6 +1010,8 @@ void MapBgfxMapView::advancePlayerFigure(const MapGlobeWalking &walking, double 
     {
         figure.animator.reset(walking.headingDeg());
         figure.feet = feet;
+        figure.cloth.restart();
+        figure.cloth_seconds = figure.up_mps = 0.0;
     }
     else if (seconds > 0.0)
     {
@@ -1018,11 +1021,49 @@ void MapBgfxMapView::advancePlayerFigure(const MapGlobeWalking &walking, double 
                               float(feet.z - figure.feet->z));
         figure.animator.advance(seconds, QVector3D::dotProduct(moved, frame.east),
                                 QVector3D::dotProduct(moved, frame.north), this->terrain_physics.playerAirborne());
+        figure.airborne = this->terrain_physics.playerAirborne();
+        // Steps and bumps are no jumps: the clothes only feel the smooth part.
+        const double up = std::clamp(double(QVector3D::dotProduct(moved, frame.up)) / seconds, -12.0, 12.0);
+        figure.up_mps += (up - figure.up_mps) * (1.0 - std::exp(-seconds / 0.06));
+        figure.cloth_seconds += seconds;
         figure.feet = feet;
     }
     // He also breathes and looks around while standing.
     if (figure.visible)
         requestRedraw();
+}
+
+bool MapBgfxMapView::preparePlayerFigure(const QByteArray &glb, QString &error)
+{
+    PlayerFigure &figure = this->player_figure;
+    figure.gpu.clear();
+    figure.cloth.clear();
+    figure.ready = false;
+    if (!mapGlobeLoadVehicleAsset(glb, figure.asset, error))
+        return false;
+    const std::optional<MapGlobeVehicleBounds> rest = mapGlobeVehicleBounds(figure.asset);
+    figure.animator.useStridesOf(figure.asset);
+    if (!rest || figure.animator.skinMatrices(figure.asset).empty())
+    {
+        error = QStringLiteral("No figure with a skeleton and the clips idle, walk, run and air");
+        return false;
+    }
+    if (!figure.gpu.upload(figure.asset, false))
+    {
+        error = QStringLiteral("Cannot upload the figure");
+        return false;
+    }
+    figure.cloth.build(figure.asset);
+    // Arms and legs reach out of the rest pose, a jump lifts the feet.
+    figure.bounds = *rest;
+    figure.bounds.minimum.x -= 0.3;
+    figure.bounds.maximum.x += 0.3;
+    figure.bounds.minimum.z -= 0.7;
+    figure.bounds.maximum.z += 0.7;
+    figure.asset.meshes.clear();
+    figure.asset.images.clear();
+    figure.ready = true;
+    return true;
 }
 
 void MapBgfxMapView::appendPlayerFigure(std::vector<MapBgfxGlobeVehicleDrawPose> &poses)
@@ -1035,30 +1076,29 @@ void MapBgfxMapView::appendPlayerFigure(std::vector<MapBgfxGlobeVehicleDrawPose>
     {
         figure.upload_attempted = true;
         QString error;
-        if (mapGlobeLoadVehicleAsset(QStringLiteral(":/characters/explorer.glb"), figure.asset, error))
-        {
-            const std::optional<MapGlobeVehicleBounds> rest = mapGlobeVehicleBounds(figure.asset);
-            figure.ready = rest && !figure.animator.skinMatrices(figure.asset).empty()
-                && figure.gpu.upload(figure.asset, false);
-            if (figure.ready)
-            {
-                // Arms and legs reach out of the rest pose, a jump lifts the feet.
-                figure.bounds = *rest;
-                figure.bounds.minimum.x -= 0.3;
-                figure.bounds.maximum.x += 0.3;
-                figure.bounds.minimum.z -= 0.7;
-                figure.bounds.maximum.z += 0.7;
-                figure.asset.meshes.clear();
-                figure.asset.images.clear();
-            }
-        }
+        const QByteArray own = this->player_figure_source ? this->player_figure_source() : QByteArray();
+        if (!own.isEmpty() && !preparePlayerFigure(own, error))
+            qWarning() << "The player figure of the host is unusable:" << error;
         if (!figure.ready)
-            qWarning() << "Player figure failed:" << error;
+        {
+            QFile file(QStringLiteral(":/characters/explorer.glb"));
+            if (!file.open(QIODevice::ReadOnly))
+                qWarning() << "Player figure failed:" << file.errorString();
+            else if (!preparePlayerFigure(file.readAll(), error))
+                qWarning() << "Player figure failed:" << error;
+        }
     }
     if (!figure.ready)
         return;
     const std::vector<QMatrix4x4> matrices = figure.animator.skinMatrices(figure.asset);
-    figure.gpu.pose(matrices);
+    figure.cloth.advance(figure.cloth_seconds, matrices, figure.animator.headingDeg(), figure.animator.eastMps(),
+                         figure.animator.northMps(), figure.up_mps, figure.airborne);
+    figure.cloth_seconds = 0.0;
+    std::vector<MapBgfxGlobeVehicleGpu::PosedVertex> clothes;
+    clothes.reserve(figure.cloth.vertices().size());
+    for (const MapGlobeCharacterCloth::Vertex &vertex : figure.cloth.vertices())
+        clothes.push_back({vertex.position, vertex.normal});
+    figure.gpu.pose(matrices, clothes);
     double longitude = 0.0;
     double latitude = 0.0;
     if (!GeoWgs84Ellipsoid::ecefToGeodetic(*figure.feet, &longitude, &latitude))

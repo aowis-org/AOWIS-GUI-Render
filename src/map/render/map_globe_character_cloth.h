@@ -1,0 +1,44 @@
+#ifndef MAP_GLOBE_CHARACTER_CLOTH_H
+#define MAP_GLOBE_CHARACTER_CLOTH_H
+
+#include "map/render/map_globe_vehicle_asset.h"
+
+#include <memory>
+#include <span>
+#include <vector>
+
+// Moves the clothes of a figure (primitives with clothFreedom) with Jolt:
+// they hang from the skeleton, keep off the body and swing when it moves.
+// Without physics, or without cloth in the figure, vertices() stays empty
+// and the skeleton alone carries them.
+class MapGlobeCharacterCloth final
+{
+public:
+    struct Vertex
+    {
+        QVector3D position;
+        QVector3D normal;
+    };
+    MapGlobeCharacterCloth();
+    ~MapGlobeCharacterCloth();
+    MapGlobeCharacterCloth(const MapGlobeCharacterCloth &) = delete;
+    MapGlobeCharacterCloth &operator=(const MapGlobeCharacterCloth &) = delete;
+
+    void build(const MapGlobeVehicleAsset &asset);
+    void clear();
+    // The next pose is a new beginning, not a movement.
+    void restart();
+    // Skin matrices of the pose to be shown, in the model's (GLB) axes, and
+    // the figure's movement over the ground since the last one.
+    void advance(double seconds, std::span<const QMatrix4x4> skin, double heading_deg,
+                 double east_mps, double north_mps, double up_mps, bool airborne);
+    // Same axes; all cloth vertices one after the other, in the order of the
+    // nodes, primitives and vertices of the asset.
+    std::span<const Vertex> vertices() const;
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl;
+};
+
+#endif // MAP_GLOBE_CHARACTER_CLOTH_H

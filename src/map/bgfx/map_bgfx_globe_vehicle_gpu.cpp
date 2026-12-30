@@ -194,6 +194,7 @@ bool MapBgfxGlobeVehicleGpu::upload(const MapGlobeVehicleAsset &asset, bool arti
             const bgfx::Memory *const vertexMemory = bgfx::copy(vertices.data(),static_cast<uint32_t>(vertices.size()*sizeof(Vertex)));
             if (skinned) {
                 batch.skin = std::move(skin);
+                batch.cloth = !primitive.clothFreedom.empty();
                 batch.skinned_vertices = bgfx::createDynamicVertexBuffer(vertexMemory,layout);
                 batch.indices = bgfx::createIndexBuffer(bgfx::copy(primitive.indices.constData(),
                     static_cast<uint32_t>(primitive.indices.size()*sizeof(quint32))),BGFX_BUFFER_INDEX32);
@@ -213,7 +214,7 @@ bool MapBgfxGlobeVehicleGpu::upload(const MapGlobeVehicleAsset &asset, bool arti
     }
     return !this->batches.empty();
 }
-void MapBgfxGlobeVehicleGpu::pose(std::span<const QMatrix4x4> skinMatrices)
+void MapBgfxGlobeVehicleGpu::pose(std::span<const QMatrix4x4> skinMatrices, std::span<const PosedVertex> cloth)
 {
     // Rows of each matrix with the up and forward axes swapped on both sides.
     std::vector<std::array<float,12>> matrices;
@@ -231,6 +232,15 @@ void MapBgfxGlobeVehicleGpu::pose(std::span<const QMatrix4x4> skinMatrices)
         if (batch.skin.empty()) continue;
         vertices.clear();
         vertices.reserve(batch.skin.size());
+        if (batch.cloth && cloth.size() >= batch.skin.size()) {
+            for (std::size_t i = 0; i < batch.skin.size(); ++i) {
+                const QVector3D p = enu(cloth[i].position), n = enu(cloth[i].normal);
+                vertices.push_back({p.x(),p.y(),p.z(),n.x(),n.y(),n.z(),batch.skin[i].uv[0],batch.skin[i].uv[1],0});
+            }
+            cloth = cloth.subspan(batch.skin.size());
+            bgfx::update(batch.skinned_vertices,0,bgfx::copy(vertices.data(),static_cast<uint32_t>(vertices.size()*sizeof(Vertex))));
+            continue;
+        }
         for (const SkinVertex &v : batch.skin) {
             std::array<float,12> m{};
             for (std::size_t k = 0; k < 4; ++k) {

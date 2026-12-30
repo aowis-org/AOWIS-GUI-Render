@@ -77,9 +77,21 @@ void blend(Pose &pose, const Pose &other, double share)
 }
 }
 
+void MapGlobeCharacterAnimator::useStridesOf(const MapGlobeVehicleAsset &asset)
+{
+    const MapGlobeVehicleClip *const walk = findClip(asset, QStringLiteral("walk"));
+    const MapGlobeVehicleClip *const run = findClip(asset, QStringLiteral("run"));
+    this->walk_stride_m = walk && walk->stride > 0.1f ? double(walk->stride) : WalkStrideM;
+    this->run_stride_m = run && run->stride > 0.1f ? double(run->stride) : RunStrideM;
+}
+
 void MapGlobeCharacterAnimator::reset(double heading)
 {
+    const double walk_stride = this->walk_stride_m;
+    const double run_stride = this->run_stride_m;
     *this = {};
+    this->walk_stride_m = walk_stride;
+    this->run_stride_m = run_stride;
     this->heading_deg = std::isfinite(heading) ? std::remainder(heading, 360.0) : 0.0;
 }
 
@@ -114,7 +126,7 @@ void MapGlobeCharacterAnimator::advance(double seconds, double east_m, double no
         this->heading_deg = std::remainder(this->heading_deg + std::remainder(wanted - this->heading_deg, 360.0)
             * (1.0 - std::exp(-10.0 * seconds)), 360.0);
     }
-    const double stride = std::lerp(WalkStrideM, RunStrideM, runShare());
+    const double stride = std::lerp(this->walk_stride_m, this->run_stride_m, runShare());
     // Barely any steps in the air.
     this->step_phase += speed * seconds / stride * (1.0 - 0.8 * this->air_share);
     this->step_phase -= std::floor(this->step_phase);

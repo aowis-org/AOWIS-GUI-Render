@@ -3,9 +3,7 @@
 #include "skid_steer_controller.h"
 #include "motorbike_rider.h"
 #include "buggy_driver.h"
-#include <Jolt/Jolt.h>
-#include <Jolt/RegisterTypes.h>
-#include <Jolt/Core/Factory.h>
+#include "jolt_runtime.h"
 #include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Core/JobSystemSingleThreaded.h>
 #include <Jolt/Physics/PhysicsSystem.h>
@@ -33,36 +31,11 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
-#include <mutex>
-#include <stdexcept>
 #include <unordered_map>
 #include <utility>
 
 namespace aowis::physics {
 namespace {
-std::mutex runtimeMutex;
-unsigned runtimeUsers = 0;
-class Runtime {
-public:
-    Runtime() {
-        std::lock_guard<std::mutex> lock(runtimeMutex);
-        if (runtimeUsers == 0) {
-            if (JPH::Factory::sInstance) throw std::runtime_error("Jolt runtime already owned externally");
-            JPH::RegisterDefaultAllocator();
-            JPH::Factory::sInstance = new JPH::Factory();
-            JPH::RegisterTypes();
-        }
-        ++runtimeUsers;
-    }
-    ~Runtime() {
-        std::lock_guard<std::mutex> lock(runtimeMutex);
-        if (--runtimeUsers == 0) {
-            JPH::UnregisterTypes();
-            delete JPH::Factory::sInstance;
-            JPH::Factory::sInstance = nullptr;
-        }
-    }
-};
 constexpr JPH::ObjectLayer CharacterObstacleLayer = 2;
 class Layers final : public JPH::BroadPhaseLayerInterface {
 public:
@@ -85,7 +58,7 @@ public:
 bool valid(Vector v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z) && std::abs(v.x) < 1e6 && std::abs(v.y) < 1e6 && std::abs(v.z) < 1e6; }
 }
 struct World::Impl {
-    Runtime runtime;
+    JoltRuntime runtime;
     Layers layers;
     Broad broad;
     Pair pair;

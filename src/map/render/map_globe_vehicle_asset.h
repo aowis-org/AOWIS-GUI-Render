@@ -28,6 +28,9 @@ struct MapGlobeVehiclePrimitive {
     // the asset's skin with weights adding up to one.
     std::vector<std::array<quint8,4>> joints;
     std::vector<std::array<float,4>> weights;
+    // Per vertex for a cloth, otherwise empty: how many metres it may get
+    // away from where the skeleton carries it, 0 where it is sewn on.
+    std::vector<float> clothFreedom;
 };
 struct MapGlobeVehicleMaterial {
     QVector4D baseColor{1,1,1,1};
@@ -59,6 +62,13 @@ struct MapGlobeVehicleNode {
 struct MapGlobeVehicleSkin {
     std::vector<int> nodes; // index into the flattened nodes
     std::vector<QMatrix4x4> inverseBind;
+    // Parts of the body that keep cloth out, ends in the rest pose.
+    struct Collider {
+        int slot = 0;
+        QVector3D from, to;
+        float radius = 0;
+    };
+    std::vector<Collider> clothColliders;
 };
 struct MapGlobeVehicleClipChannel {
     enum class Path { Translation, Rotation, Scale };
@@ -71,6 +81,7 @@ struct MapGlobeVehicleClipChannel {
 struct MapGlobeVehicleClip {
     QString name;
     float duration = 0;
+    float stride = 0; // ground covered by one loop of a gait [m], 0 if unknown
     std::vector<MapGlobeVehicleClipChannel> channels;
 };
 struct MapGlobeVehicleAsset {
@@ -128,6 +139,7 @@ MapGlobeVehicleBounds mapGlobeVehicleEntranceBounds(const MapGlobeVehicleBounds 
 // Loads embedded, uncompressed GLB 2.0 triangle meshes. Node transforms are
 // accumulated in asset space; mesh data is shared between node instances.
 bool mapGlobeLoadVehicleAsset(const QString &path, MapGlobeVehicleAsset &asset, QString &error);
+bool mapGlobeLoadVehicleAsset(const QByteArray &glb, MapGlobeVehicleAsset &asset, QString &error);
 // Exact bounds of the indexed, node-transformed model vertices; unreferenced
 // vertices and non-mesh scene nodes cannot enlarge the collider.
 std::optional<MapGlobeVehicleBounds> mapGlobeVehicleBounds(const MapGlobeVehicleAsset &asset);

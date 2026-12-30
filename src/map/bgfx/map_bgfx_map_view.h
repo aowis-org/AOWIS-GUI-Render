@@ -30,6 +30,7 @@
 #include "map/render/map_globe_camera.h"
 #include "map/render/map_globe_terrain_navigation.h"
 #include "map/render/map_globe_terrain_physics.h"
+#include "map/render/map_globe_character_cloth.h"
 #include "map/render/map_network_render_symbology.h"
 #include "map/render/map_render_types.h"
 #include "map/render/map_retained_network_scene.h"
@@ -228,6 +229,15 @@ public:
         requestRedraw();
     }
     void clearVehicles();
+    // A figure of the host's (a GLB as in docs/host-integration.md) for the
+    // walking player instead of :/characters/explorer.glb, which remains if
+    // the source returns nothing usable. Asked once, when first needed.
+    void setPlayerFigureSource(std::function<QByteArray()> source)
+    {
+        this->player_figure_source = std::move(source);
+        this->player_figure.clear();
+        requestRedraw();
+    }
     QString graphicsApiName() const;
     // Picking with the QRhi rules at the model's current camera: 2D
     // (map_bgfx_2d_picking.h) and the globe (MapBgfxGlobeNetwork::hitTest()).
@@ -706,6 +716,10 @@ private:
         MapGlobeVehicleAsset asset; // skeleton and clips; no meshes or images
         MapGlobeVehicleBounds bounds; // roomy enough for every pose
         MapGlobeCharacterAnimator animator;
+        MapGlobeCharacterCloth cloth;
+        double cloth_seconds = 0.0; // since the clothes moved last
+        double up_mps = 0.0;
+        bool airborne = false;
         std::optional<GeoWgs84Ellipsoid::EcefPositionD> feet;
         bool upload_attempted = false;
         bool ready = false;
@@ -713,6 +727,8 @@ private:
         void clear();
     };
     PlayerFigure player_figure;
+    std::function<QByteArray()> player_figure_source;
+    bool preparePlayerFigure(const QByteArray &glb, QString &error);
     void advancePlayerFigure(const MapGlobeWalking &walking, double seconds);
     void appendPlayerFigure(std::vector<MapBgfxGlobeVehicleDrawPose> &poses);
     bool vehicle_upload_attempted = false;

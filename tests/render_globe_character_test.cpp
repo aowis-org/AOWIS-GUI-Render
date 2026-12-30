@@ -93,6 +93,16 @@ int main()
     for (int i = 0; i < 240; ++i)
         animator.advance(1.0 / 120, 0.0, i % 2 ? 0.0 : 1.6 / 60, false);
     check(near(animator.speedMps(), 1.6, 0.12), "steady at uneven physics steps");
+    // A figure with other clips brings its own strides.
+    MapGlobeVehicleAsset taller = asset;
+    taller.clips[1].stride = 2.4f;
+    MapGlobeCharacterAnimator other;
+    other.useStridesOf(taller);
+    other.reset(0.0);
+    walk(other, 1.0, 0.0, WalkSpeedMps);
+    const double before = other.phase();
+    walk(other, 0.5, 0.0, WalkSpeedMps);
+    check(near(std::remainder(other.phase() - before - 0.5 * WalkSpeedMps / 2.4, 1.0), 0.0, 0.01), "own stride, kept by reset");
     MapGlobeVehicleAsset incomplete = asset;
     incomplete.clips.pop_back();
     check(animator.skinMatrices(incomplete).empty(), "missing clip is reported");

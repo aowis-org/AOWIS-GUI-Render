@@ -438,8 +438,18 @@ int main(int argc, char **argv)
         expect(at(9,1) && at(10,0) && at(11,0),"vertex on the resting joint stays");
         expect(at(18,0) && at(19,2) && at(20,2),"vertex on the moving joint");
         expect(draw(gpu) == 1 && bgfx::mock::submissions.back().indexed,"indexed draw");
+        // Simulated cloth replaces the skinned places, if it is complete.
+        figure.meshes[0][0].clothFreedom = {0,.1f,.2f};
+        expect(gpu.upload(figure,false),"cloth upload");
+        const std::array<MapBgfxGlobeVehicleGpu::PosedVertex,3> cloth{{{{1,2,3},{0,1,0}},{{4,5,6},{0,0,1}},{{7,8,9},{1,0,0}}}};
+        gpu.pose(joints,cloth);
+        std::memcpy(values.data(),bgfx::mock::vertex_update_history.back().bytes.data(),sizeof(values));
+        expect(at(0,1) && at(1,3) && at(2,2) && at(5,1) && at(9,4) && at(10,6) && at(11,5) && at(20,8),"cloth in GPU axes");
+        gpu.pose(joints,std::span<const MapBgfxGlobeVehicleGpu::PosedVertex>(cloth.data(),2));
+        std::memcpy(values.data(),bgfx::mock::vertex_update_history.back().bytes.data(),sizeof(values));
+        expect(at(9,1) && at(19,2) && at(20,2),"incomplete cloth stays on the skeleton");
         gpu.clear();
-        expect(bgfx::mock::destroyed_vertex_buffers == 1 && bgfx::mock::destroyed_static_index_buffers == 1,"skinned buffers released");
+        expect(bgfx::mock::destroyed_vertex_buffers == 2 && bgfx::mock::destroyed_static_index_buffers == 2,"skinned buffers released");
     }
     bgfx::mock::reset();
     {

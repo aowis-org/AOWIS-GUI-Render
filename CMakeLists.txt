@@ -709,6 +709,8 @@ if(AOWIS_RENDER_BUILD_GLOBE_TERRAIN)
         src/map/render/map_globe_terrain_body_cache.h
         src/map/render/map_globe_walk_coverage.h
         src/map/render/map_globe_chase_diagnostics.h
+        src/map/render/map_globe_character_cloth.h
+        src/map/render/map_globe_character_cloth.cpp
         src/map/render/map_globe_terrain_physics.h
         src/map/render/map_globe_terrain_physics.cpp
         src/map/render/map_globe_raster_tiles.h
@@ -1010,6 +1012,10 @@ if(AOWIS_RENDER_BUILD_QT_SURFACE)
 endif()
 
 if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING AND AOWIS_RENDER_BUILD_PHYSICS)
+    add_executable(aowis-render-physics-cloth-tests tests/render_physics_cloth_test.cpp)
+    target_link_libraries(aowis-render-physics-cloth-tests PRIVATE AOWIS::RenderPhysics)
+    add_test(NAME aowis-render-physics-cloth COMMAND aowis-render-physics-cloth-tests)
+    set_tests_properties(aowis-render-physics-cloth PROPERTIES LABELS "aowis;physics;integration" TIMEOUT 60)
     add_executable(aowis-render-physics-handbrake-tests tests/render_physics_handbrake_test.cpp)
     target_link_libraries(aowis-render-physics-handbrake-tests PRIVATE AOWIS::RenderPhysics)
     add_test(NAME aowis-render-physics-handbrake COMMAND aowis-render-physics-handbrake-tests)

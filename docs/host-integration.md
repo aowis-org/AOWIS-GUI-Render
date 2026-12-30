@@ -265,8 +265,20 @@ in-place clips `idle`, `walk`, `run` and `air` with LINEAR or STEP keys. Phase 0
 of `walk` and `run` is the landing right heel. Their strides are
 `WalkStrideM` and `RunStrideM` in `map_globe_character.h`; that class blends
 the clips by the distance actually covered. The GUI's figure is derived from the
-Microsoft Rocketbox Avatar Library (MIT) and carries its licence text. Without the file the camera still
+Microsoft Rocketbox Avatar Library (MIT) and carries its licence text. A figure may
+name its own strides as `"extras": {"strideM": 1.79}` of the clip. Without the file the camera still
 follows, but shows nobody.
+
+`setPlayerFigureSource()` lets the host offer another GLB of this kind instead;
+the built-in one is used if that is unusable.
+
+Clothes can be simulated by Jolt (`MapGlobeCharacterCloth`, `physics/cloth.h`): a
+skinned primitive with the float attribute `_CLOTH_FREEDOM` hangs from the
+skeleton where the value is 0 and may otherwise move that many metres away from
+where the joints carry it. `clothColliders` in the `extras` of the skin lists the
+capsules it cannot enter: `joint` (index into the skin), `from` and `to` in the rest
+pose, `radius`. The skirt trails, swings and falls back to its shape; the ground is
+taken as flat at the feet. Without physics the skeleton alone carries it.
 
 ### SHERP articulated entrances and boarding
 

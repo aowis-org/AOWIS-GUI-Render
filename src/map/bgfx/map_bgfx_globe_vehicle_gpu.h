@@ -21,7 +21,13 @@ public:
     void clear();
     // Moves a skinned figure's vertices (one matrix per slot of the asset's
     // skin, GLB axes) before it is drawn in this frame. No effect without skin.
-    void pose(std::span<const QMatrix4x4> skinMatrices);
+    // Vertices of cloth primitives come from `cloth` instead, one after the
+    // other in the order of the asset, unless it is empty.
+    struct PosedVertex {
+        QVector3D position; // GLB axes
+        QVector3D normal;
+    };
+    void pose(std::span<const QMatrix4x4> skinMatrices, std::span<const PosedVertex> cloth = {});
     const std::optional<MapGlobeVehicleWheelRig> &wheelRig() const { return this->wheel_rig; }
     const std::optional<MapGlobeVehicleEntranceRig> &entranceRig() const { return this->entrance_rig; }
     // Matrix maps vehicle-local east/north/up metres to clip space.
@@ -54,6 +60,7 @@ private:
         bgfx::DynamicVertexBufferHandle skinned_vertices = BGFX_INVALID_HANDLE;
         bgfx::IndexBufferHandle indices = BGFX_INVALID_HANDLE;
         std::vector<SkinVertex> skin;
+        bool cloth = false;
         bgfx::TextureHandle texture = BGFX_INVALID_HANDLE;
         bgfx::TextureHandle detail = BGFX_INVALID_HANDLE;
         MapBgfxGlobeVehicleLighting::Material material;

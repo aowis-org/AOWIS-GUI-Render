@@ -21,10 +21,14 @@ struct Access { const char *data = nullptr; qsizetype count = 0; qsizetype strid
 
 bool mapGlobeLoadVehicleAsset(const QString &path, MapGlobeVehicleAsset &asset, QString &error)
 {
-    const std::function<bool(const QString &)> fail = [&](const QString &message) { error = message; return false; };
     QFile file(path);
-    if (!file.open(QIODevice::ReadOnly)) return fail(file.errorString());
-    const QByteArray bytes = file.readAll();
+    if (!file.open(QIODevice::ReadOnly)) { error = file.errorString(); return false; }
+    return mapGlobeLoadVehicleAsset(file.readAll(), asset, error);
+}
+
+bool mapGlobeLoadVehicleAsset(const QByteArray &bytes, MapGlobeVehicleAsset &asset, QString &error)
+{
+    const std::function<bool(const QString &)> fail = [&](const QString &message) { error = message; return false; };
     if (bytes.size() < 12 || u32(bytes.constData()) != 0x46546c67 || u32(bytes.constData()+4) != 2 || u32(bytes.constData()+8) != quint64(bytes.size())) return fail(QStringLiteral("Invalid GLB header"));
     QByteArray json, bin;
     for (qsizetype p = 12; p < bytes.size();) {
@@ -136,6 +140,16 @@ bool mapGlobeLoadVehicleAsset(const QString &path, MapGlobeVehicleAsset &asset, 
                     primitive.weights.push_back(shares);
                 }
             }
+            if (attrs.contains("_CLOTH_FREEDOM")) {
+                Access freedom;
+                if (primitive.joints.empty() || !access(attrs.value("_CLOTH_FREEDOM").toInt(-1),QStringLiteral("SCALAR"),freedom)
+                    || freedom.component!=5126 || freedom.count!=pos.count) return fail(QStringLiteral("Invalid cloth"));
+                for (qsizetype i=0;i<pos.count;++i) {
+                    const float metres = f32(freedom.data+i*freedom.stride);
+                    if (!(metres >= 0.0f && metres < 100.0f)) return fail(QStringLiteral("Invalid cloth"));
+                    primitive.clothFreedom.push_back(metres);
+                }
+            }
             if(p.contains("indices")) {
                 if(!access(p.value("indices").toInt(-1),QStringLiteral("SCALAR"),idx) || idx.component==5126) return fail(QStringLiteral("Invalid indices"));
                 for(qsizetype i=0;i<idx.count;++i) { const char *v=idx.data+i*idx.stride; const quint32 index=idx.component==5125?u32(v):idx.component==5123?qFromLittleEndian<quint16>(v):quint8(*v); if(index>=quint64(pos.count)) return fail(QStringLiteral("Index out of bounds")); primitive.indices.append(index); }
@@ -191,6 +205,18 @@ bool mapGlobeLoadVehicleAsset(const QString &path, MapGlobeVehicleAsset &asset, 
             result.skin.nodes.push_back(node);
             result.skin.inverseBind.push_back(inverse);
         }
+        for (const QJsonValue &entry : skin.value("extras").toObject().value("clothColliders").toArray()) {
+            const QJsonObject item=entry.toObject();
+            const QJsonArray from=item.value("from").toArray(), to=item.value("to").toArray();
+            MapGlobeVehicleSkin::Collider collider;
+            collider.slot = item.value("joint").toInt(-1);
+            collider.radius = float(item.value("radius").toDouble());
+            if (collider.slot<0 || collider.slot>=joints.size() || from.size()!=3 || to.size()!=3 || !(collider.radius>0.0f))
+                return fail(QStringLiteral("Invalid cloth collider"));
+            collider.from = QVector3D(from.at(0).toDouble(),from.at(1).toDouble(),from.at(2).toDouble());
+            collider.to = QVector3D(to.at(0).toDouble(),to.at(1).toDouble(),to.at(2).toDouble());
+            result.skin.clothColliders.push_back(collider);
+        }
     }
     for (const QVector<MapGlobeVehiclePrimitive> &mesh : result.meshes)
         for (const MapGlobeVehiclePrimitive &primitive : mesh)
@@ -202,6 +228,7 @@ bool mapGlobeLoadVehicleAsset(const QString &path, MapGlobeVehicleAsset &asset, 
         const QJsonArray samplers=animation.value("samplers").toArray();
         MapGlobeVehicleClip clip;
         clip.name = animation.value("name").toString();
+        clip.stride = std::clamp(float(animation.value("extras").toObject().value("strideM").toDouble()),0.0f,20.0f);
         float first = std::numeric_limits<float>::max(), last = 0;
         for (const QJsonValue &entry : animation.value("channels").toArray()) {
             const QJsonObject channel=entry.toObject(), target=channel.value("target").toObject();

@@ -16,6 +16,8 @@ public:
     static constexpr double WalkStrideM = 1.80;
     static constexpr double RunStrideM = 3.50;
 
+    // Strides of the figure's own clips where it names them. Survives reset().
+    void useStridesOf(const MapGlobeVehicleAsset &asset);
     // Standing still, looking this way.
     void reset(double heading_deg);
     // Horizontal distance actually covered since the last call.
@@ -23,6 +25,8 @@ public:
 
     double headingDeg() const { return this->heading_deg; }
     double speedMps() const;
+    double eastMps() const { return this->east_mps; }
+    double northMps() const { return this->north_mps; }
     // Position in the step, 0 to 1; the right heel lands at 0.
     double phase() const { return this->step_phase; }
     // Share of the running clip in the gait, and of the jump in the whole.
@@ -34,6 +38,8 @@ public:
     std::vector<QMatrix4x4> skinMatrices(const MapGlobeVehicleAsset &asset) const;
 
 private:
+    double walk_stride_m = WalkStrideM;
+    double run_stride_m = RunStrideM;
     double heading_deg = 0.0;
     double east_mps = 0.0;
     double north_mps = 0.0;
