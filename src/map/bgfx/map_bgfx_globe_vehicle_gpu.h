@@ -37,6 +37,7 @@ private:
         bool blend = false;
         int wheel = -1;
         int entrance_part = -1;
+        int suspension = -1;
         bool steering = false;
         bool frontSuspension = false;
     };

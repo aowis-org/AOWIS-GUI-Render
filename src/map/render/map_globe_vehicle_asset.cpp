@@ -233,6 +233,58 @@ std::optional<MapGlobeVehicleWheelRig> mapGlobeVehicleWheelRig(const MapGlobeVeh
     return rig;
 }
 
+QMatrix4x4 MapGlobeSuspensionPart::transform(double wheel_up_m) const
+{
+    const float up = float(wheel_up_m);
+    return QMatrix4x4(1,0,0,0,
+                      0,1,0,0,
+                      up*this->shareGradient.x(), up*this->shareGradient.y(), 1+up*this->shareGradient.z(), up*this->share,
+                      0,0,0,1);
+}
+
+// Nodes "suspension_<FL|FR|RL|RR>_<part>" with everything below them. The
+// node's origin is the point that stays with the frame, its child
+// "..._follow" the point that moves like the wheel; without that child the
+// whole part does.
+static void readSuspensionParts(const MapGlobeVehicleAsset &asset, MapGlobeVehicleWheelRig &rig)
+{
+    const std::array<QString, 4> prefixes{QStringLiteral("suspension_FL_"), QStringLiteral("suspension_FR_"),
+        QStringLiteral("suspension_RL_"), QStringLiteral("suspension_RR_")};
+    const std::function<QVector3D(qsizetype)> origin = [&](qsizetype node) {
+        const QVector3D p = asset.nodes.at(node).transform.map(QVector3D{});
+        return QVector3D(p.x(), p.z(), p.y());
+    };
+    rig.nodeSuspension.fill(-1, asset.nodes.size());
+    for (qsizetype i = 0; i < asset.nodes.size(); ++i)
+    {
+        const MapGlobeVehicleNode &node = asset.nodes.at(i);
+        if (rig.nodeWheel.at(i) >= 0) continue;
+        if (node.parent >= 0 && rig.nodeSuspension.at(node.parent) >= 0)
+        {
+            rig.nodeSuspension[i] = rig.nodeSuspension.at(node.parent);
+            continue;
+        }
+        for (int wheel = 0; wheel < int(prefixes.size()); ++wheel)
+        {
+            if (!node.name.startsWith(prefixes[wheel])) continue;
+            MapGlobeSuspensionPart part;
+            part.wheel = wheel;
+            const QString follow = node.name + QStringLiteral("_follow");
+            for (qsizetype j = i + 1; j < asset.nodes.size(); ++j)
+            {
+                if (asset.nodes.at(j).parent != i || asset.nodes.at(j).name != follow) continue;
+                const QVector3D fixed = origin(i), direction = origin(j) - fixed;
+                if (direction.lengthSquared() < 1e-4f) break;
+                part.shareGradient = direction / direction.lengthSquared();
+                part.share = -QVector3D::dotProduct(part.shareGradient, fixed);
+                break;
+            }
+            rig.nodeSuspension[i] = int(rig.suspensionParts.size());
+            rig.suspensionParts.push_back(part);
+        }
+    }
+}
+
 std::optional<MapGlobeVehicleWheelRig> mapGlobeBuggyWheelRig(const MapGlobeVehicleAsset &asset)
 {
     const std::optional<MapGlobeVehicleBounds> bounds = mapGlobeVehicleBounds(asset);
@@ -253,6 +305,7 @@ std::optional<MapGlobeVehicleWheelRig> mapGlobeBuggyWheelRig(const MapGlobeVehic
             y-(bounds->minimum.y+bounds->maximum.y)*.5,(bounds->minimum.z+bounds->maximum.z)*.5-z};
     };
     rig->collisionShape.buggy = true;
+    readSuspensionParts(asset, *rig);
     if (desert)
     {
         // The tub between the axles is the main hull; compound boxes cover the

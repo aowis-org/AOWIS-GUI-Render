@@ -1,4 +1,5 @@
 #include "physics/physics_world.h"
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
@@ -34,6 +35,56 @@ static int drive(const VehicleCollisionShape &buggy)
     return EXIT_SUCCESS;
 }
 
+// The soft springs carry the buggy level at its nominal ride height, let it
+// lean visibly but safely in a curve, and dive when it brakes.
+static int suspension(const VehicleCollisionShape &buggy)
+{
+    constexpr double degrees = 57.295779513;
+    World world;
+    CHECK(world.addBox({0,-1,0},{900,1,900},false));
+    BodyState initial, body;
+    initial.center = {0,1.2,0};
+    const World::Body car = world.addDynamicVehicleBody(buggy,initial,900);
+    CHECK(car);
+    for (int i=0;i<480;++i) CHECK(world.advance(1.0/60));
+    VehicleWheelStates wheels;
+    CHECK(world.vehicleWheelStates(car,wheels) && world.bodyState(car,body));
+    for (std::size_t i=0;i<4;++i)
+    {
+        const WheelSuspensionGeometry travel = vehicleWheelSuspension(buggy.wheels[i].radius,true);
+        CHECK(std::abs(wheels[i].suspensionLength-travel.nominalLength) < .02);
+        CHECK(travel.nominalLength-travel.minLength > .15 && travel.maxLength-travel.nominalLength > .20);
+    }
+    CHECK(std::abs(body.axisZ.y)*degrees < .5);
+    CHECK(world.setVehicleDriveInput(car,{1,0,true}));
+    for (int i=0;i<3000 && std::hypot(body.linearVelocity.x,body.linearVelocity.z)<14.0;++i)
+        CHECK(world.advance(1.0/60) && world.bodyState(car,body));
+    // Right, then left at full lock.
+    for (const double turn : {1.0,-1.0})
+    {
+        double lean = 0;
+        CHECK(world.setVehicleDriveInput(car,{.6,turn,true}));
+        for (int i=0;i<150;++i)
+        {
+            CHECK(world.advance(1.0/60) && world.bodyState(car,body));
+            CHECK(body.axisY.y > .96);
+            if (i>60) lean = std::max(lean,turn*std::asin(body.axisX.y)*degrees);
+        }
+        CHECK(lean > 4.0 && lean < 12.0); // outwards
+    }
+    CHECK(world.setVehicleDriveInput(car,{1,0,true}));
+    for (int i=0;i<240;++i) CHECK(world.advance(1.0/60));
+    double dive = 0;
+    CHECK(world.setVehicleDriveInput(car,{-1,0,false}));
+    for (int i=0;i<45;++i)
+    {
+        CHECK(world.advance(1.0/60) && world.bodyState(car,body));
+        dive = std::max(dive,std::asin(body.axisZ.y)*degrees);
+    }
+    CHECK(dive > 2.0 && dive < 12.0); // nose down
+    return EXIT_SUCCESS;
+}
+
 int main()
 {
     VehicleCollisionShape buggy;
@@ -45,6 +96,7 @@ int main()
     buggy.characterBoxes = {{{0,.78,.32},{.64,.08,.54},0},
         {{0,-.45,-1.82},{.49,.12,.17},0}};
     CHECK(drive(buggy) == EXIT_SUCCESS);
+    CHECK(suspension(buggy) == EXIT_SUCCESS);
 
     VehicleCollisionShape desert;
     desert.buggy = true;
@@ -55,5 +107,6 @@ int main()
     desert.characterBoxes = {{{0,0.542,0.112},{.53,.04,.44},0},
         {{0,-0.258,-1.978},{.48,.18,.06},0}};
     CHECK(drive(desert) == EXIT_SUCCESS);
+    CHECK(suspension(desert) == EXIT_SUCCESS);
     return EXIT_SUCCESS;
 }

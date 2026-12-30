@@ -618,9 +618,20 @@ mass, braking and steering limits are provisional initial tuning values.
 Enter boards a stopped buggy from either side or safely dismounts it.
 Camera C switches between the left-seat driver eye and the shared chase
 camera, with the seated visual dummy omitted in FPS and seat fallback.
-Steering and suspension motion apply to the wheels and their shadows;
-the decorative springs and wishbone linkages are static in this
-first integration. As with other vehicles the host uses its configured
+Steering and suspension motion apply to the wheels and their shadows.
+The springs are soft (about 1 Hz, lightly damped, 17 cm up and 25 cm down
+from the ride height), so the body leans about 6 degrees in fast curves,
+dives when braking and sways once before it settles. `buggySpring()` derives
+each spring from the weight it carries, so every wheel rests exactly at its
+position in the model.
+
+A model can let its suspension move along: nodes named
+`suspension_<FL|FR|RL|RR>_<part>` follow their wheel with everything below
+them. The node's origin is the point that stays with the frame, a child
+`<name>_follow` marks the point that moves like the wheel, and points between
+move in proportion; without that child the whole part moves with the wheel.
+The desert buggy provides these parts. In the older buggy the arms and
+springs are part of the chassis mesh and stay still. As with other vehicles the host uses its configured
 movement keys; forward is throttle, backward brakes before selecting
 reverse, left/right steer and Shift allows a higher governed speed.
 Leaving a rolling buggy keeps its brakes applied until it stands.

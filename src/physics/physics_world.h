@@ -33,9 +33,9 @@ struct WheelSuspensionGeometry {
 };
 inline WheelSuspensionGeometry vehicleWheelSuspension(double radius, bool buggy = false) {
     if (buggy) {
-        const double minLength = .12 * radius;
-        const double maxLength = .72 * radius;
-        return {minLength, maxLength, maxLength - .30 * (maxLength - minLength)};
+        // Long travel, about 17 cm up and 25 cm down from the ride height. The
+        // springs carry the standing buggy exactly at that height.
+        return {.10 * radius, 1.20 * radius, .55 * radius};
     }
     const double minLength = 0.10 * radius;
     const double maxLength = 0.32 * radius;

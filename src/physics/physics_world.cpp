@@ -448,6 +448,33 @@ World::Body World::addDynamicBox(Vector halfExtent, const BodyState &initial, do
     return this->impl->addDynamicBody(shape.GetPtr(), initial, massKg);
 }
 
+// The buggies' mass centre: high enough above the ground that they lean in
+// curves, dive when braking and squat when pulling away.
+constexpr double BuggyMassCentreHeight = .74;
+constexpr double BuggyMassCentreZ = .08;
+
+static double buggyMassCentreY(const VehicleCollisionShape &shape) {
+    double ground = 0;
+    for (const WheelCollisionShape &wheel : shape.wheels)
+        ground += .25 * (wheel.center.y - wheel.radius);
+    return ground + BuggyMassCentreHeight;
+}
+
+// Soft desert racer springs. Each one carries its share of the standing buggy
+// at the nominal length, so front and rear sit level whatever the wheelbase;
+// the long way down to that length makes them soft (about 1 Hz). The light
+// damping lets the body sway once and settle.
+static JPH::SpringSettings buggySpring(const VehicleCollisionShape &shape, std::size_t wheel, double massKg, double gravity) {
+    constexpr double DampingRatio = .33;
+    const double front = shape.wheels[0].center.z, rear = shape.wheels[2].center.z;
+    const double frontShare = std::clamp((rear - BuggyMassCentreZ) / std::max(.1, rear - front), .2, .8);
+    const double carried = .5 * massKg * (wheel < 2 ? frontShare : 1.0 - frontShare);
+    const WheelSuspensionGeometry suspension = vehicleWheelSuspension(shape.wheels[wheel].radius, true);
+    const double stiffness = carried * gravity / (suspension.maxLength - suspension.nominalLength);
+    return JPH::SpringSettings(JPH::ESpringMode::StiffnessAndDamping, static_cast<float>(stiffness),
+        static_cast<float>(2.0 * DampingRatio * std::sqrt(stiffness * carried)));
+}
+
 World::Body World::addDynamicVehicleBody(const VehicleCollisionShape &shape, const BodyState &initial,
     double massKg, const VehicleWheelStates *previousWheels) {
     if (previousWheels)
@@ -500,9 +527,9 @@ World::Body World::addDynamicVehicleBody(const VehicleCollisionShape &shape, con
         solid = result.Get().GetPtr();
     }
     // Preserve the model/physics shape origin and lower the provisional COM.
-    const float lowerBy = static_cast<float>(shape.buggy ? 0.40 : std::min(0.2, 0.2 * shape.chassisHalfExtent.y));
+    const float lowerBy = static_cast<float>(shape.buggy ? -buggyMassCentreY(shape) : std::min(0.2, 0.2 * shape.chassisHalfExtent.y));
     const JPH::Vec3 comOffset = shape.buggy
-        ? JPH::Vec3(0,-lowerBy,.08f)-solid->GetCenterOfMass()
+        ? JPH::Vec3(0,-lowerBy,static_cast<float>(BuggyMassCentreZ))-solid->GetCenterOfMass()
         : JPH::Vec3(0,-lowerBy-static_cast<float>(shape.chassisCenter.y),0);
     const JPH::OffsetCenterOfMassShapeSettings offset(comOffset,solid.GetPtr());
     const JPH::ShapeSettings::ShapeResult hull = offset.Create();
@@ -592,7 +619,9 @@ World::Body World::addDynamicVehicleBody(const VehicleCollisionShape &shape, con
         wheel->mWidth = static_cast<float>(2.0 * part.halfWidth);
         wheel->mSuspensionMinLength = static_cast<float>(suspension.minLength);
         wheel->mSuspensionMaxLength = static_cast<float>(suspension.maxLength);
-        wheel->mSuspensionSpring = JPH::SpringSettings(JPH::ESpringMode::FrequencyAndDamping, shape.buggy ? 2.15f : 2.6f, 0.8f);
+        wheel->mSuspensionSpring = shape.buggy
+            ? buggySpring(shape, i, massKg, this->impl->system.GetGravity().Length())
+            : JPH::SpringSettings(JPH::ESpringMode::FrequencyAndDamping, 2.6f, 0.8f);
         settings.mWheels.push_back(wheel.GetPtr());
     }
 

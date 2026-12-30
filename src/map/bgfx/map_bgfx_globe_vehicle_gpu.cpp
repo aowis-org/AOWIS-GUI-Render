@@ -96,6 +96,8 @@ bool MapBgfxGlobeVehicleGpu::upload(const MapGlobeVehicleAsset &asset, bool arti
             if (this->wheel_rig)
             {
                 batch.wheel = this->wheel_rig->nodeWheel.at(i);
+                if (this->wheel_rig->collisionShape.buggy)
+                    batch.suspension = this->wheel_rig->nodeSuspension.at(i);
                 if (this->wheel_rig->collisionShape.motorcycle)
                 {
                     batch.steering = this->wheel_rig->nodeSteering.at(i);
@@ -136,6 +138,18 @@ unsigned MapBgfxGlobeVehicleGpu::draw(bgfx::ViewId view, bgfx::ProgramHandle pro
         const std::optional<MapGlobeWheelMotion> motion = mapGlobeWheelMotion(this->wheel_rig->collisionShape.wheels[0].radius,(*wheels)[0]);
         if (motion) frontSuspension.translate(0,0,float(motion->up_m));
     }
+    std::vector<QMatrix4x4> suspensionClip;
+    std::vector<QVector3D> suspensionLight;
+    if (buggy)
+        for (const MapGlobeSuspensionPart &part : this->wheel_rig->suspensionParts)
+        {
+            const std::size_t wheel = std::size_t(part.wheel);
+            const std::optional<MapGlobeWheelMotion> motion = mapGlobeWheelMotion(
+                this->wheel_rig->collisionShape.wheels[wheel].radius, (*wheels)[wheel], true);
+            const QMatrix4x4 local = part.transform(motion ? motion->up_m : 0.0);
+            suspensionClip.push_back(clipFromVehicle * local);
+            suspensionLight.push_back(local.inverted().mapVector(lightLocal));
+        }
     if (wheels && this->wheel_rig)
         for (std::size_t i = 0; i < this->wheel_rig->collisionShape.wheelCount(); ++i)
         {
@@ -183,11 +197,13 @@ unsigned MapBgfxGlobeVehicleGpu::draw(bgfx::ViewId view, bgfx::ProgramHandle pro
             bgfx::setVertexBuffer(0,batch.vertices);
             const bool articulatedEntrance = animateEntrance && batch.entrance_part >= 0;
             const bool articulatedWheel = wheels && this->wheel_rig && batch.wheel >= 0;
+            const bool articulatedSuspension = buggy && batch.suspension >= 0;
             const bool articulatedSteering = bike && batch.steering && !articulatedWheel;
             const QMatrix4x4 &steeringDelta = batch.frontSuspension ? frontSuspension : steering;
             const QMatrix4x4 clip = articulatedEntrance
                 ? entranceClip[std::size_t(batch.entrance_part)]
                 : articulatedWheel ? wheelClip[std::size_t(batch.wheel)]
+                : articulatedSuspension ? suspensionClip[std::size_t(batch.suspension)]
                 : articulatedSteering ? clipFromVehicle * steeringDelta : clipFromVehicle;
             bgfx::setUniform(viewProjection,clip.constData());
             if (bgfx::isValid(modelLight))
@@ -195,6 +211,7 @@ unsigned MapBgfxGlobeVehicleGpu::draw(bgfx::ViewId view, bgfx::ProgramHandle pro
                 const QVector3D direction = articulatedEntrance
                     ? entranceLight[std::size_t(batch.entrance_part)]
                     : articulatedWheel ? wheelLight[std::size_t(batch.wheel)]
+                    : articulatedSuspension ? suspensionLight[std::size_t(batch.suspension)]
                     : articulatedSteering ? steeringDelta.inverted().mapVector(lightLocal) : lightLocal;
                 const float light[4] = {direction.x(), direction.y(), direction.z(), mask ? 2.0f : 1.0f};
                 bgfx::setUniform(modelLight, light);

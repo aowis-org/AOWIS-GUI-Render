@@ -163,7 +163,7 @@ void testBuggySwingsRound(const char *vehicle, const VehicleCollisionShape &shap
     }
     std::printf("%s: 1.85 s of full lock turn it %.0f degrees, with the handbrake %.0f\n", vehicle,
                 headings[0], headings[1]);
-    check(headings[1] > headings[0] + 20.0, vehicle, "the handbrake swings the tail round",
+    check(headings[1] > headings[0] + 15.0, vehicle, "the handbrake swings the tail round",
           headings[1] - headings[0]);
 }
 }

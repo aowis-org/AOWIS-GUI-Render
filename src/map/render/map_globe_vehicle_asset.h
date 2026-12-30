@@ -3,6 +3,7 @@
 
 #include "map/render/map_globe_vehicle_collision.h"
 
+#include <vector>
 #include <array>
 
 #include <QImage>
@@ -42,6 +43,16 @@ struct MapGlobeVehicleAsset {
     QVector<MapGlobeVehicleMaterial> materials;
     QVector<QImage> images;
 };
+// Part of a visible suspension that follows one wheel, in the GPU's ENU
+// convention. A point p rises by (share + dot(shareGradient, p)) times the
+// travel of the wheel: nothing at the frame, all of it at the wheel. So arms
+// swing and springs compress with a single matrix per part.
+struct MapGlobeSuspensionPart {
+    int wheel = -1;
+    float share = 1;
+    QVector3D shareGradient;
+    QMatrix4x4 transform(double wheel_up_m) const;
+};
 // Full four-wheel rig, in physics order FL, FR, RL, RR. A missing or
 // ambiguous named wheel disables articulation for the whole asset.
 struct MapGlobeVehicleWheelRig {
@@ -53,6 +64,10 @@ struct MapGlobeVehicleWheelRig {
     QVector<bool> nodeFrontSuspension;
     QVector3D steeringPivot;
     QVector3D steeringAxis;
+    // Moving suspension of a buggy whose model provides it (see
+    // docs/host-integration.md); -1 for all other nodes.
+    QVector<int> nodeSuspension;
+    std::vector<MapGlobeSuspensionPart> suspensionParts;
 };
 std::optional<MapGlobeVehicleWheelRig> mapGlobeVehicleWheelRig(const MapGlobeVehicleAsset &asset);
 std::optional<MapGlobeVehicleWheelRig> mapGlobeBuggyWheelRig(const MapGlobeVehicleAsset &asset);
