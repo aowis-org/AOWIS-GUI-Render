@@ -706,7 +706,9 @@ private:
     {
         MapBgfxGlobeVehicleGpu gpu;
         MapGlobeVehicleAsset asset; // without images
-        MapGlobeVehicleBounds bounds; // roomy enough for every pose
+        MapGlobeVehicleBounds bounds; // roomy enough for every pose of somebody on his feet
+        MapGlobeVehicleBounds low_bounds; // and on the ground
+        QVector3D ground_normal; // smoothed, ECEF
         MapGlobeCharacterAnimator animator;
         MapGlobeCharacterCloth cloth;
         double cloth_seconds = 0.0; // since the clothes moved last
@@ -729,6 +731,7 @@ private:
         int id = 0;
         int arrivals = 0;
         double crouch = 0.0;
+        MapGlobePosture posture;
         PlayerFigure figure;
     };
     std::vector<std::unique_ptr<CompanionFigure>> companion_figures; // as companions()
@@ -738,7 +741,8 @@ private:
     bool preparePlayerFigure(PlayerFigure &figure, const QByteArray &glb, QString &error);
     bool loadPlayerFigure(PlayerFigure &figure);
     void showPlayerFigure(PlayerFigure &figure, const std::vector<QMatrix4x4> &matrices);
-    void movePlayerFigure(PlayerFigure &figure, const GeoWgs84Ellipsoid::EcefPositionD &feet, bool airborne, double seconds);
+    void movePlayerFigure(PlayerFigure &figure, const GeoWgs84Ellipsoid::EcefPositionD &feet, bool airborne, const QVector3D &ground_normal,
+                          double seconds);
     void settleSeatedFigure(PlayerFigure &figure, double seconds);
     void advancePlayerFigure(const MapGlobeWalking &walking, double seconds);
     // All figures on foot. Their clothes are the most work, so they move at the

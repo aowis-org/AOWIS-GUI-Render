@@ -162,11 +162,54 @@ void crouch(const MapGlobeVehicleAsset &asset, std::vector<QMatrix4x4> &world, f
     for (std::size_t i = 0; i < world.size(); ++i)
         world[i] = moved[i] * upright[i];
 }
+
+// Between two poses hands, knees and feet may get below the ground: lifts all.
+void keepAboveGround(const MapGlobeVehicleAsset &asset, std::vector<QMatrix4x4> &world)
+{
+    struct Part { const char *name; float height; };
+    constexpr std::array<Part, 10> parts{{{"toe_L", 0.0f}, {"toe_R", 0.0f}, {"foot_L", 0.05f}, {"foot_R", 0.05f}, {"calf_L", 0.045f},
+        {"calf_R", 0.045f}, {"hand_L", 0.035f}, {"hand_R", 0.035f}, {"forearm_L", 0.03f}, {"forearm_R", 0.03f}}};
+    float missing = 0.0f;
+    for (const Part &part : parts)
+    {
+        const int node = findJoint(asset, part.name);
+        if (node >= 0)
+            missing = std::max(missing, part.height - world[std::size_t(node)].map(QVector3D()).y());
+    }
+    if (missing <= 0.0f)
+        return;
+    QMatrix4x4 up;
+    up.translate(0.0f, missing, 0.0f);
+    for (QMatrix4x4 &m : world)
+        m = up * m;
+}
+
+// Somebody who keeps still on the ground looks around.
+void lookAround(const MapGlobeVehicleAsset &asset, std::vector<QMatrix4x4> &world, double clock_s, float share)
+{
+    const int head = findJoint(asset, "head");
+    if (head < 0)
+        return;
+    const QVector3D at = world[std::size_t(head)].map(QVector3D());
+    QMatrix4x4 turn;
+    turn.translate(at);
+    turn.rotate(share * float(14.0 * std::sin(0.55 * clock_s) + 7.0 * std::sin(1.27 * clock_s)), 0, 1, 0);
+    turn.rotate(share * float(3.0 * std::sin(0.8 * clock_s)), 1, 0, 0);
+    turn.translate(-at);
+    for (std::size_t i = std::size_t(head); i < world.size(); ++i)
+    {
+        int node = int(i);
+        while (node >= 0 && node != head)
+            node = asset.nodes.at(node).parent;
+        if (node == head)
+            world[i] = turn * world[i];
+    }
+}
 }
 
 void MapGlobeCharacterAnimator::face(double heading, double seconds)
 {
-    if (!std::isfinite(heading) || !std::isfinite(seconds) || seconds <= 0.0 || speedMps() > 0.25)
+    if (!std::isfinite(heading) || !std::isfinite(seconds) || seconds <= 0.0 || speedMps() > 0.25 || this->current_posture.low() > 0.5)
         return;
     this->heading_deg = std::remainder(this->heading_deg + std::remainder(heading - this->heading_deg, 360.0)
         * (1.0 - std::exp(-3.0 * seconds)), 360.0);
@@ -178,15 +221,20 @@ void MapGlobeCharacterAnimator::useStridesOf(const MapGlobeVehicleAsset &asset)
     const MapGlobeVehicleClip *const run = findClip(asset, QStringLiteral("run"));
     this->walk_stride_m = walk && walk->stride > 0.1f ? double(walk->stride) : WalkStrideM;
     this->run_stride_m = run && run->stride > 0.1f ? double(run->stride) : RunStrideM;
+    const MapGlobeVehicleClip *const crawl = findClip(asset, QStringLiteral("crawl"));
+    const MapGlobeVehicleClip *const prone = findClip(asset, QStringLiteral("prone"));
+    this->crawl_stride_m = crawl && crawl->stride > 0.1f ? double(crawl->stride) : CrawlStrideM;
+    this->prone_stride_m = prone && prone->stride > 0.1f ? double(prone->stride) : ProneStrideM;
 }
 
 void MapGlobeCharacterAnimator::reset(double heading)
 {
-    const double walk_stride = this->walk_stride_m;
-    const double run_stride = this->run_stride_m;
+    const std::array<double, 4> strides{this->walk_stride_m, this->run_stride_m, this->crawl_stride_m, this->prone_stride_m};
     *this = {};
-    this->walk_stride_m = walk_stride;
-    this->run_stride_m = run_stride;
+    this->walk_stride_m = strides[0];
+    this->run_stride_m = strides[1];
+    this->crawl_stride_m = strides[2];
+    this->prone_stride_m = strides[3];
     this->heading_deg = std::isfinite(heading) ? std::remainder(heading, 360.0) : 0.0;
 }
 
@@ -219,9 +267,11 @@ void MapGlobeCharacterAnimator::advance(double seconds, double east_m, double no
     {
         const double wanted = std::atan2(this->east_mps, this->north_mps) * 180.0 / std::numbers::pi;
         this->heading_deg = std::remainder(this->heading_deg + std::remainder(wanted - this->heading_deg, 360.0)
-            * (1.0 - std::exp(-10.0 * seconds)), 360.0);
+            * (1.0 - std::exp(-std::lerp(10.0, 3.0, this->current_posture.low()) * seconds)), 360.0);
     }
-    const double stride = std::lerp(this->walk_stride_m, this->run_stride_m, runShare()) * (1.0 - CrouchedStep * this->crouch_share);
+    const double stride = std::lerp(
+        std::lerp(this->walk_stride_m, this->run_stride_m, runShare()) * (1.0 - CrouchedStep * this->crouch_share),
+        std::lerp(this->crawl_stride_m, this->prone_stride_m, this->current_posture.flatness()), this->current_posture.low());
     // Barely any steps in the air.
     this->step_phase += speed * seconds / stride * (1.0 - 0.8 * this->air_share);
     this->step_phase -= std::floor(this->step_phase);
@@ -251,6 +301,18 @@ std::vector<QMatrix4x4> MapGlobeCharacterAnimator::skinMatrices(const MapGlobeVe
     }
     if (this->air_share > 0.001)
         blend(pose, sampleClip(asset, *air, this->clock_s / air->duration), this->air_share);
+    // On the ground the pose stays where it is when the movement stops.
+    const MapGlobeVehicleClip *const crawl = findClip(asset, QStringLiteral("crawl"));
+    const MapGlobeVehicleClip *const prone = findClip(asset, QStringLiteral("prone"));
+    const double down = this->current_posture.low(), flat = this->current_posture.flatness();
+    const bool crawling = crawl && prone && down > 0.001;
+    if (crawling)
+    {
+        Pose ground = sampleClip(asset, flat < 0.999 ? *crawl : *prone, this->step_phase);
+        if (flat > 0.001 && flat < 0.999)
+            blend(ground, sampleClip(asset, *prone, this->step_phase), flat);
+        blend(pose, ground, down);
+    }
 
     std::vector<QMatrix4x4> world(pose.size());
     for (std::size_t i = 0; i < pose.size(); ++i)
@@ -262,8 +324,15 @@ std::vector<QMatrix4x4> MapGlobeCharacterAnimator::skinMatrices(const MapGlobeVe
         const int parent = asset.nodes.at(qsizetype(i)).parent;
         world[i] = parent < 0 ? local : world[std::size_t(parent)] * local;
     }
-    if (this->crouch_share > 0.001)
-        crouch(asset, world, float(std::min(1.0, this->crouch_share)));
+    const double crouched = crawling ? this->crouch_share * (1.0 - down) : std::max(this->crouch_share, down);
+    if (crouched > 0.001)
+        crouch(asset, world, float(std::min(1.0, crouched)));
+    if (crawling)
+    {
+        if (down < 0.999 || (flat > 0.001 && flat < 0.999))
+            keepAboveGround(asset, world);
+        lookAround(asset, world, this->clock_s, float(down * (1.0 - moving)));
+    }
     std::vector<QMatrix4x4> result;
     result.reserve(asset.skin.nodes.size());
     for (std::size_t i = 0; i < asset.skin.nodes.size(); ++i)

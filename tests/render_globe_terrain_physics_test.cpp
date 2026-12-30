@@ -631,6 +631,20 @@ int main()
     CHECK(std::abs(std::hypot(after.x-before.x,after.y-before.y,after.z-before.z)-MapGlobeWalkingMotion::CrouchSpeedMps)<.1);
     rider.setCrouch(false);
     CHECK(walk(60,0,false) && rider.crouchShare()==0.0 && !physics.companions()[0].crouched);
+    for (const std::pair<MapGlobeStance,double> &low : {std::pair{MapGlobeStance::AllFours,MapGlobeWalkingMotion::AllFoursSpeedMps},
+                                                        std::pair{MapGlobeStance::Prone,MapGlobeWalkingMotion::ProneSpeedMps}})
+    {
+        rider.setStance(low.first);
+        CHECK(walk(120,0,false) && rider.takenStance()==low.first && rider.posture().low()==1.0);
+        CHECK(physics.companions()[0].stance==low.first && !physics.companions()[0].crouched);
+        const GeoWgs84Ellipsoid::EcefPositionD from = rider.feetPosition();
+        CHECK(walk(60,-1,false));
+        const GeoWgs84Ellipsoid::EcefPositionD to = rider.feetPosition();
+        CHECK(std::abs(std::hypot(to.x-from.x,to.y-from.y,to.z-from.z)-low.second)<.08);
+        CHECK(std::abs(physics.playerGroundNormal().length()-1.0f)<1e-3f);
+    }
+    rider.setStance(MapGlobeStance::Upright);
+    CHECK(walk(120,0,false) && rider.takenStance()==MapGlobeStance::Upright && rider.posture().low()==0.0);
     // Several: none stands in another one, and they come along together.
     while (physics.callCompanion()) continue;
     CHECK(physics.companions().size()==MapGlobeTerrainPhysics::MaximumCompanions);

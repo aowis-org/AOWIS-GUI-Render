@@ -1,6 +1,7 @@
 #ifndef MAP_GLOBE_CHARACTER_H
 #define MAP_GLOBE_CHARACTER_H
 
+#include "map/render/map_globe_posture.h"
 #include "map/render/map_globe_vehicle_asset.h"
 
 #include <cmath>
@@ -8,7 +9,8 @@
 
 // Turns the player's movement over the ground into a pose of the walking
 // figure: which way it faces and how its clips "idle", "walk", "run" and "air"
-// are blended. Independent of physics, input and the GPU.
+// are blended. "crawl" (hands and knees) and "prone" (flat on the ground) are
+// optional; without them the figure crouches. Independent of physics, input and the GPU.
 class MapGlobeCharacterAnimator
 {
 public:
@@ -16,6 +18,8 @@ public:
     // GUI's tools/character-models/build_explorer.py, or the feet slide.
     static constexpr double WalkStrideM = 1.80;
     static constexpr double RunStrideM = 3.50;
+    static constexpr double CrawlStrideM = 0.61;
+    static constexpr double ProneStrideM = 1.22;
 
     // Strides of the figure's own clips where it names them. Survives reset().
     void useStridesOf(const MapGlobeVehicleAsset &asset);
@@ -34,6 +38,8 @@ public:
     // with the joints of the shipped one can do it.
     void setCrouch(double share) { this->crouch_share = share; }
     double crouchShare() const { return this->crouch_share; }
+    void setPosture(const MapGlobePosture &now) { this->current_posture = now; }
+    const MapGlobePosture &posture() const { return this->current_posture; }
     // Turns on the spot while standing.
     void face(double heading_deg, double seconds);
     // Position in the step, 0 to 1; the right heel lands at 0.
@@ -49,6 +55,8 @@ public:
 private:
     double walk_stride_m = WalkStrideM;
     double run_stride_m = RunStrideM;
+    double crawl_stride_m = CrawlStrideM;
+    double prone_stride_m = ProneStrideM;
     double heading_deg = 0.0;
     double east_mps = 0.0;
     double north_mps = 0.0;
@@ -57,6 +65,7 @@ private:
     double air_seconds = 0.0;
     double air_share = 0.0;
     double crouch_share = 0.0;
+    MapGlobePosture current_posture;
 };
 
 #endif // MAP_GLOBE_CHARACTER_H

@@ -102,6 +102,8 @@ public:
         GeoWgs84Ellipsoid::EcefPositionD feet;
         bool airborne = false;
         bool crouched = false;
+        MapGlobeStance stance = MapGlobeStance::Upright;
+        QVector3D ground_normal; // ECEF
         // Counts the times he was placed anew instead of walking there.
         int arrivals = 0;
     };
@@ -114,6 +116,8 @@ public:
     const std::vector<Companion> &companions() const { return this->player_companions; }
     // The walking player jumps or falls, as of the last step.
     bool playerAirborne() const { return this->player_airborne; }
+    // Of the ground below him, a unit vector in ECEF; null before the first step.
+    QVector3D playerGroundNormal() const { return this->player_ground_normal; }
     void clearVehicleColliders();
     std::size_t vehicleColliderCount() const;
     void reset();
@@ -172,6 +176,7 @@ private:
     // Keep the published player position across a physics-frame rebase.
     bool walking_started = false;
     bool player_airborne = false;
+    QVector3D player_ground_normal;
     // Keep occupancy across a local physics-frame rebuild, not across
     // a walk-mode reset. IDs refer to the stable Render placements.
     std::uint64_t occupied_vehicle_id = 0;

@@ -980,6 +980,9 @@ bool World::characterState(Character character, CharacterState &result) const {
     case JPH::CharacterBase::EGroundState::NotSupported: result.ground = CharacterGroundState::NotSupported; break;
     case JPH::CharacterBase::EGroundState::InAir: result.ground = CharacterGroundState::InAir; break;
     }
+    const JPH::Vec3 normal = it->second.body->GetGroundNormal();
+    result.groundNormal = result.ground != CharacterGroundState::InAir && normal.GetY() > 0.1f
+        ? Vector{normal.GetX(), normal.GetY(), normal.GetZ()} : Vector{0, 1, 0};
     return true;
 }
 bool World::advance(double seconds) {

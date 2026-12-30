@@ -378,6 +378,7 @@ if(AOWIS_RENDER_BUILD_GLOBE_MODELS)
         src/map/render/map_globe_character_seat.cpp
         src/map/render/map_globe_character_limbs.h
         src/map/render/map_globe_companion.h
+        src/map/render/map_globe_posture.h
         src/map/render/map_globe_companion.cpp
         src/map/render/map_globe_walking_motion.h
         src/map/render/map_globe_walking_zoom.h

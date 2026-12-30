@@ -3,6 +3,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <functional>
 
 namespace
 {
@@ -93,6 +94,45 @@ int main()
     for (int i = 0; i < 240; ++i)
         animator.advance(1.0 / 120, 0.0, i % 2 ? 0.0 : 1.6 / 60, false);
     check(near(animator.speedMps(), 1.6, 0.12), "steady at uneven physics steps");
+    // Down on hands and knees, then flat, and back the same way.
+    MapGlobePosture posture;
+    const std::function<void(MapGlobeStance, double)> settle = [&posture](MapGlobeStance stance, double seconds) {
+        for (int i = 0; i < int(std::lround(seconds * 60)); ++i)
+            posture.advance(stance, 1.0 / 60);
+    };
+    settle(MapGlobeStance::Prone, 0.4);
+    check(posture.low() > 0.1 && posture.flatness() == 0.0, "onto the knees first");
+    settle(MapGlobeStance::Prone, 1.2);
+    check(posture.low() == 1.0 && posture.flatness() == 1.0, "flat");
+    settle(MapGlobeStance::Upright, 0.2);
+    check(posture.low() == 1.0 && posture.flatness() < 1.0, "off the belly first");
+    settle(MapGlobeStance::Upright, 1.5);
+    check(posture.low() == 0.0 && posture.flatness() == 0.0 && !posture.advance(MapGlobeStance::Upright, 1.0), "on his feet");
+    MapGlobeVehicleAsset crawler = asset;
+    for (const std::pair<const char *, float> &entry : {std::pair<const char *, float>{"crawl", 7.0f}, {"prone", 9.0f}})
+    {
+        MapGlobeVehicleClip clip = asset.clips[1];
+        clip.name = QString::fromLatin1(entry.first);
+        clip.stride = entry.second / 10.0f;
+        for (QVector4D &value : clip.channels[0].values)
+            value.setY(entry.second);
+        crawler.clips.push_back(clip);
+    }
+    MapGlobeCharacterAnimator low;
+    low.useStridesOf(crawler);
+    low.reset(0.0);
+    posture.settle(MapGlobeStance::AllFours);
+    low.setPosture(posture);
+    check(near(height(low, crawler), 7.0, 1e-4), "on all fours, also without moving");
+    walk(low, 1.0, 0.0, AllFoursSpeedMps);
+    const double knee = low.phase();
+    walk(low, 0.5, 0.0, AllFoursSpeedMps);
+    check(near(std::remainder(low.phase() - knee - 0.5 * AllFoursSpeedMps / 0.7, 1.0), 0.0, 0.01), "one crawled stride, one loop");
+    posture.settle(MapGlobeStance::Prone);
+    low.setPosture(posture);
+    check(near(height(low, crawler), 9.0, 1e-4), "prone");
+    // A figure without these clips crouches; here it has no legs to do so.
+    check(low.skinMatrices(asset).size() == 1, "clips on the ground are optional");
     // A figure with other clips brings its own strides.
     MapGlobeVehicleAsset taller = asset;
     taller.clips[1].stride = 2.4f;

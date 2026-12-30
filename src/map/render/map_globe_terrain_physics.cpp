@@ -747,6 +747,7 @@ bool MapGlobeTerrainPhysics::placeCompanion(std::size_t index, const MapGlobeSur
             own.place = Companion::Place::OnFoot;
             own.feet = ecef;
             own.crouched = false;
+            own.stance = MapGlobeStance::Upright;
             ++own.arrivals;
             return true;
         }
@@ -769,6 +770,38 @@ void MapGlobeTerrainPhysics::steerCompanions(const MapGlobeSurfacePreparation &s
         steerCompanion(i, surface, walking, seconds);
 }
 
+#ifdef AOWIS_RENDER_HAS_PHYSICS
+namespace
+{
+// What somebody can do where he is: down at once, up again only where there is
+// room, as far as there is.
+struct FittingStance
+{
+    MapGlobeStance stance;
+    bool crouched;
+};
+
+FittingStance fitStance(aowis::physics::World &world, aowis::physics::World::Character body, MapGlobeStance wanted,
+                        bool crouch, MapGlobeStance current)
+{
+    if (wanted != MapGlobeStance::Upright)
+        return {world.setCharacterHeight(body, wanted == MapGlobeStance::Prone ? MapGlobeWalking::ProneHeightM
+                                                                              : MapGlobeWalking::AllFoursHeightM) ? wanted : current, false};
+    if (!crouch && world.setCharacterHeight(body, MapGlobeWalking::StandingHeightM))
+        return {wanted, false};
+    if (current == MapGlobeStance::Upright || world.setCharacterHeight(body, MapGlobeWalking::CrouchingHeightM))
+    {
+        if (crouch)
+            world.setCharacterHeight(body, MapGlobeWalking::CrouchingHeightM);
+        return {wanted, true};
+    }
+    if (current == MapGlobeStance::Prone && world.setCharacterHeight(body, MapGlobeWalking::AllFoursHeightM))
+        return {MapGlobeStance::AllFours, false};
+    return {current, false};
+}
+}
+#endif
+
 void MapGlobeTerrainPhysics::steerCompanion(std::size_t index, const MapGlobeSurfacePreparation &surface,
                                             const MapGlobeWalking &walking, double seconds)
 {
@@ -783,6 +816,7 @@ void MapGlobeTerrainPhysics::steerCompanion(std::size_t index, const MapGlobeSur
         removeCompanionBody(own.id);
         own.place = Companion::Place::Riding;
         own.crouched = own.airborne = false;
+        own.stance = MapGlobeStance::Upright;
         own_mind.distance_m = 1.6;
         return;
     }
@@ -810,7 +844,7 @@ void MapGlobeTerrainPhysics::steerCompanion(std::size_t index, const MapGlobeSur
     const Vector player = this->impl->frame.toLocal({at.x, at.y, at.z});
     MapGlobeCompanion::Senses senses{{player.x, player.z, player.y}, {state.feet.x, state.feet.z, state.feet.y},
                                      walking.crouchShare() > 0.5,
-                                     state.ground == aowis::physics::CharacterGroundState::InAir, int(index), {}};
+                                     state.ground == aowis::physics::CharacterGroundState::InAir, int(index), {}, walking.takenStance()};
     for (const std::pair<const int, aowis::physics::World::Character> &other : this->impl->companions)
     {
         aowis::physics::CharacterState beside;
@@ -827,9 +861,10 @@ void MapGlobeTerrainPhysics::steerCompanion(std::size_t index, const MapGlobeSur
         return;
     }
     // Stays down where there is no room to stand up.
-    own.crouched = !this->impl->world.setCharacterHeight(body,
-        decision.crouch ? MapGlobeWalking::CrouchingHeightM : MapGlobeWalking::StandingHeightM) || decision.crouch;
-    if (decision.jump && !own.crouched)
+    const FittingStance fitting = fitStance(this->impl->world, body, decision.stance, decision.crouch, own.stance);
+    own.crouched = fitting.crouched;
+    own.stance = fitting.stance;
+    if (decision.jump && !own.crouched && own.stance == MapGlobeStance::Upright)
         this->impl->world.requestCharacterJump(body);
     this->impl->world.setCharacterVelocity(body, {decision.x_mps, 0.0, decision.y_mps});
 #else
@@ -854,6 +889,8 @@ void MapGlobeTerrainPhysics::followCompanions()
         const aowis::physics::Vector ecef = this->impl->frame.toEcef(state.shownFeet);
         own.feet = {ecef.x, ecef.y, ecef.z};
         own.airborne = state.ground == aowis::physics::CharacterGroundState::InAir;
+        const aowis::physics::Vector normal = this->impl->frame.toEcefDirection(state.groundNormal);
+        own.ground_normal = QVector3D(float(normal.x), float(normal.y), float(normal.z));
     }
 #endif
 }
@@ -1010,10 +1047,11 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advancePlayer(
         velocity.y = 0.0;
     }
     // Down at once, up again only where there is room.
-    const bool crouched = !this->impl->world.setCharacterHeight(this->impl->character,
-        walking.crouchHeld() ? MapGlobeWalking::CrouchingHeightM : MapGlobeWalking::StandingHeightM) || walking.crouchHeld();
-    const bool crouching = walking.advanceCrouch(crouched, seconds);
-    if (walking.takeJumpRequest() && !crouched)
+    const FittingStance fitting = fitStance(this->impl->world, this->impl->character, walking.stance(), walking.crouchHeld(),
+                                            walking.takenStance());
+    bool crouching = walking.advanceCrouch(fitting.crouched, seconds);
+    crouching = walking.advancePosture(fitting.stance, seconds) || crouching;
+    if (walking.takeJumpRequest() && !fitting.crouched && fitting.stance == MapGlobeStance::Upright)
         this->impl->world.requestCharacterJump(this->impl->character);
     if (!this->impl->world.setCharacterVelocity(this->impl->character, velocity) ||
         !this->impl->world.advance(seconds))
@@ -1032,6 +1070,8 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advancePlayer(
     // the simulation at every other frame rate.
     const Vector ecef = this->impl->frame.toEcef(state.shownFeet);
     this->player_airborne = state.ground == aowis::physics::CharacterGroundState::InAir;
+    const Vector normal = this->impl->frame.toEcefDirection(state.groundNormal);
+    this->player_ground_normal = QVector3D(float(normal.x), float(normal.y), float(normal.z));
     bool moved = walking.setFeetPosition({ecef.x, ecef.y, ecef.z}) || crouching;
     if (walking.followCamera())
     {

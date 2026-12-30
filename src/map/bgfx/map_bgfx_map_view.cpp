@@ -1020,7 +1020,7 @@ void MapBgfxMapView::PlayerFigure::clear()
 }
 
 void MapBgfxMapView::movePlayerFigure(PlayerFigure &figure, const GeoWgs84Ellipsoid::EcefPositionD &feet,
-                                       bool airborne, double seconds)
+                                       bool airborne, const QVector3D &ground_normal, double seconds)
 {
     double longitude = 0.0;
     double latitude = 0.0;
@@ -1032,6 +1032,10 @@ void MapBgfxMapView::movePlayerFigure(PlayerFigure &figure, const GeoWgs84Ellips
     figure.animator.advance(seconds, QVector3D::dotProduct(moved, frame.east),
                             QVector3D::dotProduct(moved, frame.north), airborne);
     figure.airborne = airborne;
+    if (figure.ground_normal.isNull())
+        figure.ground_normal = frame.up;
+    const QVector3D below = ground_normal.isNull() ? frame.up : ground_normal;
+    figure.ground_normal = (figure.ground_normal + (below - figure.ground_normal) * float(1.0 - std::exp(-seconds / 0.18))).normalized();
     // Steps and bumps are no jumps: the clothes only feel the smooth part.
     const double up = std::clamp(double(QVector3D::dotProduct(moved, frame.up)) / seconds, -12.0, 12.0);
     figure.up_mps += (up - figure.up_mps) * (1.0 - std::exp(-seconds / 0.06));
@@ -1053,6 +1057,7 @@ void MapBgfxMapView::advancePlayerFigure(const MapGlobeWalking &walking, double 
     PlayerFigure &figure = this->player_figure;
     figure.visible = walking.playerFigureVisible();
     figure.animator.setCrouch(walking.crouchShare());
+    figure.animator.setPosture(walking.posture());
     if (!walking.followCamera())
     {
         figure.feet.reset();
@@ -1067,12 +1072,15 @@ void MapBgfxMapView::advancePlayerFigure(const MapGlobeWalking &walking, double 
     {
         figure.animator.reset(walking.headingDeg());
         figure.animator.setCrouch(walking.crouchShare());
+        figure.animator.setPosture(walking.posture());
+        figure.ground_normal = {};
         figure.feet = walking.feetPosition();
         figure.cloth.restart();
         figure.cloth_seconds = figure.up_mps = 0.0;
     }
     else if (seconds > 0.0)
-        movePlayerFigure(figure, walking.feetPosition(), this->terrain_physics.playerAirborne(), seconds);
+        movePlayerFigure(figure, walking.feetPosition(), this->terrain_physics.playerAirborne(),
+                         this->terrain_physics.playerGroundNormal(), seconds);
     // He also breathes and looks around while standing.
     if (figure.visible)
         requestRedraw();
@@ -1125,6 +1133,8 @@ void MapBgfxMapView::advanceCompanionFigure(CompanionFigure &own, const MapGlobe
     {
         own.arrivals = companion.arrivals;
         own.crouch = companion.crouched ? 1.0 : 0.0;
+        own.posture.settle(companion.stance);
+        figure.ground_normal = {};
         figure.animator.reset(facing);
         figure.animator.startLater(1.37 * companion.id);
         figure.feet = companion.feet;
@@ -1136,10 +1146,13 @@ void MapBgfxMapView::advanceCompanionFigure(CompanionFigure &own, const MapGlobe
         const double step = seconds / 0.28;
         own.crouch = companion.crouched ? std::min(1.0, own.crouch + step)
                                                      : std::max(0.0, own.crouch - step);
-        movePlayerFigure(figure, companion.feet, companion.airborne, seconds);
+        own.posture.advance(companion.stance, seconds);
+        figure.animator.setPosture(own.posture);
+        movePlayerFigure(figure, companion.feet, companion.airborne, companion.ground_normal, seconds);
         figure.animator.face(facing, seconds);
     }
     figure.animator.setCrouch(own.crouch);
+    figure.animator.setPosture(own.posture);
     requestRedraw();
 }
 
@@ -1169,6 +1182,10 @@ bool MapBgfxMapView::preparePlayerFigure(PlayerFigure &figure, const QByteArray 
     figure.bounds.maximum.x += 0.3;
     figure.bounds.minimum.z -= 0.7;
     figure.bounds.maximum.z += 0.7;
+    // Lying down he is as long as he is tall, with arms ahead, on any slope.
+    figure.low_bounds = figure.bounds;
+    figure.low_bounds.minimum = {std::min(figure.bounds.minimum.x, -0.95), -0.9, -1.6};
+    figure.low_bounds.maximum = {std::max(figure.bounds.maximum.x, 0.95), figure.bounds.maximum.y, 1.6};
     figure.asset.images.clear();
     figure.ready = true;
     return true;
@@ -1184,6 +1201,7 @@ bool MapBgfxMapView::loadPlayerFigure(PlayerFigure &figure)
             figure.upload_attempted = true;
             figure.asset = this->player_figure.asset;
             figure.bounds = this->player_figure.bounds;
+            figure.low_bounds = this->player_figure.low_bounds;
             figure.animator.useStridesOf(figure.asset);
             figure.cloth.build(figure.asset);
             figure.ready = figure.gpu.uploadLike(this->player_figure.gpu);
@@ -1315,9 +1333,11 @@ void MapBgfxMapView::appendFiguresOnFoot(std::vector<MapBgfxGlobeVehicleDrawPose
     {
         PlayerFigure &figure = *step.figure;
         figure.cloth.sit(false);
+        figure.cloth.lie(figure.animator.posture().low());
         step.matrices = figure.animator.skinMatrices(figure.asset);
         figure.cloth.advance(figure.cloth_seconds, step.matrices, figure.animator.headingDeg(), figure.animator.eastMps(),
-                             figure.animator.northMps(), figure.up_mps, figure.airborne, figure.animator.crouchShare());
+                             figure.animator.northMps(), figure.up_mps, figure.airborne,
+                             std::max(figure.animator.crouchShare(), figure.animator.posture().low()));
         figure.cloth_seconds = 0.0;
     };
 #ifndef Q_OS_WASM
@@ -1349,9 +1369,22 @@ void MapBgfxMapView::appendPlayerFigure(PlayerFigure &figure, const std::vector<
     basis.setColumn(1, QVector4D(frame.north, 0.0f));
     basis.setColumn(2, QVector4D(frame.up, 0.0f));
     basis.rotate(-float(figure.animator.headingDeg()), 0.0f, 0.0f, 1.0f);
+    const double low = figure.animator.posture().low();
+    if (low > 0.0 && !figure.ground_normal.isNull())
+    {
+        // Whoever crawls lies along the slope, up to what the player can climb.
+        const float slope = qRadiansToDegrees(std::acos(std::clamp(QVector3D::dotProduct(frame.up, figure.ground_normal), -1.0f, 1.0f)));
+        const QVector3D axis = QVector3D::crossProduct(frame.up, figure.ground_normal);
+        if (slope > 0.05f && axis.lengthSquared() > 1.0e-10f)
+        {
+            QMatrix4x4 tilt;
+            tilt.rotate(std::min(slope, 45.0f) * float(low), axis.normalized());
+            basis = tilt * basis;
+        }
+    }
     const QVector3D enu = mapBgfxHillshadeLightEnu();
     const QVector3D light = frame.east * enu.x() + frame.north * enu.y() + frame.up * enu.z();
-    poses.push_back({*figure.feet, basis, light, frame.up, nullptr, {}, &figure.gpu, &figure.bounds});
+    poses.push_back({*figure.feet, basis, light, frame.up, nullptr, {}, &figure.gpu, low > 0.0 ? &figure.low_bounds : &figure.bounds});
 }
 
 bool MapBgfxMapView::cachedTerrainElevationAtCoordinate(const CoordinateWGS84 &coordinate,

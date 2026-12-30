@@ -350,6 +350,23 @@ int main()
     level_ground.toggleDrivingCamera();
     check(!level_ground.outsideView() && level_ground.cockpitCamera(), "inside view chosen in a vehicle");
 
+    // On the ground: lower eyes, slower still, a little faster in a hurry.
+    MapGlobeWalking crawling(8.0, 50.0, 400.0, 0.0);
+    const GeoWgs84Ellipsoid::EcefPositionD standing_eye = crawling.eyePose().eye;
+    crawling.setStance(MapGlobeStance::Prone);
+    check(crawling.stance() == MapGlobeStance::Prone && crawling.posture().low() == 0.0, "stance wanted");
+    for (int i = 0; i < 120; ++i)
+        crawling.advancePosture(MapGlobeStance::AllFours, 1.0 / 60);
+    check(near(separation(standing_eye, crawling.eyePose().eye), MapGlobeWalking::AllFoursEyeDropM, 1e-6), "eyes on all fours");
+    check(near(crawling.stride(0.0, 1.0, 1.0, false)->north_m, MapGlobeWalkingMotion::AllFoursSpeedMps, 1e-9)
+          && near(crawling.stride(0.0, 1.0, 1.0, true)->north_m, MapGlobeWalkingMotion::AllFoursHurryMps, 1e-9), "pace on all fours");
+    for (int i = 0; i < 120; ++i)
+        crawling.advancePosture(MapGlobeStance::Prone, 1.0 / 60);
+    check(crawling.takenStance() == MapGlobeStance::Prone
+          && near(separation(standing_eye, crawling.eyePose().eye), MapGlobeWalking::ProneEyeDropM, 1e-6), "eyes near the ground");
+    check(near(crawling.stride(0.0, 1.0, 0.5, false)->north_m, 0.5 * MapGlobeWalkingMotion::ProneSpeedMps, 1e-9), "pace when prone");
+    crawling.setDrivingCamera(standing_eye, 0.0, 0.0);
+    check(crawling.stance() == MapGlobeStance::Upright && crawling.posture().low() == 0.0, "sits upright in a vehicle");
     // Crouching: lower eyes, slow pace, no running; ends when driving.
     MapGlobeWalking crouching(8.0, 50.0, 400.0, 0.0);
     crouching.setCrouch(true);

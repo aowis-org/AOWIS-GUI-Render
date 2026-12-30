@@ -29,6 +29,9 @@ public:
     // Sitting down gathers a skirt around the legs, and there is no ground at
     // the origin; the pose then is one of mapGlobeSeatedPose(). Restarts.
     void sit(bool seated);
+    // On hands and knees or flat on the ground the same garment is worn, but
+    // above the ground: from 0 as it hangs when standing to 1 gathered.
+    void lie(double share);
     // The next pose is a new beginning, not a movement.
     void restart();
     // Skin matrices of the pose to be shown, in the model's (GLB) axes, and

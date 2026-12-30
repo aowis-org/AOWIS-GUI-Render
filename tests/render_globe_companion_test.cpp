@@ -21,6 +21,7 @@ struct Scene
     MapGlobeCompanion::Point player, self{-2.5, 0.0, 0.0};
     MapGlobeCompanion::Decision last;
     bool crouched = false;
+    MapGlobeStance stance = MapGlobeStance::Upright;
     int jumps = 0;
     // A wall may stop the companion.
     std::function<bool(double, double)> blocked = [](double, double) { return false; };
@@ -32,7 +33,7 @@ struct Scene
         {
             this->player.x += x_mps * step;
             this->player.y += y_mps * step;
-            this->last = this->mind.advance({this->player, this->self, this->crouched, false, 0, {}}, step);
+            this->last = this->mind.advance({this->player, this->self, this->crouched, false, 0, {}, this->stance}, step);
             this->jumps += this->last.jump ? 1 : 0;
             const double x = this->self.x + this->last.x_mps * step, y = this->self.y + this->last.y_mps * step;
             if (this->blocked(x, y))
@@ -77,6 +78,14 @@ int main()
         check(s.last.crouch, "a moment later, not at the same time");
         s.run(0.3, 0.0, 0.0);
         check(!s.last.crouch, "stands up with the player");
+        s.stance = MapGlobeStance::Prone;
+        s.run(1.0, 0.0, 0.0);
+        check(s.last.stance == MapGlobeStance::Prone, "lies down with the player");
+        s.run(12.0, ProneSpeedMps, 0.0);
+        check(s.apart() < 5.0 && std::hypot(s.last.x_mps, s.last.y_mps) <= MapGlobeCompanion::FastestProneMps + 1e-9, "crawls along", s.apart());
+        s.stance = MapGlobeStance::Upright;
+        s.run(1.0, 0.0, 0.0);
+        check(s.last.stance == MapGlobeStance::Upright, "gets up again");
     }
     {
         // Round a wall along the player's track instead of straight into it.

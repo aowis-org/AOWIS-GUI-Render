@@ -300,10 +300,18 @@ from 1.80 to 1.25 m, the eyes come down, the pace drops to 1.3 m/s, and the play
 stands up again as soon as there is room. No clip is needed; the animator bends the
 legs of the others (joints `pelvis`, `neck`, `thigh`, `calf`, `foot`).
 
+`MapGlobeWalking::setStance()` puts the player on hands and knees or flat on the ground
+until another stance is set (`map_globe_posture.h`): the capsule shrinks to 0.90 and
+0.72 m, the pace drops to 0.9 and 0.7 m/s (1.4 and 1.1 when running). Without room
+overhead he gets up only as far as there is (`takenStance()`). The figure plays its clips
+`crawl` and `prone`, driven by the distance covered like the others and with `strideM` of
+their own, and lies along the slope; a skirt is gathered around the legs
+(`MapGlobeCharacterCloth::lie()`). A figure without these clips crouches instead.
+
 The key 0 calls a companion, up to twelve, and 9 sends the last one away. They look
 like the player and share his images on the graphics card. `MapGlobeCompanion` walks
 along the player's track at the player's pace, stops about two metres away, keeps
-apart from the others, steps aside, crouches with him, jumps where he is stuck and
+apart from the others, steps aside, crouches and crawls with him, jumps where he is stuck and
 turns up behind the player if he lost touch. In the SHERP and the buggies the first
 one takes the passenger seat (`mapGlobePassengerSeat()`); the others, and all of them
 with the motorbike, run along, stay behind and are back after getting off. Without

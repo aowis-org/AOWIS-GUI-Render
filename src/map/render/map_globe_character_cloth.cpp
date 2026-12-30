@@ -166,7 +166,11 @@ struct MapGlobeCharacterCloth::Impl
     std::unique_ptr<Cloth> seated_cloth; // made when first needed
     std::function<std::unique_ptr<Cloth>()> sew_seated;
     bool seated = false;
+    double lying = 0.0;
+    bool standing_begin = true, gathered_begin = true; // not moved along until now
     Cloth *worn() const { return this->seated && this->seated_cloth ? this->seated_cloth.get() : this->cloth.get(); }
+    bool sewSeated();
+    bool advanceGarments(double seconds, std::span<const Cloth::Transform> joints, Cloth::Motion motion);
     std::vector<quint32> target; // index into shown
     std::vector<quint32> triangles;
     std::vector<quint32> together; // first vertex at the same place, for smooth seams
@@ -311,17 +315,53 @@ void MapGlobeCharacterCloth::sit(bool seated)
         return;
     own.seated = seated;
     own.begin = true;
-    if (!seated || own.seated_cloth || !own.sew_seated)
-        return;
+    if (seated)
+        own.sewSeated();
+}
+
+bool MapGlobeCharacterCloth::Impl::sewSeated()
+{
+    if (this->seated_cloth || !this->sew_seated)
+        return this->seated_cloth != nullptr;
     try
     {
-        own.seated_cloth = own.sew_seated();
+        this->seated_cloth = this->sew_seated();
     }
     catch (const std::exception &problem)
     {
         qWarning() << "Clothes stay as they hang when standing:" << problem.what();
-        own.sew_seated = nullptr;
+        this->sew_seated = nullptr;
     }
+    return this->seated_cloth != nullptr;
+}
+
+void MapGlobeCharacterCloth::lie(double share)
+{
+    Impl &own = *this->impl;
+    own.lying = own.cloth && share > 0.0 && own.sewSeated() ? std::clamp(share, 0.0, 1.0) : 0.0;
+}
+
+bool MapGlobeCharacterCloth::Impl::advanceGarments(double seconds, std::span<const Cloth::Transform> joints, Cloth::Motion motion)
+{
+    if (this->seated)
+        return worn()->advance(seconds, joints, motion);
+    const bool begin_now = motion.restart;
+    bool moved = true;
+    if (this->lying < 1.0)
+    {
+        motion.restart = begin_now || this->standing_begin;
+        moved = this->cloth->advance(seconds, joints, motion);
+    }
+    this->standing_begin = !(this->lying < 1.0);
+    if (this->lying > 0.0)
+    {
+        motion.restart = begin_now || this->gathered_begin;
+        // The ground pushes it far from the legs.
+        motion.crouch = 1.0;
+        moved = this->seated_cloth->advance(seconds, joints, motion) && moved;
+    }
+    this->gathered_begin = !(this->lying > 0.0);
+    return moved;
 }
 
 void MapGlobeCharacterCloth::restart()
@@ -331,7 +371,18 @@ void MapGlobeCharacterCloth::restart()
 
 void MapGlobeCharacterCloth::Impl::showCloth(const Heading &heading)
 {
-    worn()->positions(this->places);
+    if (this->seated || this->lying <= 0.0)
+        worn()->positions(this->places);
+    else
+        this->seated_cloth->positions(this->places);
+    if (!this->seated && this->lying > 0.0 && this->lying < 1.0)
+    {
+        std::vector<Cloth::Point> hanging;
+        this->cloth->positions(hanging);
+        for (std::size_t i = 0; i < this->places.size(); ++i)
+            for (std::size_t k = 0; k < 3; ++k)
+                this->places[i][k] = std::lerp(hanging[i][k], this->places[i][k], float(this->lying));
+    }
     for (std::size_t i = 0; i < this->places.size(); ++i)
         this->shown[this->target[i]] = {heading.back(this->places[i]), QVector3D()};
     for (std::size_t i = 0; i + 2 < this->triangles.size(); i += 3)
@@ -439,7 +490,7 @@ void MapGlobeCharacterCloth::advance(double seconds, std::span<const QMatrix4x4>
     motion.grounded = !airborne && !own.seated;
     motion.crouch = std::clamp(crouch_share, 0.0, 1.0);
     motion.restart = own.begin;
-    if ((own.cloth && !own.worn()->advance(seconds, joints, motion)) || (own.hair && !own.hair->advance(seconds, joints, motion)))
+    if ((own.cloth && !own.advanceGarments(seconds, joints, motion)) || (own.hair && !own.hair->advance(seconds, joints, motion)))
         return;
     own.begin = false;
     own.shown.resize(own.target.size() + own.strands.size());
@@ -451,6 +502,7 @@ void MapGlobeCharacterCloth::advance(double seconds, std::span<const QMatrix4x4>
 #else
 void MapGlobeCharacterCloth::build(const MapGlobeVehicleAsset &) {}
 void MapGlobeCharacterCloth::sit(bool) {}
+void MapGlobeCharacterCloth::lie(double) {}
 void MapGlobeCharacterCloth::restart() {}
 void MapGlobeCharacterCloth::advance(double, std::span<const QMatrix4x4>, double, double, double, double, bool, double) {}
 #endif

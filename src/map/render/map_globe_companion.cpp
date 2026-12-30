@@ -21,6 +21,7 @@ MapGlobeCompanion::Decision MapGlobeCompanion::advance(const Senses &senses, dou
 {
     Decision decision;
     decision.crouch = this->crouched;
+    decision.stance = this->stance;
     if (!std::isfinite(seconds) || seconds <= 0.0)
         return decision;
     const Point &player = senses.player;
@@ -31,6 +32,7 @@ MapGlobeCompanion::Decision MapGlobeCompanion::advance(const Senses &senses, dou
         this->last_player = player;
         this->last_self = self;
         this->crouched = senses.player_crouched;
+        this->stance = senses.player_stance;
     }
     const double settle = 1.0 - std::exp(-seconds / 0.15);
     this->player_x_mps += ((player.x - this->last_player.x) / seconds - this->player_x_mps) * settle;
@@ -42,13 +44,16 @@ MapGlobeCompanion::Decision MapGlobeCompanion::advance(const Senses &senses, dou
     decision.lost = distance > LostM || std::abs(player.height - self.height) > LostM;
 
     // Notices a moment later, as people do.
-    this->crouch_delay_s = senses.player_crouched == this->crouched ? 0.0 : this->crouch_delay_s + seconds;
+    this->crouch_delay_s = senses.player_crouched == this->crouched && senses.player_stance == this->stance ? 0.0 : this->crouch_delay_s + seconds;
     if (this->crouch_delay_s > ReactionS)
     {
         this->crouched = senses.player_crouched;
+        this->stance = senses.player_stance;
         this->crouch_delay_s = 0.0;
     }
     decision.crouch = this->crouched;
+    decision.stance = this->stance;
+    const bool low = this->stance != MapGlobeStance::Upright;
 
     if (this->track.empty() || apart(this->track.back(), player) >= TrackStepM)
         this->track.push_back(player);
@@ -59,7 +64,8 @@ MapGlobeCompanion::Decision MapGlobeCompanion::advance(const Senses &senses, dou
            && (apart(self, this->track.front()) < 1.2 || apart(self, this->track[1]) <= apart(self, this->track.front())))
         this->track.pop_front();
 
-    const double extra = 0.3 * std::max(0, senses.rank);
+    // Who lies on the ground is long.
+    const double extra = 0.3 * std::max(0, senses.rank) + (low ? 0.7 : 0.0);
     const double rest = RestM + extra;
     this->following = this->following ? distance > rest : distance > FollowM + extra;
     this->aside = !this->following && (this->aside ? distance < PersonalM + 0.5 : distance < PersonalM);
@@ -71,8 +77,9 @@ MapGlobeCompanion::Decision MapGlobeCompanion::advance(const Senses &senses, dou
         const Point &goal = this->track.size() > 2 ? this->track.front() : player;
         x = goal.x - self.x;
         y = goal.y - self.y;
-        wanted = std::clamp(player_mps + 1.3 * (distance - rest - 0.4), 0.9,
-                            this->crouched ? FastestCrouchedMps : FastestMps);
+        wanted = std::clamp(player_mps + 1.3 * (distance - rest - 0.4), low ? 0.5 : 0.9,
+                            this->stance == MapGlobeStance::Prone ? FastestProneMps : low ? FastestAllFoursMps
+                                : this->crouched ? FastestCrouchedMps : FastestMps);
     }
     else if (this->aside)
     {
@@ -87,7 +94,7 @@ MapGlobeCompanion::Decision MapGlobeCompanion::advance(const Senses &senses, dou
             x = -side * this->player_y_mps;
             y = side * this->player_x_mps;
         }
-        wanted = this->crouched ? 1.0 : 1.8;
+        wanted = low ? 0.7 : this->crouched ? 1.0 : 1.8;
     }
     const double length = std::hypot(x, y);
     double want_x = length > 1.0e-6 ? wanted * x / length : 0.0;
@@ -132,7 +139,7 @@ MapGlobeCompanion::Decision MapGlobeCompanion::advance(const Senses &senses, dou
     const bool hindered = this->following && walked < 0.3 * std::hypot(this->x_mps, this->y_mps);
     this->hindered_s = hindered ? this->hindered_s + seconds : std::max(0.0, this->hindered_s - 2.0 * seconds);
     this->until_jump_s = std::max(0.0, this->until_jump_s - seconds);
-    if (this->hindered_s > 0.5 && this->until_jump_s <= 0.0 && !senses.self_airborne && !this->crouched)
+    if (this->hindered_s > 0.5 && this->until_jump_s <= 0.0 && !senses.self_airborne && !this->crouched && !low)
     {
         decision.jump = true;
         this->until_jump_s = 1.2;

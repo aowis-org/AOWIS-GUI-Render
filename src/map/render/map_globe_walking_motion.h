@@ -15,6 +15,11 @@ namespace MapGlobeWalkingMotion
 inline constexpr double WalkSpeedMps = 2.2;
 inline constexpr double RunSpeedMps = 7.0;
 inline constexpr double CrouchSpeedMps = 1.3;
+// On hands and knees and flat on the ground; the second one in a hurry.
+inline constexpr double AllFoursSpeedMps = 0.9;
+inline constexpr double AllFoursHurryMps = 1.4;
+inline constexpr double ProneSpeedMps = 0.7;
+inline constexpr double ProneHurryMps = 1.1;
 inline constexpr double ReferenceDistanceM = 30.0;
 
 struct Offset

@@ -2,6 +2,7 @@
 #define MAP_GLOBE_WALKING_H
 
 #include "map/render/map_globe_picking.h"
+#include "map/render/map_globe_posture.h"
 #include "map/render/map_globe_walking_motion.h"
 
 // Distinguish a build without physics from an enabled simulation waiting
@@ -154,7 +155,21 @@ public:
     bool crouchHeld() const { return this->crouch_held && !this->driving_vehicle && !this->boarding_pose; }
     double crouchShare() const { return this->crouch_share; }
     bool advanceCrouch(bool down, double seconds);
-    // Offset walked with these keys, slower while crouching.
+    // Chosen by the player on foot, not held. Whoever has no room to get up stays
+    // down: the physics hands the stance that fits to advancePosture().
+    static constexpr double AllFoursHeightM = 0.90;
+    static constexpr double ProneHeightM = 0.72;
+    static constexpr double AllFoursEyeDropM = 0.95;
+    static constexpr double ProneEyeDropM = 1.27;
+    void setStance(MapGlobeStance stance) { this->wanted_stance = stance; }
+    MapGlobeStance stance() const
+    {
+        return this->driving_vehicle || this->boarding_pose ? MapGlobeStance::Upright : this->wanted_stance;
+    }
+    MapGlobeStance takenStance() const { return this->taken_stance; }
+    const MapGlobePosture &posture() const { return this->current_posture; }
+    bool advancePosture(MapGlobeStance taken, double seconds);
+    // Offset walked with these keys, slower while crouching or crawling.
     std::optional<MapGlobeWalkingMotion::Offset> stride(double right, double forward, double seconds, bool running) const;
 
     // What is drawn: from the eyes, from behind, or the boarding animation.
@@ -164,6 +179,9 @@ public:
 
 private:
     MapGlobeEyePose lookPose(double elevation_deg) const;
+    // How far the eyes are below those of somebody standing.
+    double eyeDropM() const;
+    double pivotHeightM() const;
     double longitude_deg;
     double latitude_deg;
     double ground_height_m;
@@ -177,6 +195,9 @@ private:
     bool handbrake_pulled = false;
     bool crouch_held = false;
     double crouch_share = 0.0;
+    MapGlobeStance wanted_stance = MapGlobeStance::Upright;
+    MapGlobeStance taken_stance = MapGlobeStance::Upright;
+    MapGlobePosture current_posture;
     std::optional<MapGlobeEyePose> boarding_pose;
     bool driving_vehicle = false;
     bool cockpit_camera = false;

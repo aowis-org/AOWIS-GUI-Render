@@ -44,7 +44,34 @@ std::optional<MapGlobeWalkingMotion::Offset> MapGlobeWalking::stride(double righ
         result->east_m *= pace;
         result->north_m *= pace;
     }
+    if (result && this->current_posture.low() > 0.0)
+    {
+        const double upright = std::hypot(result->east_m, result->north_m) / seconds;
+        const double full = std::min(1.0, std::hypot(right, forward));
+        const double crawling = full * std::lerp(running ? AllFoursHurryMps : AllFoursSpeedMps,
+                                                 running ? ProneHurryMps : ProneSpeedMps, this->current_posture.flatness());
+        const double pace = std::lerp(upright, crawling, this->current_posture.low()) / upright;
+        result->east_m *= pace;
+        result->north_m *= pace;
+    }
     return result;
+}
+
+bool MapGlobeWalking::advancePosture(MapGlobeStance taken, double seconds)
+{
+    this->taken_stance = taken;
+    return this->current_posture.advance(taken, seconds);
+}
+
+double MapGlobeWalking::eyeDropM() const
+{
+    return std::lerp(CrouchEyeDropM * this->crouch_share,
+                     std::lerp(AllFoursEyeDropM, ProneEyeDropM, this->current_posture.flatness()), this->current_posture.low());
+}
+
+double MapGlobeWalking::pivotHeightM() const
+{
+    return FollowPivotHeightM - 0.8 * eyeDropM();
 }
 
 bool MapGlobeWalking::advanceCrouch(bool down, double seconds)
@@ -251,6 +278,8 @@ bool MapGlobeWalking::setDrivingCamera(const GeoWgs84Ellipsoid::EcefPositionD &e
     this->elevation_deg = elevation;
     this->driving_vehicle = true;
     this->crouch_share = 0.0;
+    this->wanted_stance = this->taken_stance = MapGlobeStance::Upright;
+    this->current_posture = {};
     this->boarding_pose.reset();
     return changed;
 }
@@ -273,7 +302,7 @@ double MapGlobeWalking::followDistanceM() const
         const double rise = std::sin(qDegreesToRadians(std::clamp(this->elevation_deg - FollowTiltDeg,
                                                                   -MaxElevationDeg, MaxElevationDeg)));
         if (rise > 0.0)
-            distance = std::min(distance, (FollowPivotHeightM - FollowMinimumHeightM) / rise);
+            distance = std::min(distance, (pivotHeightM() - FollowMinimumHeightM) / rise);
     }
     return distance;
 }
@@ -281,8 +310,7 @@ double MapGlobeWalking::followDistanceM() const
 GeoWgs84Ellipsoid::EcefPositionD MapGlobeWalking::followPivot() const
 {
     return GeoWgs84Ellipsoid::geodeticToEcefD(this->longitude_deg, this->latitude_deg,
-                                            this->ground_height_m + FollowPivotHeightM
-                                                - 0.8 * CrouchEyeDropM * this->crouch_share);
+                                            this->ground_height_m + pivotHeightM());
 }
 
 QVector3D MapGlobeWalking::followDirection() const
@@ -361,8 +389,7 @@ MapGlobeEyePose MapGlobeWalking::lookPose(double elevation_deg) const
 
     MapGlobeEyePose pose;
     pose.eye = GeoWgs84Ellipsoid::geodeticToEcefD(this->longitude_deg, this->latitude_deg,
-                                                this->ground_height_m + EyeHeightM
-                                                - CrouchEyeDropM * this->crouch_share);
+                                                this->ground_height_m + EyeHeightM - eyeDropM());
     pose.orientation = QQuaternion::fromAxes(right.normalized(), up, -forward.normalized()).normalized();
     // MapModel's nominal vertical FoV is 45 degrees; widen it to 70 degrees.
     pose.magnification = std::tan(qDegreesToRadians(22.5)) / std::tan(qDegreesToRadians(35.0));

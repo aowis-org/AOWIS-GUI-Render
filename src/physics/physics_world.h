@@ -90,6 +90,8 @@ struct CharacterState {
     // Actual displacement per simulated second, including vertical movement.
     Vector velocity;
     CharacterGroundState ground = CharacterGroundState::InAir;
+    // Of what it stands on, straight up in the air.
+    Vector groundNormal{0, 1, 0};
 };
 
 class World final {
