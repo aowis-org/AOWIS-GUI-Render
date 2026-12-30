@@ -83,6 +83,10 @@ struct VehicleDriveState {
 enum class CharacterGroundState { OnGround, OnSteepGround, NotSupported, InAir };
 struct CharacterState {
     Vector feet;
+    // Between the last two steps, as far as the time given to advance() has got:
+    // moves evenly at any frame rate, up to one step (1/60 s) behind feet. For
+    // drawing the figure and the camera; feet is what the simulation has.
+    Vector shownFeet;
     // Actual displacement per simulated second, including vertical movement.
     Vector velocity;
     CharacterGroundState ground = CharacterGroundState::InAir;

@@ -121,7 +121,8 @@ The host owns pointer capture, configurable movement keys, frame timing
 and mode exit. On Escape, focus loss or view switch it must release input
 and clear the explicit eye pose, restoring ordinary map navigation. Do
 not persist walking state as engineering-model data. Walking physics
-uses the retained DEM surface and a fixed 60 Hz simulation. Spawned
+uses the retained DEM surface and a fixed 60 Hz simulation; people and the
+camera are shown between its last two steps, so they move evenly at any frame rate. Spawned
 SHERP vehicles use a solid dynamic chassis with a Jolt vehicle
 constraint and four independent cylindrical wheel casts, sized from
 the loaded GLB's transformed, indexed geometry. Gravity, terrain contact and

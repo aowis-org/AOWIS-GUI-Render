@@ -851,7 +851,7 @@ void MapGlobeTerrainPhysics::followCompanions()
         aowis::physics::CharacterState state;
         if (body == this->impl->companions.end() || !this->impl->world.characterState(body->second, state))
             continue;
-        const aowis::physics::Vector ecef = this->impl->frame.toEcef(state.feet);
+        const aowis::physics::Vector ecef = this->impl->frame.toEcef(state.shownFeet);
         own.feet = {ecef.x, ecef.y, ecef.z};
         own.airborne = state.ground == aowis::physics::CharacterGroundState::InAir;
     }
@@ -1028,7 +1028,9 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advancePlayer(
         parkVehicles();
         return waiting();
     }
-    const Vector ecef = this->impl->frame.toEcef(state.feet);
+    // Not the last step itself: figure and camera would jerk along in steps of
+    // the simulation at every other frame rate.
+    const Vector ecef = this->impl->frame.toEcef(state.shownFeet);
     this->player_airborne = state.ground == aowis::physics::CharacterGroundState::InAir;
     bool moved = walking.setFeetPosition({ecef.x, ecef.y, ecef.z}) || crouching;
     if (walking.followCamera())

@@ -302,6 +302,7 @@ struct World::Impl {
     }
     struct CharacterRecord {
         JPH::Ref<JPH::CharacterVirtual> body;
+        Vector previousFeet; // before the last step
         Vector desiredVelocity;
         Vector actualVelocity;
         double radius = 0;
@@ -343,6 +344,7 @@ struct World::Impl {
         record.body->SetLinearVelocity(record.body->CancelVelocityTowardsSteepSlopes(horizontal)
                                            + baseVelocity + gravity * seconds);
         const JPH::RVec3 previous = record.body->GetPosition();
+        record.previousFeet = {previous.GetX(), previous.GetY(), previous.GetZ()};
         const JPH::CharacterVirtual::ExtendedUpdateSettings settings;
         record.body->ExtendedUpdate(seconds, gravity, settings,
                                         JPH::BroadPhaseLayerFilter(),
@@ -907,6 +909,7 @@ JPH::RefConst<JPH::Shape> uprightCapsule(double radius_m, double height_m) {
     return shape.HasError() ? JPH::RefConst<JPH::Shape>() : JPH::RefConst<JPH::Shape>(shape.Get().GetPtr());
 }
 constexpr std::size_t MaximumCharacters = 16;
+constexpr double StepSeconds = 1.0 / 60.0;
 }
 World::Character World::addCharacter(Vector feet, double radius_m, double height_m) {
     if (this->impl->characters.size() >= MaximumCharacters || !valid(feet) ||
@@ -924,6 +927,7 @@ World::Character World::addCharacter(Vector feet, double radius_m, double height
     Impl::CharacterRecord &record = this->impl->characters[handle];
     record.body = new JPH::CharacterVirtual(&settings, JPH::RVec3(feet.x, feet.y, feet.z),
                                             JPH::Quat::sIdentity(), &this->impl->system);
+    record.previousFeet = feet;
     record.radius = radius_m;
     record.height = height_m;
     this->impl->refreshCharacterContacts(record);
@@ -965,6 +969,10 @@ bool World::characterState(Character character, CharacterState &result) const {
     if (it == this->impl->characters.end()) return false;
     const JPH::RVec3 p = it->second.body->GetPosition();
     result.feet = {p.GetX(), p.GetY(), p.GetZ()};
+    const Vector &before = it->second.previousFeet;
+    const double share = std::clamp(this->impl->accumulator / StepSeconds, 0.0, 1.0);
+    result.shownFeet = {std::lerp(before.x, result.feet.x, share), std::lerp(before.y, result.feet.y, share),
+                        std::lerp(before.z, result.feet.z, share)};
     result.velocity = it->second.actualVelocity;
     switch (it->second.body->GetGroundState()) {
     case JPH::CharacterBase::EGroundState::OnGround: result.ground = CharacterGroundState::OnGround; break;
@@ -976,7 +984,7 @@ bool World::characterState(Character character, CharacterState &result) const {
 }
 bool World::advance(double seconds) {
     if (!std::isfinite(seconds) || seconds < 0) return false;
-    constexpr double step = 1.0 / 60.0;
+    constexpr double step = StepSeconds;
     this->impl->accumulator = std::min(this->impl->accumulator + seconds, 8 * step);
     for (int i = 0; i < 8 && this->impl->accumulator + 1e-12 >= step; ++i) {
         this->impl->accumulator = std::max(0.0, this->impl->accumulator - step);

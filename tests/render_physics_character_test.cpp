@@ -195,5 +195,23 @@ int main() {
     advanceSteps(vehicleWorld,100);
     require(state(vehicleWorld,clear).feet.x < 0, "Removed wheel still obstructed the capsule");
 
+    // Shown evenly at frame rates that do not match the simulation's.
+    World evenWorld;
+    require(evenWorld.addBox({0,-0.5,0},{200,0.5,200},false) != 0, "Even walk ground failed");
+    const World::Character runner = evenWorld.addCharacter({0,0,0});
+    require(runner != 0 && evenWorld.setCharacterVelocity(runner,{7,0,0}), "Even walk setup failed");
+    for (double rate : {144.0, 100.0, 45.0}) {
+        for (int i = 0; i < 30; ++i) require(evenWorld.advance(1.0 / rate), "Even walk step failed");
+        CharacterState before = state(evenWorld,runner);
+        for (int i = 0; i < 60; ++i) {
+            require(evenWorld.advance(1.0 / rate), "Even walk step failed");
+            const CharacterState now = state(evenWorld,runner);
+            require(std::abs(now.shownFeet.x - before.shownFeet.x - 7.0 / rate) < 0.002, "Shown runner moves unevenly");
+            require(now.feet.x - now.shownFeet.x > -1e-6 && now.feet.x - now.shownFeet.x < 7.0 / 60.0 + 1e-3,
+                    "Shown runner is not between the last two steps");
+            before = now;
+        }
+    }
+
     return EXIT_SUCCESS;
 }
