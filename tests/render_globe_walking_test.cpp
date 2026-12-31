@@ -272,7 +272,18 @@ int main()
         followed.resolveFollowDistance(100.0, 0.016);
     check(near(followed.followDistanceM(), MapGlobeWalking::FollowDistanceM, 1e-9), "camera returns fully");
     followed.zoomChaseCamera(100.0);
-    check(followed.followDistanceM() > MapGlobeWalking::FollowShoulderFromM && followed.followDistanceM() < 0.9, "nearest zoom");
+    check(near(followed.followDistanceM(), 0.5, 1e-9), "nearest zoom");
+    {
+        // Close it is to the right of the player, not in the figure.
+        const MapGlobeEyePose close = followed.eyePose();
+        const GeoWgs84Ellipsoid::EcefPositionD middle = followed.followPivot(0.0);
+        const QVector3D away(float(close.eye.x - middle.x), float(close.eye.y - middle.y), float(close.eye.z - middle.z));
+        const double aside = double(QVector3D::dotProduct(away, close.orientation.rotatedVector(QVector3D(1, 0, 0))));
+        check(near(aside, MapGlobeWalking::FollowAsideM, 1e-3) && away.length() > 0.6f && away.length() < 0.7f, "beside the player");
+        followed.setFollowAsideShare(0.0);
+        check(near(separation(followed.followPivot(), middle), 0.0, 1e-9), "not into a wall beside him");
+        followed.setFollowAsideShare(1.0);
+    }
     check(followed.playerFigureVisible(), "still seen from there");
     followed.zoomChaseCamera(-100.0);
     check(near(followed.followRequestedDistanceM(), 60.0, 1e-9), "farthest zoom");

@@ -211,8 +211,25 @@ void MapGlobeCharacterAnimator::face(double heading, double seconds)
 {
     if (!std::isfinite(heading) || !std::isfinite(seconds) || seconds <= 0.0 || speedMps() > 0.25 || this->current_posture.low() > 0.5)
         return;
-    this->heading_deg = std::remainder(this->heading_deg + std::remainder(heading - this->heading_deg, 360.0)
-        * (1.0 - std::exp(-3.0 * seconds)), 360.0);
+    const double off = std::abs(std::remainder(heading - this->heading_deg, 360.0));
+    this->facing = off > (this->facing ? 1.5 : 18.0);
+    if (this->facing)
+        turn(heading, 115.0, 320.0, seconds);
+}
+
+void MapGlobeCharacterAnimator::turn(double wanted_deg, double most_dps, double dps2, double seconds)
+{
+    double off = std::remainder(wanted_deg - this->heading_deg, 360.0);
+    // Right behind: on in the direction already begun.
+    if (std::abs(off) > 150.0 && std::abs(this->turn_dps) > 10.0 && off * this->turn_dps < 0.0)
+        off += off < 0.0 ? 360.0 : -360.0;
+    const double rate = std::copysign(std::min({most_dps, std::sqrt(1.4 * dps2 * std::abs(off)), 9.0 * std::abs(off)}), off);
+    this->turn_dps += std::clamp(rate - this->turn_dps, -dps2 * seconds, dps2 * seconds);
+    double by = this->turn_dps * seconds;
+    if (by * off > 0.0 && std::abs(by) > std::abs(off))
+        by = off;
+    this->heading_deg = std::remainder(this->heading_deg + by, 360.0);
+    this->turned = true;
 }
 
 void MapGlobeCharacterAnimator::useStridesOf(const MapGlobeVehicleAsset &asset)
@@ -243,6 +260,11 @@ double MapGlobeCharacterAnimator::speedMps() const
     return std::hypot(this->east_mps, this->north_mps);
 }
 
+double MapGlobeCharacterAnimator::steppingMps() const
+{
+    return speedMps() > 0.25 ? 0.0 : 0.45 * std::min(1.0, std::abs(this->turn_dps) / 100.0);
+}
+
 double MapGlobeCharacterAnimator::runShare() const
 {
     using namespace MapGlobeWalkingMotion;
@@ -263,17 +285,20 @@ void MapGlobeCharacterAnimator::advance(double seconds, double east_m, double no
     this->east_mps += (east - this->east_mps) * settle;
     this->north_mps += (north - this->north_mps) * settle;
     const double speed = speedMps();
+    if (!this->turned)
+        this->turn_dps = 0.0;
+    this->turned = false;
     if (speed > 0.25)
     {
         const double wanted = std::atan2(this->east_mps, this->north_mps) * 180.0 / std::numbers::pi;
-        this->heading_deg = std::remainder(this->heading_deg + std::remainder(wanted - this->heading_deg, 360.0)
-            * (1.0 - std::exp(-std::lerp(10.0, 3.0, this->current_posture.low()) * seconds)), 360.0);
+        const double upright = std::lerp(210.0, 330.0, runShare());
+        turn(wanted, std::lerp(upright, 90.0, this->current_posture.low()), std::lerp(1100.0, 400.0, this->current_posture.low()), seconds);
     }
     const double stride = std::lerp(
         std::lerp(this->walk_stride_m, this->run_stride_m, runShare()) * (1.0 - CrouchedStep * this->crouch_share),
         std::lerp(this->crawl_stride_m, this->prone_stride_m, this->current_posture.flatness()), this->current_posture.low());
     // Barely any steps in the air.
-    this->step_phase += speed * seconds / stride * (1.0 - 0.8 * this->air_share);
+    this->step_phase += std::max(speed, steppingMps()) * seconds / stride * (1.0 - 0.8 * this->air_share);
     this->step_phase -= std::floor(this->step_phase);
     this->clock_s = std::fmod(this->clock_s + seconds, 3600.0);
     // Small bumps lift the feet for a moment without being a jump.
@@ -291,7 +316,7 @@ std::vector<QMatrix4x4> MapGlobeCharacterAnimator::skinMatrices(const MapGlobeVe
     if (!idle || !walk || !run || !air || asset.skin.nodes.empty() || !(idle->duration > 0.0f) || !(air->duration > 0.0f))
         return {};
     Pose pose = sampleClip(asset, *idle, this->clock_s / idle->duration);
-    const double moving = std::clamp(speedMps() / 0.8, 0.0, 1.0);
+    const double moving = std::clamp(std::max(speedMps(), steppingMps()) / 0.8, 0.0, 1.0);
     if (moving > 0.001)
     {
         Pose gait = sampleClip(asset, *walk, this->step_phase);

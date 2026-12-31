@@ -311,6 +311,7 @@ struct World::Impl {
         bool contactsDirty = false;
     };
     std::map<Character, CharacterRecord> characters;
+    JPH::CharacterVsCharacterCollisionSimple betweenCharacters;
     void dirtyCharacterContacts() {
         for (std::pair<const Character, CharacterRecord> &entry : this->characters) entry.second.contactsDirty = true;
     }
@@ -327,6 +328,9 @@ struct World::Impl {
         record.contactsDirty = false;
     }
     void advanceCharacter(CharacterRecord &record, float seconds) {
+        // Who does not want to move is not pushed either; whoever walks into him stops.
+        const bool wants = std::hypot(record.desiredVelocity.x, record.desiredVelocity.z) > 1e-3;
+        record.body->SetCharacterVsCharacterCollision(wants ? &this->betweenCharacters : nullptr);
         // Streaming terrain may have replaced the body that supported us.
         if (record.contactsDirty) refreshCharacterContacts(record);
         record.body->UpdateGroundVelocity();
@@ -357,6 +361,7 @@ struct World::Impl {
     }
     Body addDynamicBody(const JPH::Shape *shape, const BodyState &initial, double massKg);
     ~Impl() {
+        this->betweenCharacters.mCharacters.clear();
         this->characters.clear();
         while (!this->vehicles.empty()) detachVehicle(this->vehicles.begin()->first);
         JPH::BodyInterface &interface = this->system.GetBodyInterface();
@@ -930,11 +935,19 @@ World::Character World::addCharacter(Vector feet, double radius_m, double height
     record.previousFeet = feet;
     record.radius = radius_m;
     record.height = height_m;
+    record.body->SetCharacterVsCharacterCollision(&this->impl->betweenCharacters);
+    this->impl->betweenCharacters.Add(record.body);
     this->impl->refreshCharacterContacts(record);
     return handle;
 }
 bool World::removeCharacter(Character character) {
-    return this->impl->characters.erase(character) == 1;
+    const std::map<Character, Impl::CharacterRecord>::iterator it = this->impl->characters.find(character);
+    if (it == this->impl->characters.end()) return false;
+    this->impl->betweenCharacters.Remove(it->second.body);
+    this->impl->characters.erase(it);
+    // Others must not remember touching him.
+    this->impl->dirtyCharacterContacts();
+    return true;
 }
 bool World::setCharacterVelocity(Character character, Vector horizontal_mps) {
     const std::map<Character, Impl::CharacterRecord>::iterator it = this->impl->characters.find(character);

@@ -40,7 +40,7 @@ public:
     double crouchShare() const { return this->crouch_share; }
     void setPosture(const MapGlobePosture &now) { this->current_posture = now; }
     const MapGlobePosture &posture() const { return this->current_posture; }
-    // Turns on the spot while standing.
+    // Turns on the spot while standing, once it is worth it.
     void face(double heading_deg, double seconds);
     // Position in the step, 0 to 1; the right heel lands at 0.
     double phase() const { return this->step_phase; }
@@ -57,7 +57,14 @@ private:
     double run_stride_m = RunStrideM;
     double crawl_stride_m = CrawlStrideM;
     double prone_stride_m = ProneStrideM;
+    // Speeds up and slows down, as whoever turns has to.
+    void turn(double wanted_deg, double most_dps, double dps2, double seconds);
+    // Turning on the spot takes small steps.
+    double steppingMps() const;
     double heading_deg = 0.0;
+    double turn_dps = 0.0;
+    bool turned = false; // since the last advance()
+    bool facing = false;
     double east_mps = 0.0;
     double north_mps = 0.0;
     double step_phase = 0.0;

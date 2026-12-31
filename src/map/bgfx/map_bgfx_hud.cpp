@@ -869,6 +869,7 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
         const double width = std::ceil(std::max({title_size.width(), detail_size.width(),
             cards_visible ? card_count * card_width + (card_count - 1.0) * gap : 0.0}) + 2.0 * FramePaddingPx);
         const double header_height = std::ceil(title_size.height() + detail_size.height() + 2.0 * FramePaddingPx + 3.0);
+        const double footer_height = cards_visible && this->anything_placed ? buttonHeight(cache) + gap : 0.0;
         // People below: upright pictures, all of them in two rows at most.
         const double heading_height = title_size.height() + 4.0;
         const int people_count = int(this->people.size());
@@ -877,7 +878,7 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
         if (cards_visible && people_count > 0)
         {
             const double inner = width - 2.0 * FramePaddingPx;
-            const double room = viewport_height - 2.0 * MarginPx - header_height - card_height - heading_height - 3.0 * gap;
+            const double room = viewport_height - 2.0 * MarginPx - header_height - card_height - heading_height - footer_height - 3.0 * gap;
             for (int rows = 1; rows <= 2; ++rows)
             {
                 const int per_row = (people_count + rows - 1) / rows;
@@ -895,7 +896,7 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
         }
         const double person_height = std::floor(person_width * 4.0 / 3.0) + card_label_height + 6.0;
         const double height = header_height + (cards_visible ? card_height + gap : 0.0)
-            + (people_rows > 0 ? heading_height + people_rows * (person_height + gap) : 0.0);
+            + (people_rows > 0 ? heading_height + people_rows * (person_height + gap) : 0.0) + footer_height;
         const MapBgfxHudRect panel{std::floor((viewport_width - width) * 0.5), MarginPx, width, height};
         canvas->fillRoundedRect(panel, PanelRadiusPx, palette.panel);
         canvas->strokeRoundedRect(panel, PanelRadiusPx, 1.0, palette.border);
@@ -922,6 +923,14 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
                 const MapBgfxHudRect card{x0 + column * (card_width + gap), y, card_width, card_height};
                 const Target target{Element::VehicleSpawn, -1, static_cast<int>(kinds[i])};
                 menuCard(canvas, cache, card, card_label_height, keys[i], *images[i], labels[i], target, palette);
+            }
+            if (footer_height > 0.0)
+            {
+                const QString remove = tr("Remove all vehicles and people");
+                const double button_width = std::min(width - 2.0 * FramePaddingPx, buttonWidth(cache, remove) + 16.0);
+                drawButton(canvas, cache, MapBgfxHudRect{std::floor(panel.x + 0.5 * (width - button_width)),
+                               panel.y + height - footer_height, button_width, footer_height - gap},
+                           remove, Target{Element::RemovePlaced, -1, 0}, true, false, palette);
             }
             if (people_rows > 0)
             {
@@ -2496,6 +2505,7 @@ bool MapBgfxHud::hitBoxLive(const HitBox &box) const
             return this->walking_active && this->person_menu_open;
         case Element::VehicleSpawn:
         case Element::PersonSpawn:
+        case Element::RemovePlaced:
             return this->walking_active && this->vehicle_menu_open && !this->driving_active && !this->boarding_stage;
         case Element::LegendComboItem:
         case Element::LegendComboScroll:
@@ -2584,6 +2594,7 @@ bool MapBgfxHud::isClickable(Element element)
         case Element::EnterWalkingMode:
         case Element::VehicleSpawn:
         case Element::PersonSpawn:
+        case Element::RemovePlaced:
         case Element::PersonChoice:
         case Element::Fullscreen:
         case Element::ZoomIn:
@@ -2622,6 +2633,8 @@ MapBgfxHud::Action MapBgfxHud::actionFor(Element element)
             return Action::SpawnVehicle;
         case Element::PersonSpawn:
             return Action::SpawnPerson;
+        case Element::RemovePlaced:
+            return Action::RemovePlaced;
         case Element::PersonChoice:
             return Action::ChoosePerson;
         case Element::Fullscreen:

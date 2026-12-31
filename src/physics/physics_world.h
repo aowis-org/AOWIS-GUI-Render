@@ -135,7 +135,7 @@ public:
     // Fraction of a swept sphere's path before the first solid obstacle.
     // One means clear; zero means blocked or invalid input.
     double cameraCastFraction(Vector start, Vector end, double radius, Body ignored = 0) const;
-    // Virtual walking characters, at most 16; they pass through each other.
+    // Virtual walking characters, at most 16. They are solid to each other.
     // Feet are the bottom of the upright capsule (not its center or the camera);
     // height is total height. Returns 0 on invalid dimensions or position.
     Character addCharacter(Vector feet, double radius_m = 0.35, double height_m = 1.8);

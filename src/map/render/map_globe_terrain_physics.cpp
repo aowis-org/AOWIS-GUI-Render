@@ -1283,6 +1283,10 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advancePlayer(
         // Keep terrain and vehicles out of the line from the player's back
         // to the camera; the player's own capsule is not part of the query.
         constexpr double radius = 0.18;
+        const GeoWgs84Ellipsoid::EcefPositionD middle = walking.followPivot(0.0), beside = walking.followPivot(1.0);
+        const Vector from = this->impl->frame.toLocal({middle.x, middle.y, middle.z}), to = this->impl->frame.toLocal({beside.x, beside.y, beside.z});
+        walking.setFollowAsideShare(std::hypot(to.x - from.x, to.y - from.y, to.z - from.z) > 0.01
+            ? this->impl->world.cameraCastFraction(from, to, radius) : 1.0);
         const GeoWgs84Ellipsoid::EcefPositionD pivot = walking.followPivot();
         const QVector3D direction = walking.followDirection();
         // It may have to stand back behind somebody.
@@ -1987,7 +1991,8 @@ void MapGlobeTerrainPhysics::reset()
     this->impl.reset();
     for (std::size_t i = 0; i < this->player_companions.size(); ++i)
     {
-        if (this->player_companions[i].behaviour == Companion::Behaviour::Follow)
+        // Everybody stays where he is, only without a vehicle to sit in.
+        if (this->player_companions[i].place == Companion::Place::Riding)
             this->player_companions[i].place = Companion::Place::Away;
         this->companion_minds[i].distance_m = 2.4;
     }

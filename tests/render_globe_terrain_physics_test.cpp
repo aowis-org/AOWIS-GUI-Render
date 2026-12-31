@@ -732,6 +732,25 @@ int main()
     physics.attendCompanion(0);
     for (int i=0;i<3600;++i) { CHECK(walk(1,0,false)); gone = std::max(gone,between(talking,physics.companions()[1].feet)); }
     CHECK(gone>1.0);
+    {
+        // Nobody walks through anybody: against the post, then past him.
+        const GeoWgs84Ellipsoid::EcefPositionD post_at = physics.companions()[0].feet;
+        double least = 100.0;
+        for (int i=0;i<900;++i)
+        {
+            const GeoWgs84Ellipsoid::EcefPositionD player = rider.feetPosition();
+            double to_lon=0,to_lat=0;
+            CHECK(GeoWgs84Ellipsoid::ecefToGeodetic(post_at,&to_lon,&to_lat));
+            const GeoWgs84Ellipsoid::LocalFrame at = GeoWgs84Ellipsoid::localFrameAtGeodetic(rider.longitudeDeg(),rider.latitudeDeg(),0);
+            const QVector3D way(float(post_at.x-player.x),float(post_at.y-player.y),float(post_at.z-player.z));
+            const double bearing = qRadiansToDegrees(std::atan2(double(QVector3D::dotProduct(way,at.east)),double(QVector3D::dotProduct(way,at.north))));
+            rider.look(std::remainder(bearing-rider.headingDeg(),360.0),0);
+            CHECK(walk(1,1,i>300));
+            least = std::min(least,between(rider.feetPosition(),physics.companions()[0].feet));
+        }
+        std::printf("walking against somebody: %.2f m apart, pushed him %.2f m\n",least,between(post_at,physics.companions()[0].feet));
+        CHECK(least>.62 && between(post_at,physics.companions()[0].feet)<.3);
+    }
     CHECK(physics.setCompanionBehaviour(walker,Behaviour::Follow) && walk(600,0,false)
         && between(rider.feetPosition(),physics.companions()[1].feet)<5.0);
     // From the middle, and they outlive the walk.
@@ -803,7 +822,7 @@ int main()
         CHECK(physics.advanceWalking(surface,carDriver,0,0,1.0/60,false)!=Step::Waiting);
         CHECK(physics.companions()[0].place==Place::OnFoot);
         physics.reset();
-        CHECK(physics.companions()[0].place==Place::Away);
+        CHECK(physics.companions()[0].place==Place::OnFoot);
         physics.dismissCompanions();
     }
 

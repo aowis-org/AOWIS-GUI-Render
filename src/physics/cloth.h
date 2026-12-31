@@ -42,6 +42,10 @@ public:
         // Share of the air rushing past it feels, and how fast it follows [1/s].
         float air_share = 0.6f;
         float air_rate = 2.4f;
+        // Instead of air_rate and shape_rate while the figure stands, so that
+        // breathing and shifting the weight hardly stir it.
+        float still_air_rate = 2.4f;
+        float still_shape_rate = 6.0f;
         float damping = 0.6f;
         float thickness_m = 0.008f;
     };

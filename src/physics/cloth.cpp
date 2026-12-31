@@ -20,11 +20,13 @@ namespace {
 constexpr JPH::ObjectLayer BodyLayer = 0;
 constexpr JPH::ObjectLayer ClothLayer = 1;
 // Running legs are fast enough to jump through the cloth in a long step.
-constexpr double LongestStepS = 1.0 / 60.0;
-constexpr double LongestRunningStepS = 1.0 / 120.0;
-constexpr float RunningMps = 3.5f;
+// Always the same, whatever the frame rate: every change of it disturbs the
+// constraints, and cloth flutters as in the wind.
+constexpr double StepS = 1.0 / 120.0;
 constexpr int MostSteps = 8;
 // The most a jerk of the figure throws the cloth per call [m/s].
+constexpr float StillMps = 0.3f, StirringMps = 1.1f;
+constexpr double SwingOutS = 0.6;
 constexpr float MostPull = 1.2f;
 
 class Layers final : public JPH::BroadPhaseLayerInterface {
@@ -81,6 +83,9 @@ struct Cloth::Impl {
     std::vector<Transform> last;
     JPH::Vec3 last_velocity = JPH::Vec3::sZero();
     bool started = false;
+    float still = 1.0f; // 1 at rest, 0 while walking
+    double behind_s = 0.0;
+    std::vector<JPH::Vec3> before; // positions one step ago
     Material material;
     bool fibres = false;
 
@@ -253,18 +258,24 @@ bool Cloth::advance(double seconds, std::span<const Transform> joints, const Mot
         own.started = true;
     }
     interface.SetPosition(own.ground, JPH::RVec3(0, motion.grounded ? -0.5f : -3.0f, 0), JPH::EActivation::Activate);
-    const double longest = !own.fibres && (motion.crouch > 0.0 || velocity.LengthSq() > RunningMps * RunningMps) ? LongestRunningStepS : LongestStepS;
-    const int steps = seconds > 0.0 ? std::clamp(int(std::ceil(seconds / longest - 1e-6)), 1, MostSteps) : 0;
-    const float step = steps > 0 ? float(std::min(seconds, MostSteps * longest) / steps) : 0.0f;
+    const double early = own.behind_s; // not simulated yet when the last call ended
+    const double due = restart ? 0.0 : early + seconds;
+    const int steps = std::min(int(due / StepS + 1e-6), MostSteps);
+    constexpr float step = float(StepS);
+    own.behind_s = std::clamp(due - steps * StepS, 0.0, StepS);
     const JPH::Vec3 pull = restart || steps == 0 ? JPH::Vec3::sZero() : (own.last_velocity - velocity) / float(steps);
     const JPH::Vec3 jerk = pull.LengthSq() > MostPull * MostPull / float(steps * steps) ? pull.Normalized() * (MostPull / float(steps)) : pull;
-    own.last_velocity = velocity;
+    if (steps > 0) own.last_velocity = velocity;
+    // Breathing and shifting the weight hardly stir it; walking does. Coming to
+    // a halt it swings out first.
+    const float slow = 1.0f - std::clamp((velocity.Length() - StillMps) / (StirringMps - StillMps), 0.0f, 1.0f);
+    own.still = restart ? slow : slow < own.still ? slow : own.still + (slow - own.still) * float(1.0 - std::exp(-seconds / SwingOutS));
     const float crouch = float(motion.crouch);
     const float pull_back = own.fibres ? 1.0f : 1.0f - 0.85f * crouch;
     std::vector<JPH::Mat44> matrices(joints.size());
     std::vector<Transform> between(joints.begin(), joints.end());
     for (int i = restart ? 0 : 1; i <= steps; ++i) {
-        const float share = steps > 0 ? float(i) / float(steps) : 1.0f;
+        const float share = i > 0 ? std::clamp(float((i * StepS - early) / seconds), 0.0f, 1.0f) : 1.0f;
         for (std::size_t j = 0; j < joints.size(); ++j) {
             for (std::size_t k = 0; k < 12; ++k)
                 between[j][k] = own.last[j][k] + (joints[j][k] - own.last[j][k]) * share;
@@ -277,11 +288,15 @@ bool Cloth::advance(double seconds, std::span<const Transform> joints, const Mot
             JPH::SoftBodyMotionProperties &cloth = *static_cast<JPH::SoftBodyMotionProperties *>(body.GetMotionProperties());
             cloth.SetSkinnedMaxDistanceMultiplier(own.fibres ? 1.0f : 1.0f + 3.0f * crouch);
             cloth.SkinVertices(body.GetCenterOfMassTransform(), matrices.data(), JPH::uint(matrices.size()), i == 0, own.allocator);
+            if (i == 0 || i == steps) {
+                own.before.clear();
+                for (const JPH::SoftBodyVertex &vertex : cloth.GetVertices()) own.before.push_back(vertex.mPosition);
+            }
             if (i == 0) continue;
             // The figure is the frame of reference: when it speeds up, the
             // cloth stays behind, and the air streams against it.
             const JPH::Vec3 air = -own.material.air_share * velocity;
-            const float follow = 1.0f - std::exp(-own.material.air_rate * step);
+            const float follow = 1.0f - std::exp(-std::lerp(own.material.air_rate, own.material.still_air_rate, own.still) * step);
             const JPH::StridedPtr<const JPH::Vec3> carried = cloth.GetSkinnedVertexPositions();
             JPH::Vec3 middle = JPH::Vec3::sZero();
             for (std::uint32_t k : own.fixed) middle += carried[int(k)] / float(own.fixed.size());
@@ -294,7 +309,7 @@ bool Cloth::advance(double seconds, std::span<const Transform> joints, const Mot
                 outwards = outwards.NormalizedOr(JPH::Vec3::sZero());
                 const float shape = 1.0f - 0.8f * own.softness[k];
                 vertex.mVelocity += 0.8f * jerk + follow * (air - vertex.mVelocity)
-                    + step * shape * (pull_back * own.material.shape_rate * back + pull_back * own.material.spread_rate * std::max(0.0f, back.Dot(outwards)) * outwards);
+                    + step * shape * (pull_back * std::lerp(own.material.shape_rate, own.material.still_shape_rate, own.still) * back + pull_back * own.material.spread_rate * std::max(0.0f, back.Dot(outwards)) * outwards);
             }
         }
         for (const Impl::Limb &limb : own.limbs) {
@@ -316,9 +331,12 @@ void Cloth::positions(std::vector<Point> &result) const {
     const JPH::Body &body = lock.GetBody();
     const JPH::SoftBodyMotionProperties &cloth = *static_cast<const JPH::SoftBodyMotionProperties *>(body.GetMotionProperties());
     const JPH::Vec3 origin(body.GetCenterOfMassPosition());
+    // On by the time that has not been simulated yet.
+    const float ahead = this->impl->before.size() == cloth.GetVertices().size() ? float(this->impl->behind_s / StepS) : 0.0f;
     result.reserve(this->impl->particle.size());
     for (std::uint32_t particle : this->impl->particle) {
-        const JPH::Vec3 p = origin + cloth.GetVertex(particle).mPosition;
+        const JPH::Vec3 now = cloth.GetVertex(particle).mPosition;
+        const JPH::Vec3 p = origin + (ahead > 0.0f ? now + ahead * (now - this->impl->before[particle]) : now);
         result.push_back({p.GetX(), p.GetY(), p.GetZ()});
     }
 }

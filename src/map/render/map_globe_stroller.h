@@ -40,6 +40,9 @@ public:
 private:
     double between(double least, double most);
     void rest(double least_s, double most_s);
+    bool chooseGoal(const Senses &senses);
+    // How far one can walk in this direction before somebody is in the way.
+    static double room(const Senses &senses, double angle, double farthest_m);
     std::minstd_rand random;
     bool walking = false;
     bool visiting = false;
@@ -48,8 +51,11 @@ private:
     bool known = false;
     Point last_self;
     double hindered_s = 0.0;
-    double x_mps = 0.0;
-    double y_mps = 0.0;
+    double angle = 0.0; // where he looks to, from x towards y
+    double speed_mps = 0.0;
+    double around = 0.0; // how far off the straight way, to keep to one side
+    double yielding_s = 0.0;
+    std::optional<Point> yielded_to;
 };
 
 #endif // MAP_GLOBE_STROLLER_H

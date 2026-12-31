@@ -239,6 +239,7 @@ public:
         {
             parkSherpVehicles();
             prepareFigureModels();
+            this->hud.setAnythingPlaced(!this->vehicles.isEmpty() || !this->terrain_physics.companions().empty());
         }
         this->hud.setVehicleMenu(open, failed);
         requestRedraw();
@@ -268,6 +269,8 @@ public:
     void closePersonMenu();
     // MapBgfxHud::Action::ChoosePerson, of the open menu.
     void choosePerson(MapBgfxHud::PersonChoice choice);
+    // MapBgfxHud::Action::RemovePlaced: all vehicles and people.
+    void removeAllPlaced();
     // A figure of the host's (a GLB as in docs/host-integration.md) for the
     // walking player instead of :/characters/explorer.glb, which remains if
     // the source returns nothing usable. Asked once, when first needed.
@@ -805,6 +808,10 @@ private:
     void advancePlayerFigure(const MapGlobeWalking &walking, double seconds);
     // All figures on foot. Their cloth is the most work, so it moves at the
     // same time on several processors.
+    // Nobody walks: the map is seen from above, perhaps with coarser terrain.
+    bool walkingOnGround() const;
+    // Then things stand on the terrain as it is drawn, not in or above it.
+    GeoWgs84Ellipsoid::EcefPositionD onDrawnTerrain(const GeoWgs84Ellipsoid::EcefPositionD &origin) const;
     void appendFiguresOnFoot(std::vector<MapBgfxGlobeVehicleDrawPose> &poses);
     // Its right, forward and up in ECEF; lying down it follows the slope.
     QMatrix4x4 figureBasis(const PlayerFigure &figure) const;

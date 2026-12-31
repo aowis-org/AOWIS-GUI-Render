@@ -120,10 +120,15 @@ public:
     // forward to the shoulder, from 0 behind to 1 there. No effect elsewhere.
     void setEyesShare(double share) { this->eyes_share = std::clamp(share, 0.0, 1.0); }
     static constexpr double FollowDistanceM = 3.4;
-    // Mouse wheel: 0.85 to 60 m on foot, up to 12 times as far as usual in a vehicle.
-    static constexpr double FollowNearestScale = 0.25;
+    // Mouse wheel: 0.5 to 60 m on foot, up to 12 times as far as usual in a vehicle.
+    static constexpr double FollowNearestScale = 0.50 / FollowDistanceM;
     static constexpr double FollowFarthestScale = 60.0 / FollowDistanceM;
     static constexpr double ChaseFarthestScale = 12.0;
+    // Coming close it moves over to the player's right, up to this far, and
+    // is there as near as it can be without being in the figure.
+    static constexpr double FollowAsideM = 0.42;
+    static constexpr double FollowAsideFromM = 1.9;
+    static constexpr double FollowAsideAtM = 0.7;
     static constexpr double FollowPivotHeightM = 1.50;
     static constexpr double FollowPivotLowestM = 0.35;
     static constexpr double FollowPivotHighestM = 2.40;
@@ -137,6 +142,10 @@ public:
     double followRequestedDistanceM() const { return FollowDistanceM * this->follow_scale; }
     double followDistanceM() const;
     GeoWgs84Ellipsoid::EcefPositionD followPivot() const;
+    // The same with this share of the way to the right.
+    GeoWgs84Ellipsoid::EcefPositionD followPivot(double aside_share) const;
+    // How much of that way is free.
+    void setFollowAsideShare(double share) { this->follow_aside_share = std::clamp(share, 0.0, 1.0); }
     // Direction from the camera to the pivot, a unit vector in ECEF.
     QVector3D followDirection() const;
     // In at once, out again smoothly. Never at a distance in `people`; the
@@ -198,6 +207,7 @@ private:
     bool jump_requested = false;
     bool outside_view = false;
     double follow_scale = 1.0;
+    double follow_aside_share = 1.0;
     double eyes_share = 0.0;
     double follow_distance_m = -1.0; // negative: no obstacle query yet
     double follow_beyond_m = 0.0;

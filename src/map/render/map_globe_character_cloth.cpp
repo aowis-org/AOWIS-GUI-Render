@@ -258,12 +258,14 @@ void MapGlobeCharacterCloth::build(const MapGlobeVehicleAsset &asset)
             fabric.spread_rate = 30.0f + 40.0f * stiff;
             fabric.air_share = 0.75f - 0.30f * stiff;
             fabric.damping = 0.4f + 0.8f * stiff;
+            fabric.still_shape_rate = 3.2f * fabric.shape_rate;
+            fabric.still_air_rate = 10.0f;
             own.cloth = std::make_unique<Cloth>(vertices, own.triangles, body, asset.skin.nodes.size(), fabric);
             const std::vector<Cloth::Vertex> sitting = gathered(asset, vertices);
             if (!sitting.empty())
             {
                 fabric.spread_rate = 0.0f;
-                fabric.shape_rate = 60.0f;
+                fabric.shape_rate = fabric.still_shape_rate = 60.0f;
                 fabric.air_share = 0.25f;
                 const std::size_t joints = std::size_t(asset.skin.nodes.size());
                 const std::vector<quint32> triangles = own.triangles;
@@ -285,6 +287,8 @@ void MapGlobeCharacterCloth::build(const MapGlobeVehicleAsset &asset)
             fibres.air_share = 0.45f;
             fibres.air_rate = 3.0f;
             fibres.damping = 1.0f;
+            fibres.still_shape_rate = 120.0f;
+            fibres.still_air_rate = 10.0f;
             fibres.thickness_m = 0.012f;
             own.fibres = Cloth::fibres(points, asset.skin.fibreLengths, head, asset.skin.nodes.size(), fibres);
             own.points = asset.skin.fibres;

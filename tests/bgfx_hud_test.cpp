@@ -1809,6 +1809,11 @@ void testWalkingHud()
             && cache.containsText(QStringLiteral("Somebody"), bold_font), "people in the menu");
     req(clickable(MapBgfxHud::Action::SpawnPerson) == std::set<int>({0, 1})
             && clickable(MapBgfxHud::Action::SpawnVehicle).size() == 4, "each with a card besides the vehicles");
+    req(clickable(MapBgfxHud::Action::RemovePlaced).empty(), "nothing to remove");
+    hud.setAnythingPlaced(true);
+    hud.build(&canvas, &cache, frameInputs(false), palette);
+    req(clickable(MapBgfxHud::Action::RemovePlaced).size() == 1 && clickable(MapBgfxHud::Action::SpawnPerson).size() == 2, "remove all");
+    hud.setAnythingPlaced(false);
     hud.setVehicleMenu(false, false);
     hud.setInteraction(MapBgfxHud::Interaction::Person);
     hud.build(&canvas, &cache, frameInputs(false), palette);

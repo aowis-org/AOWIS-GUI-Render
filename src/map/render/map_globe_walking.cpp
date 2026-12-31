@@ -319,8 +319,23 @@ double MapGlobeWalking::followDistanceM() const
 
 GeoWgs84Ellipsoid::EcefPositionD MapGlobeWalking::followPivot() const
 {
-    return GeoWgs84Ellipsoid::geodeticToEcefD(this->longitude_deg, this->latitude_deg,
+    return followPivot(this->follow_aside_share);
+}
+
+GeoWgs84Ellipsoid::EcefPositionD MapGlobeWalking::followPivot(double aside_share) const
+{
+    GeoWgs84Ellipsoid::EcefPositionD pivot = GeoWgs84Ellipsoid::geodeticToEcefD(this->longitude_deg, this->latitude_deg,
                                             this->ground_height_m + pivotHeightM());
+    const double close = std::clamp((FollowAsideFromM - followRequestedDistanceM()) / (FollowAsideFromM - FollowAsideAtM), 0.0, 1.0);
+    const double aside = aside_share * FollowAsideM * close * close * (3.0 - 2.0 * close);
+    if (aside > 0.0)
+    {
+        const QVector3D right = lookPose(this->elevation_deg - FollowTiltDeg).orientation.rotatedVector(QVector3D(1, 0, 0));
+        pivot.x += aside * double(right.x());
+        pivot.y += aside * double(right.y());
+        pivot.z += aside * double(right.z());
+    }
+    return pivot;
 }
 
 QVector3D MapGlobeWalking::followDirection() const
@@ -396,7 +411,10 @@ MapGlobeEyePose MapGlobeWalking::eyePose() const
     if (!followCamera())
         return headPose();
     const double distance = followDistanceM();
-    const double close = std::clamp((FollowShoulderFromM - distance) / (FollowShoulderFromM - FollowShoulderAtM), 0.0, 1.0);
+    // Only where something keeps it nearer than asked for.
+    const double from = std::min(FollowShoulderFromM, 0.98 * followRequestedDistanceM());
+    const double at = std::min(FollowShoulderAtM, 0.5 * from);
+    const double close = std::clamp((from - distance) / (from - at), 0.0, 1.0);
     const double shoulder = std::max(this->eyes_share, close);
     const double behind = 1.0 - shoulder;
     MapGlobeEyePose pose = lookPose(this->elevation_deg - behind * FollowTiltDeg);

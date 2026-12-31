@@ -330,8 +330,11 @@ facing him, a click opens his menu (`openPersonMenu()`, `closePersonMenu()`, `Ac
   behind and are back after getting off.
 - *Remove*.
 
-Those who do not follow stay where they are when the walk ends, until the view is closed. Beyond 45 m from
-the player they are not simulated, beyond 400 m not drawn. Without physics there are no other people.
+Vehicles and people stay when the walk ends, until the view is closed or "Remove all" in the menu
+(`Action::RemovePlaced` → `removeAllPlaced()`). Seen from above people stand still, up to 1500 m away, and
+everything is put on the terrain as it is drawn there. While walking those who do not follow are simulated up to
+45 m from the player and drawn up to 400 m. People are solid to each other and to the player; whoever stands is
+not pushed aside. Without physics there are no other people.
 
 `MapGlobeCharacterFace` moves the face on top of any pose: blinks, glances, a look at the
 camera when it is in front of the figure and near, with the head turning along, small changes of expression,

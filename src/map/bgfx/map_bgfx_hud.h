@@ -104,6 +104,8 @@ public:
         SpawnPerson,
         // What the person the player talks to shall do: Command::value is a PersonChoice.
         ChoosePerson,
+        // "Remove all" in the menu: every vehicle and person placed.
+        RemovePlaced,
         // A map credit clicked: Command::url, to be opened in a browser.
         OpenMapCredit
     };
@@ -295,6 +297,8 @@ public:
         QImage picture;
     };
     void setPeople(const QVector<Person> &people) { this->people = people; }
+    // Offers to remove everything.
+    void setAnythingPlaced(bool placed) { this->anything_placed = placed; }
     enum class PersonChoice { Stand, Roam, Follow, Remove };
     // The menu of a click on somebody; `now` is what he does already.
     void setPersonMenu(bool open, const QString &name = {}, PersonChoice now = PersonChoice::Stand);
@@ -530,6 +534,7 @@ private:
         EnterWalkingMode,
         VehicleSpawn,
         PersonSpawn,
+        RemovePlaced,
         PersonChoice,
         GlobeWireframe,
         GlobeMapTiles,
@@ -725,6 +730,7 @@ private:
     QImage interaction_image;
     Interaction interaction = Interaction::None;
     QVector<Person> people;
+    bool anything_placed = false;
     bool person_menu_open = false;
     QString person_menu_name;
     PersonChoice person_menu_now = PersonChoice::Stand;

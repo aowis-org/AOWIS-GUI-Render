@@ -68,6 +68,50 @@ int main()
     check(standing_s > 0.25 * 3000.0 && standing_s < 0.9 * 3000.0, "stands and walks", standing_s);
     check(together_s > 100.0, "keeps company", together_s);
     {
+        // Eight of them where there is room for few, solid, and a player who
+        // stands in the middle: nobody walks on the spot.
+        std::vector<MapGlobeStroller> crowd;
+        std::vector<Point> at;
+        for (unsigned i = 0; i < 8; ++i)
+        {
+            crowd.emplace_back(7 + i);
+            at.push_back({1.5 * std::cos(0.785 * i), 1.5 * std::sin(0.785 * i), 0.0});
+        }
+        double moving_s = 0.0, spot_s = 0.0, turn_most = 0.0;
+        std::vector<double> heading(8, 0.0);
+        for (int frame = 0; frame < 36000; ++frame)
+            for (std::size_t i = 0; i < crowd.size(); ++i)
+            {
+                std::vector<Point> others;
+                for (std::size_t k = 0; k < at.size(); ++k)
+                    if (k != i)
+                        others.push_back(at[k]);
+                const MapGlobeStroller::Decision decision = crowd[i].advance({at[i], {}, {}, others}, Step);
+                const Point next{at[i].x + decision.x_mps * Step, at[i].y + decision.y_mps * Step, 0.0};
+                others.push_back({});
+                bool blocked = false;
+                for (const Point &other : others)
+                    blocked = blocked || (apart(next, other) < 0.72 && apart(next, other) < apart(at[i], other));
+                const double speed = std::hypot(decision.x_mps, decision.y_mps);
+                if (speed > 0.3)
+                {
+                    moving_s += Step;
+                    spot_s += blocked ? Step : 0.0;
+                    const double now = std::atan2(decision.y_mps, decision.x_mps);
+                    if (heading[i] != 0.0)
+                        turn_most = std::max(turn_most, std::abs(std::remainder(now - heading[i], 6.283185307)) / Step);
+                    heading[i] = now;
+                }
+                else
+                    heading[i] = 0.0;
+                if (!blocked)
+                    at[i] = next;
+            }
+        std::printf("crowd: %.0f s walking, %.1f s of it on the spot, turning at most %.0f deg/s\n", moving_s, spot_s, turn_most * 57.3);
+        check(moving_s > 500.0 && spot_s < 0.01 * moving_s, "nobody walks on the spot", spot_s);
+        check(turn_most * 57.3 < 200.0, "walks in bows", turn_most * 57.3);
+    }
+    {
         // A wall: he gives up instead of walking against it for ever.
         MapGlobeStroller mind(3);
         Point self;

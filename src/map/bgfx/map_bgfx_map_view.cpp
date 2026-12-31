@@ -1525,9 +1525,28 @@ void MapBgfxMapView::appendSeatedFigure(PlayerFigure &figure, const MapGlobeSeat
 
 void MapBgfxMapView::appendFiguresOnFoot(std::vector<MapBgfxGlobeVehicleDrawPose> &poses)
 {
-    const std::optional<MapGlobeEyePose> &eye = this->map_model->globeEyePose();
-    if (!eye || !eye->ground_walk || eye->transition_distance_m > 0.0)
+    const bool on_ground = walkingOnGround();
+    if (this->player_figure.visible && !on_ground && this->companion_figures.empty())
         return;
+    MapGlobeCameraBasis basis;
+    this->globe_camera.viewProjectionMatrix(&basis);
+    GeoWgs84Ellipsoid::EcefPositionD eye = this->globe_camera.renderOriginEcef();
+    eye = {eye.x + double(basis.eye.x()), eye.y + double(basis.eye.y()), eye.z + double(basis.eye.z())};
+    if (!on_ground)
+    {
+        // Everybody stands where he was, still, as long as he can be made out.
+        constexpr double SeenM = 1500.0;
+        const std::vector<MapGlobeTerrainPhysics::Companion> &companions = this->terrain_physics.companions();
+        for (std::size_t i = 0; i < std::min(companions.size(), this->companion_figures.size()); ++i)
+        {
+            const GeoWgs84Ellipsoid::EcefPositionD &feet = companions[i].feet;
+            PlayerFigure &figure = this->companion_figures[i]->figure;
+            figure.visible = companions[i].place == MapGlobeTerrainPhysics::Companion::Place::OnFoot
+                && std::hypot(eye.x - feet.x, eye.y - feet.y, eye.z - feet.z) < SeenM;
+            if (figure.visible)
+                figure.feet = onDrawnTerrain(feet);
+        }
+    }
     struct Step
     {
         PlayerFigure *figure;
@@ -1538,9 +1557,9 @@ void MapBgfxMapView::appendFiguresOnFoot(std::vector<MapBgfxGlobeVehicleDrawPose
     const std::function<void(PlayerFigure &)> add = [&](PlayerFigure &figure)
     {
         if (figure.visible && figure.feet && figure.ready)
-            steps.push_back({&figure, {}, cameraInModel(eye->eye, *figure.feet, figureBasis(figure))});
+            steps.push_back({&figure, {}, cameraInModel(eye, *figure.feet, figureBasis(figure))});
     };
-    if (this->player_figure.visible && loadPlayerFigure())
+    if (on_ground && this->player_figure.visible && loadPlayerFigure())
         add(this->player_figure);
     for (const std::unique_ptr<CompanionFigure> &companion : this->companion_figures)
         if (companion->figure.visible && loadCompanionFigure(*companion))
@@ -1570,6 +1589,26 @@ void MapBgfxMapView::appendFiguresOnFoot(std::vector<MapBgfxGlobeVehicleDrawPose
 #endif
     for (const Step &step : steps)
         appendPlayerFigure(*step.figure, step.matrices, poses);
+}
+
+bool MapBgfxMapView::walkingOnGround() const
+{
+    const std::optional<MapGlobeEyePose> &eye = this->map_model->globeEyePose();
+    return eye && eye->ground_walk && !(eye->transition_distance_m > 0.0);
+}
+
+GeoWgs84Ellipsoid::EcefPositionD MapBgfxMapView::onDrawnTerrain(const GeoWgs84Ellipsoid::EcefPositionD &origin) const
+{
+    CoordinateWGS84 place;
+    double stored = 0.0, height = 0.0;
+    if (walkingOnGround() || !GeoWgs84Ellipsoid::ecefToGeodetic(origin, &place.longitude_deg, &place.latitude_deg, &stored))
+        return origin;
+    const MapGlobeSurfacePreparation::DrawnSurfaceHeight kind = this->globe_surface->preparation().drawnSurfaceHeightAt(
+        place, 9000.0 * MapModel::MaxView3dVerticalExaggeration + 1000.0, &height);
+    if (kind == MapGlobeSurfacePreparation::DrawnSurfaceHeight::Unknown || !std::isfinite(height))
+        return origin;
+    return GeoWgs84Ellipsoid::geodeticToEcefD(place.longitude_deg, place.latitude_deg,
+        kind == MapGlobeSurfacePreparation::DrawnSurfaceHeight::Flat ? 0.0 : height);
 }
 
 QMatrix4x4 MapBgfxMapView::figureBasis(const PlayerFigure &figure) const
@@ -2968,6 +3007,7 @@ void MapBgfxMapView::renderGlobe(const QSizeF &logical, bool camera_moving)
                     basis.setColumn(2, QVector4D(frame.up, 0.0f));
                     basis.rotate(-float(vehicle.heading), 0.0f, 0.0f, 1.0f);
                 }
+                origin = onDrawnTerrain(origin);
                 double longitude = vehicle.longitude;
                 double latitude = vehicle.latitude;
                 GeoWgs84Ellipsoid::ecefToGeodetic(origin, &longitude, &latitude);
@@ -3028,6 +3068,7 @@ void MapBgfxMapView::renderGlobe(const QSizeF &logical, bool camera_moving)
                     basis.setColumn(2,QVector4D(frame.up,0));
                     basis.rotate(-float(bike.heading),0,0,1);
                 }
+                origin = onDrawnTerrain(origin);
                 double lon=bike.longitude,lat=bike.latitude;
                 GeoWgs84Ellipsoid::ecefToGeodetic(origin,&lon,&lat);
                 const GeoWgs84Ellipsoid::LocalFrame frame = GeoWgs84Ellipsoid::localFrameAtGeodetic(lon,lat,0);
@@ -3089,6 +3130,7 @@ void MapBgfxMapView::renderGlobe(const QSizeF &logical, bool camera_moving)
                         basis.setColumn(2,QVector4D(frame.up,0));
                         basis.rotate(-float(buggy.heading),0,0,1);
                     }
+                    origin = onDrawnTerrain(origin);
                     double lon=buggy.longitude,lat=buggy.latitude;
                     GeoWgs84Ellipsoid::ecefToGeodetic(origin,&lon,&lat);
                     const GeoWgs84Ellipsoid::LocalFrame frame = GeoWgs84Ellipsoid::localFrameAtGeodetic(lon,lat,0);
@@ -5892,6 +5934,13 @@ bool MapBgfxMapView::toggleSherpEntrancePreview(const MapGlobeWalking &walking)
     this->hud.setVehicleEntrancePreviewFailed(false);
     requestRedraw();
     return true;
+}
+
+void MapBgfxMapView::removeAllPlaced()
+{
+    clearVehicles();
+    this->terrain_physics.dismissCompanions();
+    this->hud.setAnythingPlaced(false);
 }
 
 void MapBgfxMapView::clearVehicles()
