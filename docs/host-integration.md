@@ -85,6 +85,7 @@ Every host:
   credits: open `Command::url` in a browser);
 - injects settings and assets: `setTerrainDetailReductionSource()`,
   `setAntialiasingSamplesSource()` (MSAA 0 / 2 / 4 / 8 / 16, read live),
+  `setAmbientOcclusionSource()` (around vehicles and people, on by default),
   `setGlobeModelImages()`, `setHudImages()`, `setHudNavigationKeys()` (pan
   and zoom keys, the globe's orbit and look hold keys),
   `setHudScaleProvider()`, `setGlobeHudStateProvider()`;

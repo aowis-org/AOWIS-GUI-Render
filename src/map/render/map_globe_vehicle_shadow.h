@@ -132,14 +132,17 @@ struct MapGlobeVehicleShadowSampling
 // Entire contiguous map-view reservation: main, heatmaps, mask, minimap.
 // Reorder only this client's views, never borrow another client's view.
 template<std::size_t HeatmapPages>
-inline std::array<std::uint16_t,HeatmapPages+3> mapGlobeVehicleShadowViewOrder(std::uint16_t first)
+inline std::array<std::uint16_t,HeatmapPages+5> mapGlobeVehicleShadowViewOrder(std::uint16_t first)
 {
-    std::array<std::uint16_t,HeatmapPages+3> order{};
+    std::array<std::uint16_t,HeatmapPages+5> order{};
     order[0] = std::uint16_t(first+HeatmapPages+1);
     for (std::size_t i=0;i<HeatmapPages;++i)
         order[i+1] = std::uint16_t(first+i+1);
-    order[HeatmapPages+1] = first;
-    order[HeatmapPages+2] = std::uint16_t(first+HeatmapPages+2);
+    // Depth and ambient occlusion, then the map, which uses all of them.
+    order[HeatmapPages+1] = std::uint16_t(first+HeatmapPages+3);
+    order[HeatmapPages+2] = std::uint16_t(first+HeatmapPages+4);
+    order[HeatmapPages+3] = first;
+    order[HeatmapPages+4] = std::uint16_t(first+HeatmapPages+2);
     return order;
 }
 

@@ -64,6 +64,10 @@ public:
                   bgfx::IndexBufferHandle indices, bgfx::TextureHandle imagery,
                   const float *tile_rect, const Frame &frame,
                   const Heatmap *heatmap = nullptr, const Shadow *shadow = nullptr) const;
+    // Only the depth of a tile, for a target of its own (ambient occlusion).
+    bool drawTileDepth(bgfx::ViewId view, bgfx::DynamicVertexBufferHandle vertices,
+                       std::uint32_t first_vertex, std::uint32_t vertex_count,
+                       bgfx::IndexBufferHandle indices, const Frame &frame) const;
     bool drawWireframe(bgfx::ViewId view, bgfx::DynamicVertexBufferHandle vertices,
                        std::uint32_t vertex_count, const Frame &frame) const;
 

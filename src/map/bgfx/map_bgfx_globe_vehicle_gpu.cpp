@@ -296,7 +296,8 @@ unsigned MapBgfxGlobeVehicleGpu::draw(bgfx::ViewId view, bgfx::ProgramHandle pro
     bgfx::UniformHandle viewProjection, bgfx::UniformHandle sampler, const QMatrix4x4 &clipFromVehicle,
     const aowis::physics::VehicleWheelStates *wheels, bgfx::UniformHandle modelLight, const QVector3D &lightLocal,
     bgfx::TextureHandle shadowMask, const MapGlobeEntrancePose &entrance,
-    const MapBgfxGlobeVehicleLighting *lighting, const MapBgfxGlobeVehicleLighting::Scene &scene) const
+    const MapBgfxGlobeVehicleLighting *lighting, const MapBgfxGlobeVehicleLighting::Scene &scene,
+    bool depthOnly) const
 {
     if (!bgfx::isValid(program) || !bgfx::isValid(viewProjection) || !bgfx::isValid(sampler)) return 0;
     const bool mask = bgfx::isValid(shadowMask);
@@ -378,6 +379,7 @@ unsigned MapBgfxGlobeVehicleGpu::draw(bgfx::ViewId view, bgfx::ProgramHandle pro
         if (mask && blend) continue; // Glass is not an opaque caster.
         for (const Batch &batch : this->batches) {
             if (batch.blend != blend) continue;
+            if (mask && depthOnly && batch.material.fibres) continue;
             if (bgfx::isValid(batch.skinned_vertices)) {
                 bgfx::setVertexBuffer(0,batch.skinned_vertices);
                 bgfx::setIndexBuffer(batch.lasting->indices);
@@ -414,7 +416,10 @@ unsigned MapBgfxGlobeVehicleGpu::draw(bgfx::ViewId view, bgfx::ProgramHandle pro
             // Fine fibres are drawn in part of a pixel's samples. Their coverage must
             // not reach the alpha of the window.
             const bool coverage = lit && batch.material.fibres && batch.material.alpha_cutoff > 0.0f;
-            bgfx::setState(BGFX_STATE_WRITE_RGB | (coverage ? BGFX_STATE_BLEND_ALPHA_TO_COVERAGE : BGFX_STATE_WRITE_A) |
+            if (mask && depthOnly)
+                bgfx::setState(BGFX_STATE_DEPTH_TEST_LEQUAL | BGFX_STATE_WRITE_Z);
+            else
+                bgfx::setState(BGFX_STATE_WRITE_RGB | (coverage ? BGFX_STATE_BLEND_ALPHA_TO_COVERAGE : BGFX_STATE_WRITE_A) |
                 (mask ? (BGFX_STATE_DEPTH_TEST_LEQUAL | BGFX_STATE_WRITE_Z)
                       : (BGFX_STATE_DEPTH_TEST_LEQUAL | BGFX_STATE_MSAA |
                 (blend ? BGFX_STATE_BLEND_ALPHA : BGFX_STATE_WRITE_Z))));

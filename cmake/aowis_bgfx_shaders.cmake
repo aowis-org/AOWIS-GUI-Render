@@ -43,7 +43,8 @@ set(AOWIS_BGFX_SHADER_NAMES
     vs_globe_icon fs_globe_icon vs_globe_model fs_globe_model
     vs_globe_surface_heatmap fs_globe_surface_heatmap vs_globe_heatmap_bake fs_globe_heatmap_bake
     vs_globe_sky fs_globe_sky
-    vs_globe_vehicle fs_globe_vehicle)
+    vs_globe_vehicle fs_globe_vehicle
+    vs_ambient_occlusion fs_ambient_occlusion fs_ambient_occlusion_apply)
 # Varying/attribute declarations: varying.def.sc unless a shader names its
 # own here (the globe's positions are vec3; the 2D shaders keep theirs
 # untouched, so their binaries do not change).
@@ -114,6 +115,7 @@ list(APPEND AOWIS_BGFX_SHADER_INPUTS
     "${AOWIS_BGFX_SHADER_DIR}/globe_network.sh"
     "${AOWIS_BGFX_SHADER_DIR}/globe_hillshade.sh"
     "${AOWIS_BGFX_SHADER_DIR}/entity_style.sh"
+    "${AOWIS_BGFX_SHADER_DIR}/ambient_occlusion.sh"
     "${AOWIS_BGFX_DIR}/src/bgfx_shader.sh")
 # dx11 on Linux/macOS: shaderc's d3d4linux runs the compiler under Wine.
 if(AOWIS_BGFX_SHADER_TOOLS AND NOT CMAKE_HOST_WIN32)

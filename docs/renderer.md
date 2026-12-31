@@ -666,6 +666,26 @@ Details:
   vertical re-anchor keeps the heading), `render_globe_terrain_test`
   (ending a free look and panning keep the eye's height).
 
+### Ambient occlusion around vehicles and people
+
+`MapBgfxAmbientOcclusionGpu`: soft darkening where models stand on the ground or
+their parts cover each other. Only while a model is within 70 m of the camera.
+
+The scene goes straight into the multisampled back buffer, whose depth cannot be
+read. So three steps leave that path untouched:
+
+1. a view of its own draws the depth of the terrain and models nearby again
+   (`drawAmbientOcclusion()`, same picture but far plane at 70 m;
+   `MapBgfxAmbientOcclusionCamera`), without glass and hair;
+2. `fs_ambient_occlusion.sc` derives the occlusion at half the resolution:
+   16 samples within 1.2 m, fading out from 35 m;
+3. `fs_ambient_occlusion_apply.sc` blurs it between points at the same distance and
+   multiplies it onto the map view after the models. It writes the depth it belongs
+   to, so the depth test keeps it off anything drawn in front (network, glass, hair).
+
+Without a readable depth texture of at least 24 bits there is none. Hosts switch it
+with `setAmbientOcclusionSource()`; it is on by default.
+
 ### Network on the globe
 
 `MapBgfxGlobeNetwork` (`map_bgfx_globe_network.*`) adapts the snapshot,

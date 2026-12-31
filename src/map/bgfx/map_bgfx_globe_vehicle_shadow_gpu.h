@@ -11,6 +11,9 @@
 class MapGlobeCamera;
 struct MapGlobeSurfaceTile;
 
+// Whether a tile may lie within reach_m of a place (both generous).
+bool mapBgfxTileNear(const MapGlobeSurfaceTile &tile, double longitude, double latitude, double reach_m);
+
 // Frame-local model transforms, shared by the visible model and shadow.
 struct MapBgfxGlobeVehicleDrawPose
 {

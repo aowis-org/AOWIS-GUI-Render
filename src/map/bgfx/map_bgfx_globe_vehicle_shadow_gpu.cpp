@@ -35,22 +35,6 @@ QMatrix4x4 maskMatrix(const LightFrame &light,double radius,int slot,bool bottom
         float(-sz*light.sun.x),float(-sz*light.sun.y),float(-sz*light.sun.z),homogeneousDepth ? 0.0f : 0.5f, 0,0,0,1);
 }
 
-// Only visit the local Web Mercator leaves that could intersect the
-// bounded shadow prism. Handle wrapped longitude at the date line.
-bool tileNear(const MapGlobeSurfaceTile &tile,double lon,double lat,double reach)
-{
-    if (tile.zoom < 0 || tile.zoom > 30) return false;
-    const double count = std::ldexp(1.0,tile.zoom);
-    const double latMargin = reach/110000.0;
-    const double lonMargin = latMargin/std::max(0.01,std::cos(lat*std::numbers::pi/180.0));
-    const double cx = GeoWebMercator::lonToTileX(lon,tile.zoom);
-    const double dx = std::abs(std::remainder(cx-(double(tile.tile_x)+0.5),count));
-    if (dx > 0.5 + lonMargin*count/360.0) return false;
-    const double top = GeoWebMercator::latToTileY(lat+latMargin,tile.zoom);
-    const double bottom = GeoWebMercator::latToTileY(lat-latMargin,tile.zoom);
-    return double(tile.tile_y)+1.0 >= top && double(tile.tile_y) <= bottom;
-}
-
 // Conservative radius around the original GLB origin. Include suspension
 // travel and several empty texels so neighbouring atlas cells cannot bleed.
 double maskRadius(const MapGlobeVehicleBounds &bounds,const std::optional<MapGlobeVehicleWheelRig> &rig)
@@ -84,6 +68,22 @@ double nearestCasterDepth(const MapGlobeVehicleBounds &bounds,
     // silhouette approximation has no per-pixel caster depth comparison.
     return depth+0.5;
 }
+}
+
+// Only visit the local Web Mercator leaves that could intersect the
+// bounded shadow prism. Handle wrapped longitude at the date line.
+bool mapBgfxTileNear(const MapGlobeSurfaceTile &tile,double lon,double lat,double reach)
+{
+    if (tile.zoom < 0 || tile.zoom > 30) return false;
+    const double count = std::ldexp(1.0,tile.zoom);
+    const double latMargin = reach/110000.0;
+    const double lonMargin = latMargin/std::max(0.01,std::cos(lat*std::numbers::pi/180.0));
+    const double cx = GeoWebMercator::lonToTileX(lon,tile.zoom);
+    const double dx = std::abs(std::remainder(cx-(double(tile.tile_x)+0.5),count));
+    if (dx > 0.5 + lonMargin*count/360.0) return false;
+    const double top = GeoWebMercator::latToTileY(lat+latMargin,tile.zoom);
+    const double bottom = GeoWebMercator::latToTileY(lat-latMargin,tile.zoom);
+    return double(tile.tile_y)+1.0 >= top && double(tile.tile_y) <= bottom;
 }
 
 MapBgfxGlobeVehicleShadowGpu::~MapBgfxGlobeVehicleShadowGpu() { release(); }
@@ -163,7 +163,7 @@ bool MapBgfxGlobeVehicleShadowFrame::affectsTile(const MapGlobeSurfaceTile &tile
     for (int i=0;i<this->shadow.sampling.count();++i)
     {
         const Region &region = this->regions[std::size_t(i)];
-        if (tileNear(tile,region.longitude,region.latitude,region.reach_m))
+        if (mapBgfxTileNear(tile,region.longitude,region.latitude,region.reach_m))
             return true;
     }
     return false;

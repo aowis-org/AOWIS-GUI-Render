@@ -38,7 +38,8 @@ public:
     // With a valid shadowMask, submit opaque geometry into a silhouette
     // target without lighting or blending; its depth is the shadow map. Wheel motion
     // uses exactly the same transforms as the normal model. A ready lighting
-    // replaces program and modelLight for the visible model.
+    // replaces program and modelLight for the visible model. A depthOnly mask
+    // writes no colour and leaves out hair, which is no closed surface.
     unsigned draw(bgfx::ViewId view, bgfx::ProgramHandle program,
                   bgfx::UniformHandle viewProjection, bgfx::UniformHandle sampler,
                   const QMatrix4x4 &clipFromVehicle,
@@ -48,7 +49,8 @@ public:
                   bgfx::TextureHandle shadowMask = BGFX_INVALID_HANDLE,
                   const MapGlobeEntrancePose &entrance = {},
                   const MapBgfxGlobeVehicleLighting *lighting = nullptr,
-                  const MapBgfxGlobeVehicleLighting::Scene &scene = {}) const;
+                  const MapBgfxGlobeVehicleLighting::Scene &scene = {},
+                  bool depthOnly = false) const;
 private:
     // At rest, in the GPU's east/north/up axes.
     struct SkinVertex {

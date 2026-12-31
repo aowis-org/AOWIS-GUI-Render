@@ -127,7 +127,7 @@ std::array<float, 16> deviceDepthMatrix(const QMatrix4x4 &view_projection)
 }
 
 // Main, heatmap bakes, vehicle silhouette atlas, minimap.
-constexpr uint16_t kMapBgfxViewCount = 3 + MapBgfxGlobeSurface::HeatmapPageCount;
+constexpr uint16_t kMapBgfxViewCount = 5 + MapBgfxGlobeSurface::HeatmapPageCount;
 // Room for the editor overlay (one icon quad per visible node) on top of the
 // HUD and imagery: bgfx's defaults are 6 MiB vertices / 2 MiB indices.
 constexpr uint32_t kTransientVertexBytes = 16u << 20;
@@ -2031,6 +2031,7 @@ void MapBgfxMapView::releaseGpuResources()
     this->globe_interaction_projector = GlobeProjector();
     this->entity_style.release();
     this->vehicle_shadow_gpu.release();
+    this->ambient_occlusion_gpu.release();
     this->vehicle_lighting.release();
     this->vehicle_lighting_attempted = false;
     this->vehicle_gpu.clear();
@@ -3297,10 +3298,13 @@ void MapBgfxMapView::renderGlobe(const QSizeF &logical, bool camera_moving)
     else
         this->terrain_physics.reset();
     this->imagery_quad_count = result.tiles_drawn;
-    if (shadows.draw_calls>0)
+    const std::optional<MapBgfxAmbientOcclusionCamera> occlusion =
+        drawAmbientOcclusion(vehicle_poses, vehicle_resources);
+    if (shadows.draw_calls>0 || occlusion)
     {
         // The surface orders its existing heatmap bakes before main.
-        // Include our silhouette atlas in that same reserved view range.
+        // Include our silhouette atlas and the ambient occlusion in that
+        // same reserved view range.
         const std::array<bgfx::ViewId,kMapBgfxViewCount> order =
             mapGlobeVehicleShadowViewOrder<MapBgfxGlobeSurface::HeatmapPageCount>(this->map_view_id);
         bgfx::setViewOrder(this->map_view_id,kMapBgfxViewCount,order.data());
@@ -3351,6 +3355,55 @@ void MapBgfxMapView::renderGlobe(const QSizeF &logical, bool camera_moving)
             pose.wheels,vehicle_resources.uniforms.model_light,lightLocal,BGFX_INVALID_HANDLE,pose.entrance,
             &this->vehicle_lighting,scene);
     }
+    if (occlusion)
+    {
+        this->ambient_occlusion_gpu.apply(this->map_view_id, *occlusion);
+        this->network_frame_stats.draw_calls += 1;
+    }
+}
+
+std::optional<MapBgfxAmbientOcclusionCamera> MapBgfxMapView::drawAmbientOcclusion(
+    const std::vector<MapBgfxGlobeVehicleDrawPose> &poses, const MapBgfxGlobeGpu::Input &resources)
+{
+    if (poses.empty() || !this->globe_surface->mapVisible()
+        || (this->ambient_occlusion_source && !this->ambient_occlusion_source()))
+        return std::nullopt;
+    MapGlobeCameraBasis basis;
+    const QMatrix4x4 from_render_origin = this->globe_camera.viewProjectionMatrix(&basis);
+    const GeoWgs84Ellipsoid::EcefPositionD render_origin = this->globe_camera.renderOriginEcef();
+    const GeoWgs84Ellipsoid::EcefPositionD eye{render_origin.x + double(basis.eye.x()),
+        render_origin.y + double(basis.eye.y()), render_origin.z + double(basis.eye.z())};
+    constexpr double reach_m = MapBgfxAmbientOcclusionGpu::ReachM;
+    std::vector<const MapBgfxGlobeVehicleDrawPose *> close_by;
+    for (const MapBgfxGlobeVehicleDrawPose &pose : poses)
+        if (pose.gpu != nullptr
+            && std::hypot(pose.origin.x - eye.x, pose.origin.y - eye.y, pose.origin.z - eye.z) < reach_m)
+            close_by.push_back(&pose);
+    double longitude = 0.0;
+    double latitude = 0.0;
+    if (close_by.empty() || !GeoWgs84Ellipsoid::ecefToGeodetic(eye, &longitude, &latitude))
+        return std::nullopt;
+    const MapBgfxAmbientOcclusionCamera camera = MapBgfxAmbientOcclusionCamera::make(
+        this->globe_camera.viewProjectionMatrixForOrigin(eye), reach_m);
+    const bgfx::ProgramHandle program =
+        resources.programs[static_cast<std::size_t>(MapBgfxGlobeProgram::Model)];
+    if (!camera.valid() || !bgfx::isValid(program) || !bgfx::isValid(resources.uniforms.model_light)
+        || !this->ambient_occlusion_gpu.begin(this->occlusion_depth_view_id, this->occlusion_view_id,
+            this->last_physical_size.width(), this->last_physical_size.height(), &MapBgfxBackend::loadProgram))
+        return std::nullopt;
+    const bool from_zero = deviceDepthFromZero();
+    unsigned draws = unsigned(this->globe_surface->drawDepth(this->occlusion_depth_view_id,
+        camera.depthMatrix(from_render_origin, from_zero), longitude, latitude, reach_m));
+    for (const MapBgfxGlobeVehicleDrawPose *const pose : close_by)
+        draws += pose->gpu->draw(this->occlusion_depth_view_id, program, resources.uniforms.view_projection,
+            resources.albedo_sampler,
+            camera.depthMatrix(this->globe_camera.viewProjectionMatrixForOrigin(pose->origin), from_zero)
+                * pose->basis,
+            pose->wheels, resources.uniforms.model_light, QVector3D(0, 0, 1),
+            this->ambient_occlusion_gpu.opaquePixel(), pose->entrance, nullptr, {}, true);
+    this->ambient_occlusion_gpu.occlude(this->occlusion_view_id, camera);
+    this->network_frame_stats.draw_calls += draws + 1;
+    return camera;
 }
 
 bool MapBgfxMapView::drawnTerrainHeight(double longitude_deg, double latitude_deg, double *height_m,
@@ -4178,6 +4231,12 @@ uint32_t MapBgfxMapView::currentSwapChainFlags() const
 #endif
 }
 
+void MapBgfxMapView::setAmbientOcclusionSource(std::function<bool()> source)
+{
+    this->ambient_occlusion_source = std::move(source);
+    requestRedraw();
+}
+
 void MapBgfxMapView::setAntialiasingSamplesSource(std::function<int()> source)
 {
     this->antialiasing_samples_source = std::move(source);
@@ -4261,8 +4320,10 @@ bool MapBgfxMapView::adoptInitializedDevice()
         return false;
     }
     this->map_view_id = views.at(0);
-    this->vehicle_shadow_view_id = views.at(kMapBgfxViewCount - 2);
-    this->minimap_view_id = views.at(kMapBgfxViewCount - 1);
+    this->vehicle_shadow_view_id = views.at(kMapBgfxViewCount - 4);
+    this->minimap_view_id = views.at(kMapBgfxViewCount - 3);
+    this->occlusion_depth_view_id = views.at(kMapBgfxViewCount - 2);
+    this->occlusion_view_id = views.at(kMapBgfxViewCount - 1);
     bgfx::setViewFrameBuffer(this->minimap_view_id, BGFX_INVALID_HANDLE);
     // Keep the existing native window on bgfx's default swapchain.
     // Secondary-window framebuffer ownership is deliberately separate.

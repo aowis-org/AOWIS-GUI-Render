@@ -174,6 +174,12 @@ public:
     FrameResult render(bgfx::ViewId view, const MapGlobeCamera &camera,
                        MapBgfx2dImageryGpu *imagery, const FrameInputs &inputs);
 
+    // Only the depth of the tiles around a place, as drawn by render() before
+    // in this frame. clip: from positions relative to the render origin, in
+    // the device's depth range. The number of draw calls.
+    int drawDepth(bgfx::ViewId view, const QMatrix4x4 &clip, double longitude, double latitude,
+                  double reach_m);
+
     bool hasPendingTerrainMeshes() const;
     // Changes whenever the drawn terrain geometry changes (window rebuilt,
     // terrain meshes applied, render origin rebased): what is draped on it

@@ -267,6 +267,32 @@ void MapBgfxGlobeSurface::setHillshadeVisible(bool visible)
     this->hillshade_visible = visible;
 }
 
+int MapBgfxGlobeSurface::drawDepth(bgfx::ViewId view, const QMatrix4x4 &clip, double longitude,
+                                   double latitude, double reach_m)
+{
+    if (!ready() || !this->map_visible || this->window_upload_pending
+        || !bgfx::isValid(this->terrain_buffers.window()))
+        return 0;
+    MapBgfxGlobeTerrainGpu::Frame frame;
+    std::copy_n(clip.constData(), 16, frame.view_projection.begin());
+    int draws = 0;
+    for (const MapGlobeSurfaceTile &tile : this->surface_preparation.windowTiles())
+    {
+        if (tile.index_count <= 0 || tile.vertex_count <= 0
+            || !mapBgfxTileNear(tile, longitude, latitude, reach_m))
+            continue;
+        const bgfx::IndexBufferHandle indices = tile.adaptive_indices.isEmpty()
+            ? this->tile_index_pool.get(tile.grid_cell_count)
+            : this->tile_index_pool.getAdaptive(tile.adaptive_index_revision,
+                {tile.adaptive_indices.constData(), std::size_t(tile.adaptive_indices.size())});
+        if (this->terrain_gpu.drawTileDepth(view, this->terrain_buffers.window(),
+                                            std::uint32_t(tile.first_vertex),
+                                            std::uint32_t(tile.vertex_count), indices, frame))
+            ++draws;
+    }
+    return draws;
+}
+
 bool MapBgfxGlobeSurface::hasPendingTerrainMeshes() const
 {
     return this->surface_preparation.hasPendingTerrainMeshes();

@@ -193,6 +193,22 @@ bool MapBgfxGlobeTerrainGpu::drawTile(bgfx::ViewId view,
     return true;
 }
 
+bool MapBgfxGlobeTerrainGpu::drawTileDepth(bgfx::ViewId view,
+                                           bgfx::DynamicVertexBufferHandle vertices,
+                                           std::uint32_t first_vertex, std::uint32_t vertex_count,
+                                           bgfx::IndexBufferHandle indices, const Frame &frame) const
+{
+    if (!this->ready() || !bgfx::isValid(vertices) || !bgfx::isValid(indices) || vertex_count == 0)
+        return false;
+    bgfx::setVertexBuffer(0, vertices, first_vertex, vertex_count);
+    bgfx::setIndexBuffer(indices);
+    bgfx::setTexture(0, this->tile_sampler, this->missing_texture, std::uint32_t(kTileSamplerFlags));
+    bindSurface(frame, kWholeTexture);
+    bgfx::setState(BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LEQUAL);
+    bgfx::submit(view, this->surface_program);
+    return true;
+}
+
 bool MapBgfxGlobeTerrainGpu::drawWireframe(bgfx::ViewId view,
                                            bgfx::DynamicVertexBufferHandle vertices,
                                            std::uint32_t vertex_count, const Frame &frame) const

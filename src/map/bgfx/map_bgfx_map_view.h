@@ -10,6 +10,7 @@
 #include "map/bgfx/map_bgfx_globe_network.h"
 #include "map/bgfx/map_bgfx_globe_vehicle_gpu.h"
 #include "map/render/map_globe_character.h"
+#include "map/bgfx/map_bgfx_ambient_occlusion_gpu.h"
 #include "map/bgfx/map_bgfx_globe_vehicle_shadow_gpu.h"
 #include "map/bgfx/map_bgfx_globe_icon_index.h"
 #include "map/bgfx/map_bgfx_globe_height_cache.h"
@@ -176,6 +177,9 @@ public:
     // WebAssembly ignores it (the browser multisamples the canvas, see
     // createBrowserContext()).
     void setAntialiasingSamplesSource(std::function<int()> source);
+    // Ambient occlusion around vehicles and people on the globe, read live.
+    // Unset: on.
+    void setAmbientOcclusionSource(std::function<bool()> source);
     // Tank and reservoir model textures (host assets).
     void setGlobeModelImages(const QImage &tank_albedo, const QImage &reservoir_albedo);
     // HUD assets and host settings: button images, the navigation keys shown
@@ -765,6 +769,12 @@ private:
     std::optional<MapGlobeVehicleBounds> vehicle_bounds;
     MapBgfxGlobeVehicleGpu vehicle_gpu;
     MapBgfxGlobeVehicleShadowGpu vehicle_shadow_gpu;
+    MapBgfxAmbientOcclusionGpu ambient_occlusion_gpu;
+    std::function<bool()> ambient_occlusion_source;
+    // Depth and occlusion of what is near, before the map view. nullopt:
+    // nothing to apply in this frame.
+    std::optional<MapBgfxAmbientOcclusionCamera> drawAmbientOcclusion(
+        const std::vector<MapBgfxGlobeVehicleDrawPose> &poses, const MapBgfxGlobeGpu::Input &resources);
     MapBgfxGlobeVehicleLighting vehicle_lighting;
     bool vehicle_lighting_attempted = false;
     // The player as seen from behind, on foot or in the seat of a vehicle.
@@ -1006,6 +1016,8 @@ private:
     MapUndergroundMode underground_mode = MapUndergroundMode::XRay;
     bgfx::ViewId map_view_id = 0;
     bgfx::ViewId minimap_view_id = 0;
+    bgfx::ViewId occlusion_depth_view_id = 0;
+    bgfx::ViewId occlusion_view_id = 0;
     bgfx::ViewId vehicle_shadow_view_id = 0;
     bool minimap_expanded = false;
     double minimap_progress = 0.0;

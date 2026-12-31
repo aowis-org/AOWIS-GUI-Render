@@ -93,7 +93,7 @@ int main()
                 CHECK(near((vk[0]+1)/2,uv[0]) && near((1-vk[1])/2,uv[1]));
             }
     const auto order = mapGlobeVehicleShadowViewOrder<4>(17);
-    CHECK((order==std::array<std::uint16_t,7>{22,18,19,20,21,17,23}));
+    CHECK((order==std::array<std::uint16_t,9>{22,18,19,20,21,24,25,17,23}));
     auto sorted = order;
     std::sort(sorted.begin(),sorted.end());
     for (std::size_t i=0;i<sorted.size();++i) CHECK(sorted[i]==17+i);
