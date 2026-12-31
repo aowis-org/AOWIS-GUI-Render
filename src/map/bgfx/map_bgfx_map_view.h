@@ -33,6 +33,7 @@
 #include "map/render/map_globe_terrain_physics.h"
 #include "map/render/map_globe_character_cloth.h"
 #include "map/render/map_globe_character_face.h"
+#include "map/render/map_globe_character_eyes.h"
 #include "map/render/map_globe_character_seat.h"
 #include "map/render/map_network_render_symbology.h"
 #include "map/render/map_render_types.h"
@@ -788,6 +789,7 @@ private:
         MapGlobeCharacterAnimator animator;
         MapGlobeCharacterCloth cloth;
         MapGlobeCharacterFace face;
+        MapGlobeCharacterEyes eyes;
         double cloth_seconds = 0.0; // since the cloth moved last
         double up_mps = 0.0;
         bool airborne = false;
@@ -801,6 +803,17 @@ private:
         void clear();
     };
     PlayerFigure player_figure;
+    // The player sees himself while Caps Lock is on, looking out of his figure.
+    enum class OwnView { None, OnFoot, Seated };
+    OwnView own_view = OwnView::None;
+    bool caps_lock = false;
+    void noteCapsLock(const QKeyEvent &event);
+    // Where the figure's eyes are, once it has moved in this frame. True if
+    // that changes what `before` said.
+    bool placeOwnEyes(MapGlobeWalking &walking, const std::optional<QVector3D> &before, double seconds);
+    std::optional<QVector3D> own_eyes; // in the figure's axes, smoothed
+    struct VehiclePose { GeoWgs84Ellipsoid::EcefPositionD origin; QMatrix4x4 basis; };
+    std::optional<VehiclePose> occupiedVehiclePose(MapGlobeSeat *seat) const;
     std::function<QByteArray()> player_figure_source;
     unsigned faces_bound = 0; // so that companions do not blink together
     // Everybody else, each with a pose of his own.

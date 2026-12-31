@@ -378,6 +378,9 @@ if(AOWIS_RENDER_BUILD_GLOBE_MODELS)
         src/map/render/map_globe_character_face.cpp
         src/map/render/map_globe_character_seat.h
         src/map/render/map_globe_character_seat.cpp
+        src/map/render/map_caps_lock.h
+        src/map/render/map_globe_character_eyes.h
+        src/map/render/map_globe_character_eyes.cpp
         src/map/render/map_globe_character_limbs.h
         src/map/render/map_globe_companion.h
         src/map/render/map_globe_stroller.h
@@ -461,6 +464,10 @@ if(AOWIS_RENDER_BUILD_GLOBE_MODELS)
         target_link_libraries(aowis-render-globe-character-face-tests PRIVATE AOWIS::RenderGlobe)
         add_test(NAME aowis-render-globe-character-face COMMAND aowis-render-globe-character-face-tests)
         set_tests_properties(aowis-render-globe-character-face PROPERTIES LABELS "aowis;geometry")
+        add_executable(aowis-render-globe-character-eyes-tests tests/render_globe_character_eyes_test.cpp)
+        target_link_libraries(aowis-render-globe-character-eyes-tests PRIVATE AOWIS::RenderGlobe)
+        add_test(NAME aowis-render-globe-character-eyes COMMAND aowis-render-globe-character-eyes-tests)
+        set_tests_properties(aowis-render-globe-character-eyes PROPERTIES LABELS "aowis;geometry")
         add_executable(aowis-render-globe-companion-tests tests/render_globe_companion_test.cpp)
         target_link_libraries(aowis-render-globe-companion-tests PRIVATE AOWIS::RenderGlobe)
         add_test(NAME aowis-render-globe-companion COMMAND aowis-render-globe-companion-tests)

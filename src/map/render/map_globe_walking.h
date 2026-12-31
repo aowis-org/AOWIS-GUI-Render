@@ -197,6 +197,12 @@ public:
 
     // What is drawn: from the eyes, from behind, or the boarding animation.
     MapGlobeEyePose eyePose() const;
+    // Looking out of the visible figure instead of from the usual height: from
+    // there to its eyes [m, ECEF]. No effect on the other cameras.
+    void setFigureEyes(const std::optional<QVector3D> &offset) { this->figure_eyes = offset; }
+    const std::optional<QVector3D> &figureEyes() const { return this->figure_eyes; }
+    // On foot or in the driver's seat, not seen from outside.
+    bool ownEyes() const { return !this->boarding_pose && !followCamera() && !chaseCamera(); }
     // From the walker's eyes, whichever camera is chosen.
     MapGlobeEyePose headPose() const;
 
@@ -233,6 +239,7 @@ private:
     MapGlobeStance taken_stance = MapGlobeStance::Upright;
     MapGlobePosture current_posture;
     std::optional<MapGlobeEyePose> boarding_pose;
+    std::optional<QVector3D> figure_eyes;
     bool driving_vehicle = false;
     bool cockpit_camera = false;
     double driving_yaw = 0.0;

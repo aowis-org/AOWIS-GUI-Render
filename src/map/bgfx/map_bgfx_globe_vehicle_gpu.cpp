@@ -1,4 +1,5 @@
 #include "map/bgfx/map_bgfx_globe_vehicle_gpu.h"
+#include "map/render/map_globe_character_eyes.h"
 #include "map/render/map_globe_vehicle_wheels.h"
 #include "map/render/map_globe_vehicle_color.h"
 #include <array>
@@ -123,6 +124,7 @@ bgfx::VertexLayout vertexLayout()
 MapBgfxGlobeVehicleGpu::Lasting::~Lasting()
 {
     if (bgfx::isValid(this->indices)) bgfx::destroy(this->indices);
+    if (bgfx::isValid(this->headless_indices)) bgfx::destroy(this->headless_indices);
     if (bgfx::isValid(this->texture)) bgfx::destroy(this->texture);
     if (bgfx::isValid(this->detail)) bgfx::destroy(this->detail);
 }
@@ -238,6 +240,13 @@ bool MapBgfxGlobeVehicleGpu::upload(const MapGlobeVehicleAsset &asset, bool arti
                 batch.skinned_vertices = bgfx::createDynamicVertexBuffer(vertexMemory,layout);
                 batch.lasting->indices = bgfx::createIndexBuffer(bgfx::copy(primitive.indices.constData(),
                     static_cast<uint32_t>(primitive.indices.size()*sizeof(quint32))),BGFX_BUFFER_INDEX32);
+                const std::vector<quint32> headless = mapGlobeIndicesWithoutHead(asset,primitive);
+                batch.lasting->only_head = headless.empty();
+                if (!headless.empty() && headless.size() < std::size_t(primitive.indices.size())) {
+                    batch.lasting->headless_indices = bgfx::createIndexBuffer(bgfx::copy(headless.data(),
+                        static_cast<uint32_t>(headless.size()*sizeof(quint32))),BGFX_BUFFER_INDEX32);
+                    if (!bgfx::isValid(batch.lasting->headless_indices)) { clear(); return false; }
+                }
             }
             else batch.vertices = bgfx::createVertexBuffer(vertexMemory,layout);
             batch.lasting->texture = createTexture(image,image.width() > 64 || image.height() > 32);
@@ -309,7 +318,7 @@ unsigned MapBgfxGlobeVehicleGpu::draw(bgfx::ViewId view, bgfx::ProgramHandle pro
     const aowis::physics::VehicleWheelStates *wheels, bgfx::UniformHandle modelLight, const QVector3D &lightLocal,
     bgfx::TextureHandle shadowMask, const MapGlobeEntrancePose &entrance,
     const MapBgfxGlobeVehicleLighting *lighting, const MapBgfxGlobeVehicleLighting::Scene &scene,
-    bool depthOnly) const
+    bool depthOnly, bool withoutHead) const
 {
     if (!bgfx::isValid(program) || !bgfx::isValid(viewProjection) || !bgfx::isValid(sampler)) return 0;
     const bool mask = bgfx::isValid(shadowMask);
@@ -392,9 +401,11 @@ unsigned MapBgfxGlobeVehicleGpu::draw(bgfx::ViewId view, bgfx::ProgramHandle pro
         for (const Batch &batch : this->batches) {
             if (batch.blend != blend) continue;
             if (mask && depthOnly && batch.material.fibres) continue;
+            if (withoutHead && batch.skin && batch.lasting->only_head) continue;
             if (bgfx::isValid(batch.skinned_vertices)) {
                 bgfx::setVertexBuffer(0,batch.skinned_vertices);
-                bgfx::setIndexBuffer(batch.lasting->indices);
+                bgfx::setIndexBuffer(withoutHead && bgfx::isValid(batch.lasting->headless_indices)
+                    ? batch.lasting->headless_indices : batch.lasting->indices);
             }
             else bgfx::setVertexBuffer(0,batch.vertices);
             const bool articulatedEntrance = animateEntrance && batch.entrance_part >= 0;

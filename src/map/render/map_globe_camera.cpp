@@ -29,7 +29,7 @@ constexpr double GlobeHorizonMarginM = 50000.0;
 
 void globeNearFarPlanesM(
     double distance_m, const GeoWgs84Ellipsoid::EcefPositionD &eye,
-    double vertical_exaggeration, double *near_plane_m, double *far_plane_m)
+    double vertical_exaggeration, double nearest_m, double *near_plane_m, double *far_plane_m)
 {
     const MapGlobeVerticalTransform transform(vertical_exaggeration);
     const double visible_distance_m = MapGlobeVisibility::farVisibleDistanceM(
@@ -37,7 +37,7 @@ void globeNearFarPlanesM(
         GeoWgs84Ellipsoid::PolarRadiusM,
         transform.terrainHeightM(MapGlobeVisibility::MinimumLandElevationM),
         transform.terrainHeightM(MapGlobeVisibility::MaximumLandElevationM));
-    *near_plane_m = qMax(0.1, distance_m * 0.001);
+    *near_plane_m = qMax(nearest_m, distance_m * 0.001);
     *far_plane_m = qMax(*near_plane_m * 10.0,
         qMax(visible_distance_m, distance_m) + GlobeHorizonMarginM);
 }
@@ -139,7 +139,7 @@ QMatrix4x4 MapGlobeCamera::viewProjectionMatrixForOrigin(
             this->yaw_deg, bounded_pitch_deg, bounded_distance_m,
             this->vertical_offset_m, this->camera_collision_lift_m);
     globeNearFarPlanesM(bounded_distance_m, eye_ecef, this->vertical_exaggeration,
-                       &near_plane_m, &far_plane_m);
+                       this->eye_pose ? this->nearest_m : NearestM, &near_plane_m, &far_plane_m);
 
     QMatrix4x4 projection;
     projection.perspective(

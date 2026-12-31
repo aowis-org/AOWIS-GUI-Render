@@ -40,6 +40,7 @@ public:
     // uses exactly the same transforms as the normal model. A ready lighting
     // replaces program and modelLight for the visible model. A depthOnly mask
     // writes no colour and leaves out hair, which is no closed surface.
+    // withoutHead: a figure as seen out of its own eyes (mapGlobeIndicesWithoutHead()).
     unsigned draw(bgfx::ViewId view, bgfx::ProgramHandle program,
                   bgfx::UniformHandle viewProjection, bgfx::UniformHandle sampler,
                   const QMatrix4x4 &clipFromVehicle,
@@ -50,7 +51,7 @@ public:
                   const MapGlobeEntrancePose &entrance = {},
                   const MapBgfxGlobeVehicleLighting *lighting = nullptr,
                   const MapBgfxGlobeVehicleLighting::Scene &scene = {},
-                  bool depthOnly = false) const;
+                  bool depthOnly = false, bool withoutHead = false) const;
 private:
     // At rest, in the GPU's east/north/up axes.
     struct SkinVertex {
@@ -63,6 +64,9 @@ private:
     // Destroyed with the last batch that draws them.
     struct Lasting {
         bgfx::IndexBufferHandle indices = BGFX_INVALID_HANDLE;
+        // Without the head, invalid if that changes nothing.
+        bgfx::IndexBufferHandle headless_indices = BGFX_INVALID_HANDLE;
+        bool only_head = false;
         bgfx::TextureHandle texture = BGFX_INVALID_HANDLE;
         bgfx::TextureHandle detail = BGFX_INVALID_HANDLE;
         Lasting() = default;

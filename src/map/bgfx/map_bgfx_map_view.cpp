@@ -1,5 +1,6 @@
 #include "map/bgfx/map_bgfx_map_view.h"
 #include "map/render/map_globe_figure_preview.h"
+#include "map/render/map_caps_lock.h"
 #include "map/bgfx/map_bgfx_ground_depth.h"
 #include "map/bgfx/map_bgfx_hillshade_light.h"
 #include <functional>
@@ -655,6 +656,8 @@ bool MapBgfxMapView::eventFilter(QObject *watched, QEvent *event)
             this->navigation_cancel();
         this->hud.closePopup();
     }
+    if (watched == this->native_window && (event->type() == QEvent::KeyPress || event->type() == QEvent::KeyRelease))
+        noteCapsLock(*static_cast<QKeyEvent *>(event));
     if (watched == this->native_window && this->initialized)
     {
         if (event->type() == QEvent::ShortcutOverride
@@ -717,8 +720,19 @@ bool MapBgfxMapView::eventFilter(QObject *watched, QEvent *event)
     return QObject::eventFilter(watched, event);
 }
 
+void MapBgfxMapView::noteCapsLock(const QKeyEvent &event)
+{
+    const std::optional<bool> now = mapCapsLock(event, this->caps_lock);
+    if (!now || *now == this->caps_lock)
+        return;
+    this->caps_lock = *now;
+    requestRedraw();
+}
+
 bool MapBgfxMapView::handleKeyPress(QKeyEvent *event)
 {
+    if (event != nullptr)
+        noteCapsLock(*event);
     if (handleHudKeyPress(event))
         return true;
     return this->initialized && this->navigation_key_press
@@ -727,6 +741,8 @@ bool MapBgfxMapView::handleKeyPress(QKeyEvent *event)
 
 bool MapBgfxMapView::handleKeyRelease(QKeyEvent *event)
 {
+    if (event != nullptr)
+        noteCapsLock(*event);
     const std::optional<MapGlobeEyePose> &eye_pose = this->map_model->globeEyePose();
     if (event && eye_pose && eye_pose->ground_walk)
     {
@@ -918,6 +934,7 @@ MapGlobeWalkingStep MapBgfxMapView::advanceWalkingPhysics(
         walking.toggleWalkingCamera();
         this->player_figure.animator.reset(walking.headingDeg());
         this->player_figure.feet.reset();
+        walking.setFigureEyes(std::nullopt);
         this->hud.setChaseCamera(walking.followCamera());
         advancePlayerFigure(walking, 0.0);
         requestRedraw();
@@ -926,6 +943,7 @@ MapGlobeWalkingStep MapBgfxMapView::advanceWalkingPhysics(
     if (!MapGlobeTerrainPhysics::enabled())
     {
         this->hud.setChaseCamera(walking.followCamera());
+        walking.setFigureEyes(std::nullopt);
         advancePlayerFigure(walking, seconds);
         return MapGlobeWalkingStep::Unavailable;
     }
@@ -952,6 +970,9 @@ MapGlobeWalkingStep MapBgfxMapView::advanceWalkingPhysics(
             this->desert_buggy.ready ? this->desert_buggy.bounds : std::nullopt, this->desert_buggy.collisionShape());
     else
         this->terrain_physics.clearVehicleColliders();
+    // The physics goes by the player's place, not by where the figure's eyes are.
+    const std::optional<QVector3D> previous_eyes = walking.figureEyes();
+    walking.setFigureEyes(std::nullopt);
     const bool previous_cockpit = walking.cockpitCamera();
     if (this->vehicle_camera_toggle_pending)
     {
@@ -1012,10 +1033,11 @@ MapGlobeWalkingStep MapBgfxMapView::advanceWalkingPhysics(
     if (this->terrain_physics.captureVehicleStates(
             std::span(this->vehicles.data(), std::size_t(this->vehicles.size()))))
         requestRedraw();
+    const bool eyes_moved = placeOwnEyes(walking, previous_eyes, seconds);
     // A temporary in-seat fallback can already have the exact cockpit pose.
     // Still publish an explicit C toggle (including cleared transition state)
     // so hosts that copy back only Moved steps retain the requested mode.
-    return camera_mode_changed ? MapGlobeWalkingStep::Moved : step;
+    return camera_mode_changed || eyes_moved ? MapGlobeWalkingStep::Moved : step;
 }
 
 void MapBgfxMapView::PlayerFigure::clear()
@@ -1064,13 +1086,17 @@ void MapBgfxMapView::settleSeatedFigure(PlayerFigure &figure, double seconds)
 void MapBgfxMapView::advancePlayerFigure(const MapGlobeWalking &walking, double seconds)
 {
     PlayerFigure &figure = this->player_figure;
-    figure.visible = walking.playerFigureVisible();
+    this->own_view = !this->caps_lock || !walking.ownEyes() ? OwnView::None
+        : walking.drivingVehicle() ? OwnView::Seated : OwnView::OnFoot;
+    const bool own = this->own_view == OwnView::OnFoot;
+    figure.visible = walking.playerFigureVisible() || own;
+    figure.animator.setLook(own ? std::optional<double>(walking.headingDeg()) : std::nullopt);
     figure.animator.setCrouch(walking.crouchShare());
     figure.animator.setPosture(walking.posture());
-    if (!walking.followCamera())
+    if (!figure.visible)
     {
         figure.feet.reset();
-        if (!this->terrain_physics.seatedFigureVisible())
+        if (!this->terrain_physics.seatedFigureVisible() && this->own_view != OwnView::Seated)
             figure.seated = false;
         else if (seconds > 0.0)
             settleSeatedFigure(figure, seconds);
@@ -1080,6 +1106,7 @@ void MapBgfxMapView::advancePlayerFigure(const MapGlobeWalking &walking, double 
     if (!figure.feet)
     {
         figure.animator.reset(walking.headingDeg());
+        figure.animator.setLook(own ? std::optional<double>(walking.headingDeg()) : std::nullopt);
         figure.animator.setCrouch(walking.crouchShare());
         figure.animator.setPosture(walking.posture());
         figure.ground_normal = {};
@@ -1211,6 +1238,7 @@ bool MapBgfxMapView::preparePlayerFigure(PlayerFigure &figure, const QByteArray 
     }
     figure.cloth.build(figure.asset);
     figure.face.bind(figure.asset, 0);
+    figure.eyes.bind(figure.asset);
     // Arms and legs reach out of the rest pose, a jump lifts the feet.
     figure.bounds = *rest;
     figure.bounds.minimum.x -= 0.3;
@@ -1542,6 +1570,83 @@ QVector3D cameraInModel(const GeoWgs84Ellipsoid::EcefPositionD &camera, const Ge
     return {QVector3D::dotProduct(away, basis.column(0).toVector3D()), QVector3D::dotProduct(away, basis.column(2).toVector3D()),
             QVector3D::dotProduct(away, basis.column(1).toVector3D())};
 }
+
+// Where a camera looks, in the same axes.
+QVector3D directionInModel(const QQuaternion &orientation, const QMatrix4x4 &basis)
+{
+    const QVector3D forward = orientation.rotatedVector(QVector3D(0, 0, -1));
+    return {QVector3D::dotProduct(forward, basis.column(0).toVector3D()), QVector3D::dotProduct(forward, basis.column(2).toVector3D()),
+            QVector3D::dotProduct(forward, basis.column(1).toVector3D())};
+}
+}
+
+std::optional<MapBgfxMapView::VehiclePose> MapBgfxMapView::occupiedVehiclePose(MapGlobeSeat *seat) const
+{
+    for (const MapGlobeVehiclePlacement &vehicle : this->vehicles)
+    {
+        if (vehicle.id != this->terrain_physics.occupiedVehicleId() || !vehicle.physical_state)
+            continue;
+        const std::optional<MapGlobeVehicleBounds> &bounds = vehicle.kind == MapGlobeVehicleKind::Sherp ? this->vehicle_bounds
+            : vehicle.kind == MapGlobeVehicleKind::Motorbike ? this->motorbike_bounds
+            : vehicle.kind == MapGlobeVehicleKind::Buggy ? this->buggy.bounds : this->desert_buggy.bounds;
+        if (!bounds)
+            return std::nullopt;
+        // As it is drawn.
+        const aowis::physics::BodyState &state = *vehicle.physical_state;
+        const aowis::physics::Vector origin = mapGlobeVehicleModelOrigin(state, *bounds);
+        VehiclePose pose;
+        pose.origin = {origin.x, origin.y, origin.z};
+        pose.basis.setColumn(0, QVector4D(float(state.axisX.x), float(state.axisX.y), float(state.axisX.z), 0.0f));
+        pose.basis.setColumn(1, QVector4D(float(-state.axisZ.x), float(-state.axisZ.y), float(-state.axisZ.z), 0.0f));
+        pose.basis.setColumn(2, QVector4D(float(state.axisY.x), float(state.axisY.y), float(state.axisY.z), 0.0f));
+        *seat = mapGlobeSeat(vehicle.kind);
+        return pose;
+    }
+    return std::nullopt;
+}
+
+bool MapBgfxMapView::placeOwnEyes(MapGlobeWalking &walking, const std::optional<QVector3D> &before, double seconds)
+{
+    const PlayerFigure &figure = this->player_figure;
+    std::optional<QVector3D> offset;
+    if (this->own_view != OwnView::None && figure.ready && walking.ownEyes())
+    {
+        const MapGlobeEyePose usual = walking.eyePose();
+        std::vector<QMatrix4x4> matrices;
+        std::optional<VehiclePose> place;
+        if (this->own_view == OwnView::Seated)
+        {
+            MapGlobeSeat seat;
+            place = occupiedVehiclePose(&seat);
+            if (place)
+                matrices = mapGlobeSeatedPose(figure.asset, seat, float(figure.bounds.maximum.y));
+        }
+        else if (figure.feet)
+        {
+            place = VehiclePose{*figure.feet, figureBasis(figure)};
+            matrices = figure.animator.skinMatrices(figure.asset);
+        }
+        std::optional<QVector3D> eye = !place || matrices.empty() ? std::nullopt
+            : figure.eyes.eye(matrices, directionInModel(usual.orientation, place->basis),
+                              this->own_view == OwnView::Seated ? 0.0 : figure.animator.uprightShare());
+        if (eye)
+        {
+            // Steps rock the head; eyes make up for some of that.
+            if (this->own_eyes && (*eye - *this->own_eyes).length() < 0.6f)
+                eye = *this->own_eyes + (*eye - *this->own_eyes) * float(1.0 - std::exp(-std::max(0.0, seconds) / 0.10));
+            this->own_eyes = eye;
+            const QVector3D away = place->basis.mapVector(QVector3D(eye->x(), eye->z(), eye->y()));
+            const QVector3D by(float(place->origin.x - usual.eye.x + double(away.x())), float(place->origin.y - usual.eye.y + double(away.y())),
+                               float(place->origin.z - usual.eye.z + double(away.z())));
+            // Somebody else's idea of where he is.
+            if (by.length() < 1.5f)
+                offset = by;
+        }
+    }
+    if (!offset)
+        this->own_eyes.reset();
+    walking.setFigureEyes(offset);
+    return offset.has_value() != before.has_value() || (offset && (*offset - *before).length() > 1e-4f);
 }
 
 void MapBgfxMapView::showPlayerFigure(PlayerFigure &figure, const std::vector<QMatrix4x4> &matrices)
@@ -1558,14 +1663,20 @@ void MapBgfxMapView::appendSeatedFigures(const MapGlobeVehiclePlacement &vehicle
     if (vehicle.id != this->terrain_physics.occupiedVehicleId())
         return;
     const MapBgfxGlobeVehicleDrawPose pose = poses.back();
-    if (this->terrain_physics.seatedFigureVisible())
+    const bool own = this->own_view == OwnView::Seated;
+    if (this->terrain_physics.seatedFigureVisible() || own)
     {
         MapGlobeSeat seat = mapGlobeSeat(vehicle.kind);
         if (vehicle.kind == MapGlobeVehicleKind::Motorbike && vehicle.wheel_states && this->motorbike_gpu.wheelRig())
             mapGlobeTurnHandlebar(seat, this->motorbike_gpu.wheelRig()->steeringPivot,
                                   this->motorbike_gpu.wheelRig()->steeringAxis, (*vehicle.wheel_states)[0].steerAngle);
         if (loadPlayerFigure())
+        {
+            const std::size_t before = poses.size();
             appendSeatedFigure(this->player_figure, seat, vehicle, pose, poses);
+            if (poses.size() > before)
+                poses.back().without_head = own;
+        }
     }
     // The passenger is also seen from the driver's own eyes.
     const std::optional<MapGlobeSeat> passenger = mapGlobePassengerSeat(vehicle.kind);
@@ -1616,7 +1727,10 @@ void MapBgfxMapView::appendSeatedFigure(PlayerFigure &figure, const MapGlobeSeat
     std::optional<QVector3D> camera;
     if (this->map_model->globeEyePose())
         camera = cameraInModel(this->map_model->globeEyePose()->eye, pose.origin, pose.basis);
-    figure.face.advance(figure.cloth_seconds, matrices, camera, 0.0);
+    if (this->own_view == OwnView::Seated && &figure == &this->player_figure && this->map_model->globeEyePose())
+        figure.eyes.look(matrices, directionInModel(this->map_model->globeEyePose()->orientation, pose.basis));
+    else
+        figure.face.advance(figure.cloth_seconds, matrices, camera, 0.0);
     const double east = std::sin(heading) * moving.y() + std::cos(heading) * moving.x();
     const double north = std::cos(heading) * moving.y() - std::sin(heading) * moving.x();
     figure.cloth.advance(figure.cloth_seconds, matrices, heading * 180.0 / std::numbers::pi, east, north, moving.z(), false);
@@ -1660,15 +1774,20 @@ void MapBgfxMapView::appendFiguresOnFoot(std::vector<MapBgfxGlobeVehicleDrawPose
         PlayerFigure *figure;
         std::vector<QMatrix4x4> matrices;
         QVector3D camera;
+        std::optional<QVector3D> own_look; // out of these eyes
     };
     std::vector<Step> steps;
     const std::function<void(PlayerFigure &)> add = [&](PlayerFigure &figure)
     {
         if (figure.visible && figure.feet && figure.ready)
-            steps.push_back({&figure, {}, cameraInModel(eye, *figure.feet, figureBasis(figure))});
+            steps.push_back({&figure, {}, cameraInModel(eye, *figure.feet, figureBasis(figure)), std::nullopt});
     };
     if (on_ground && this->player_figure.visible && loadPlayerFigure())
+    {
         add(this->player_figure);
+        if (this->own_view == OwnView::OnFoot && !steps.empty())
+            steps.front().own_look = directionInModel(this->map_model->globeEyePose()->orientation, figureBasis(this->player_figure));
+    }
     for (const std::unique_ptr<CompanionFigure> &companion : this->companion_figures)
         if (companion->figure.visible && loadCompanionFigure(*companion))
             add(companion->figure);
@@ -1678,7 +1797,10 @@ void MapBgfxMapView::appendFiguresOnFoot(std::vector<MapBgfxGlobeVehicleDrawPose
         figure.cloth.sit(false);
         figure.cloth.lie(figure.animator.posture().low());
         step.matrices = figure.animator.skinMatrices(figure.asset);
-        figure.face.advance(figure.cloth_seconds, step.matrices, step.camera, figure.animator.runShare());
+        if (step.own_look)
+            figure.eyes.look(step.matrices, *step.own_look);
+        else
+            figure.face.advance(figure.cloth_seconds, step.matrices, step.camera, figure.animator.runShare());
         figure.cloth.advance(figure.cloth_seconds, step.matrices, figure.animator.headingDeg(), figure.animator.eastMps(),
                              figure.animator.northMps(), figure.up_mps, figure.airborne,
                              std::max(figure.animator.crouchShare(), figure.animator.posture().low()));
@@ -1696,7 +1818,12 @@ void MapBgfxMapView::appendFiguresOnFoot(std::vector<MapBgfxGlobeVehicleDrawPose
         move(step);
 #endif
     for (const Step &step : steps)
+    {
+        const std::size_t before = poses.size();
         appendPlayerFigure(*step.figure, step.matrices, poses);
+        if (poses.size() > before)
+            poses.back().without_head = step.own_look.has_value();
+    }
 }
 
 bool MapBgfxMapView::walkingOnGround() const
@@ -3014,6 +3141,8 @@ void MapBgfxMapView::renderGlobe(const QSizeF &logical, bool camera_moving)
     // Rays between frames use the viewport drawn last.
     this->terrain_navigation.setViewportSize(viewport);
     this->globe_camera.syncFromMapModel(*this->map_model);
+    // Hair and chest are closer to the eyes than anything else.
+    this->globe_camera.setNearestM(this->own_view != OwnView::None ? 0.05 : MapGlobeCamera::NearestM);
     this->globe_camera.updateRenderOrigin();
     MapBgfxGlobeSurface::FrameInputs inputs;
     inputs.logical_viewport = viewport;
@@ -3353,7 +3482,7 @@ void MapBgfxMapView::renderGlobe(const QSizeF &logical, bool camera_moving)
             vehicle_resources.programs[static_cast<std::size_t>(MapBgfxGlobeProgram::Model)],
             vehicle_resources.uniforms.view_projection,vehicle_resources.albedo_sampler,clip,
             pose.wheels,vehicle_resources.uniforms.model_light,lightLocal,BGFX_INVALID_HANDLE,pose.entrance,
-            &this->vehicle_lighting,scene);
+            &this->vehicle_lighting,scene,false,pose.without_head);
     }
     if (occlusion)
     {
@@ -3400,7 +3529,7 @@ std::optional<MapBgfxAmbientOcclusionCamera> MapBgfxMapView::drawAmbientOcclusio
             camera.depthMatrix(this->globe_camera.viewProjectionMatrixForOrigin(pose->origin), from_zero)
                 * pose->basis,
             pose->wheels, resources.uniforms.model_light, QVector3D(0, 0, 1),
-            this->ambient_occlusion_gpu.opaquePixel(), pose->entrance, nullptr, {}, true);
+            this->ambient_occlusion_gpu.opaquePixel(), pose->entrance, nullptr, {}, true, pose->without_head);
     this->ambient_occlusion_gpu.occlude(this->occlusion_view_id, camera);
     this->network_frame_stats.draw_calls += draws + 1;
     return camera;

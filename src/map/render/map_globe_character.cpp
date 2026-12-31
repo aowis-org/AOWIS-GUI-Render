@@ -299,15 +299,37 @@ void MapGlobeCharacterAnimator::advance(double seconds, double east_m, double no
     this->turned = false;
     if (speed > 0.25)
     {
-        const double wanted = std::atan2(this->east_mps, this->north_mps) * 180.0 / std::numbers::pi;
+        double wanted = std::atan2(this->east_mps, this->north_mps) * 180.0 / std::numbers::pi;
+        this->backwards = false;
+        if (this->look_deg)
+        {
+            double off = std::remainder(wanted - *this->look_deg, 360.0);
+            this->backwards = std::abs(off) > 100.0;
+            if (this->backwards)
+                off = std::remainder(off + 180.0, 360.0);
+            wanted = *this->look_deg + std::clamp(off, -40.0, 40.0);
+        }
         const double upright = std::lerp(210.0, 330.0, runShare());
         turn(wanted, std::lerp(upright, 90.0, this->current_posture.low()), std::lerp(1100.0, 400.0, this->current_posture.low()), seconds);
+    }
+    else if (this->look_deg)
+    {
+        const double off = std::abs(std::remainder(*this->look_deg - this->heading_deg, 360.0));
+        this->facing = off > (this->facing ? 4.0 : 38.0);
+        if (this->facing)
+            turn(*this->look_deg, std::lerp(260.0, 90.0, this->current_posture.low()), 900.0, seconds);
+    }
+    if (this->look_deg)
+    {
+        const double off = std::remainder(this->heading_deg - *this->look_deg, 360.0);
+        if (std::abs(off) > LookTwistDeg)
+            this->heading_deg = std::remainder(*this->look_deg + std::copysign(LookTwistDeg, off), 360.0);
     }
     const double stride = std::lerp(
         std::lerp(this->walk_stride_m, this->run_stride_m, runShare()) * (1.0 - CrouchedStep * this->crouch_share),
         std::lerp(this->crawl_stride_m, this->prone_stride_m, this->current_posture.flatness()), this->current_posture.low());
     // Barely any steps in the air.
-    this->step_phase += std::max(speed, steppingMps()) * seconds / stride * (1.0 - 0.8 * this->air_share);
+    this->step_phase += (this->backwards && speed > 0.25 ? -1.0 : 1.0) * std::max(speed, steppingMps()) * seconds / stride * (1.0 - 0.8 * this->air_share);
     this->step_phase -= std::floor(this->step_phase);
     this->clock_s = std::fmod(this->clock_s + seconds, 3600.0);
     // Small bumps lift the feet for a moment without being a jump.
@@ -365,7 +387,8 @@ std::vector<QMatrix4x4> MapGlobeCharacterAnimator::skinMatrices(const MapGlobeVe
     {
         if (down < 0.999 || (flat > 0.001 && flat < 0.999))
             keepAboveGround(asset, world);
-        lookAround(asset, world, this->clock_s, float(down * (1.0 - moving)));
+        if (!this->look_deg)
+            lookAround(asset, world, this->clock_s, float(down * (1.0 - moving)));
     }
     std::vector<QMatrix4x4> result;
     result.reserve(asset.skin.nodes.size());

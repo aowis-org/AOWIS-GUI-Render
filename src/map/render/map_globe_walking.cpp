@@ -454,7 +454,13 @@ MapGlobeEyePose MapGlobeWalking::eyePose() const
     if (this->boarding_pose)
         return *this->boarding_pose;
     if (!followCamera())
-        return headPose();
+    {
+        MapGlobeEyePose pose = headPose();
+        if (this->figure_eyes && ownEyes())
+            pose.eye = {pose.eye.x + double(this->figure_eyes->x()), pose.eye.y + double(this->figure_eyes->y()),
+                        pose.eye.z + double(this->figure_eyes->z())};
+        return pose;
+    }
     const double distance = followDistanceM();
     // Only where something keeps it nearer than asked for.
     const double from = std::min(FollowShoulderFromM, 0.98 * followRequestedDistanceM());

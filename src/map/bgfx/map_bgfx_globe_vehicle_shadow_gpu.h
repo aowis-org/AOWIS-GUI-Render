@@ -25,6 +25,8 @@ struct MapBgfxGlobeVehicleDrawPose
     MapGlobeEntrancePose entrance{};
     const MapBgfxGlobeVehicleGpu *gpu = nullptr;
     const MapGlobeVehicleBounds *bounds = nullptr;
+    // The player's figure, seen out of its own eyes. Its shadow is complete.
+    bool without_head = false;
 };
 
 // Information shared with the main terrain pass. Regions are just a

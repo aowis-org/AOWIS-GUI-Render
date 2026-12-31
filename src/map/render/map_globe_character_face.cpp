@@ -228,8 +228,8 @@ void MapGlobeCharacterFace::advance(double seconds, std::vector<QMatrix4x4> &ski
         move(skin, side.lid_top, shifted(0, 0, 0.5 * this->shut) * turned(0.0, top));
         move(skin, side.lid_fold, shifted(0, 0, 0.3 * this->shut) * turned(0.0, 0.5 * top));
         move(skin, side.lid_bottom, turned(0.0, -10.0 * std::max(this->shut, 3.0 * cheerful) + (1.0 - this->shut) * 0.25 * eyes[1]));
-        move(skin, side.brow_inner, shifted(0, 0.9 * this->brow - 0.5 * this->shut, 0));
-        move(skin, side.brow_outer, shifted(0, 1.1 * this->brow - 0.3 * this->shut, 0));
+        move(skin, side.brow_inner, shifted(0, 0.9 * this->brow, 0));
+        move(skin, side.brow_outer, shifted(0, 1.1 * this->brow, 0));
         move(skin, side.mouth_corner, shifted(1.2 * this->smile * outwards, 1.9 * this->smile, -0.8 * this->smile));
     }
 }

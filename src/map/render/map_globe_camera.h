@@ -31,6 +31,10 @@ public:
     void setViewportSize(const QSize &viewport_size);
     void syncFromMapModel(const MapModel &map_model);
 
+    // Closer things are cut off; for eye poses only, the orbit goes by its distance.
+    void setNearestM(double metres) { this->nearest_m = metres; }
+    static constexpr double NearestM = 0.1;
+
     void updateRenderOrigin();
     GeoWgs84Ellipsoid::EcefPositionD renderOriginEcef() const;
 
@@ -53,6 +57,7 @@ public:
 private:
     std::optional<MapGlobeEyePose> eye_pose;
     double field_of_view_deg = 45.0;
+    double nearest_m = NearestM;
     QSize viewport_size;
     double target_lon_deg = 0.0;
     double target_lat_deg = 0.0;

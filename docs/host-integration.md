@@ -269,6 +269,16 @@ between player and camera pull the camera in. Companions may stand between them,
 the camera is never inside anybody (`map_globe_camera_clearance.h`): it passes them in one
 step, in front or behind.
 
+With Caps Lock on, the player sees the own body in the first-person view, on foot, crouched and
+in the driver's seat; off (the default), nothing about that view changes. The camera is then
+between the eyes of the animated figure (`MapGlobeCharacterEyes`): neck and head turn
+with the view, so looking down moves the eyes forwards and down in a curve, and the body
+stays under the head and steps sideways and backwards instead of turning to where it goes. Face
+and scalp are left out (`mapGlobeIndicesWithoutHead()`), hair and cloth that hang loose are
+drawn, and the shadow is complete. Qt has no question for Caps Lock; `mapCapsLock()`
+reads it from the native modifiers of every key event, so it is known from the first key on. A figure
+needs the joints `neck` and `head`, and `eye_L` and `eye_R` for the exact place.
+
 Holding the right button zooms in, on foot and in vehicles, and the wheel then sets
 how much (`MapGlobeWalkingZoom`, 1.5 to 12 times, remembered). The host multiplies
 `MapGlobeEyePose::magnification` by its factor and passes its share to

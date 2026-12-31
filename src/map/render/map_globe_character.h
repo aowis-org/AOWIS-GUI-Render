@@ -4,7 +4,9 @@
 #include "map/render/map_globe_posture.h"
 #include "map/render/map_globe_vehicle_asset.h"
 
+#include <algorithm>
 #include <cmath>
+#include <optional>
 #include <vector>
 
 // Turns the player's movement over the ground into a pose of the walking
@@ -44,6 +46,12 @@ public:
     void hold(double heading_deg);
     // Turns on the spot while standing, once it is worth it.
     void face(double heading_deg, double seconds);
+    // Somebody looks out of this figure, that way: the body stays under the head
+    // and steps sideways and backwards instead of turning to where it goes.
+    void setLook(std::optional<double> heading_deg) { this->look_deg = heading_deg; }
+    // 1 standing, 0 crouched or on the ground.
+    double uprightShare() const { return 1.0 - std::clamp(std::max(this->crouch_share, this->current_posture.low()), 0.0, 1.0); }
+    static constexpr double LookTwistDeg = 55.0; // most between body and view
     // Position in the step, 0 to 1; the right heel lands at 0.
     double phase() const { return this->step_phase; }
     // Share of the running clip in the gait, and of the jump in the whole.
@@ -67,6 +75,8 @@ private:
     double turn_dps = 0.0;
     bool turned = false; // since the last advance()
     bool facing = false;
+    std::optional<double> look_deg;
+    bool backwards = false;
     double east_mps = 0.0;
     double north_mps = 0.0;
     double step_phase = 0.0;

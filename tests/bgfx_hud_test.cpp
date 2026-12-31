@@ -1778,8 +1778,13 @@ void testWalkingHud()
     keys.map.clear();
     hud.setWalkingKeys(keys);
     hud.build(&canvas, &cache, frameInputs(false), palette);
-    req(cache.containsText(QStringLiteral("Walking \u2014 K: camera \u00b7 Tab: vehicles and people \u00b7 Left click: get in \u00b7 Esc: return to map"), bold_font),
+    req(cache.containsText(QStringLiteral("Walking \u2014 K: camera \u00b7 Caps Lock: own body \u00b7 Tab: vehicles and people \u00b7 Left click: get in \u00b7 Esc: return to map"), bold_font),
         "hints with the configured keys");
+    hud.setChaseCamera(true);
+    hud.build(&canvas, &cache, frameInputs(false), palette);
+    req(cache.containsText(QStringLiteral("Walking \u2014 K: camera \u00b7 Tab: vehicles and people \u00b7 Left click: get in \u00b7 Esc: return to map"), bold_font),
+        "no own body to switch in the chase camera");
+    hud.setChaseCamera(false);
     hud.setVehicleMenu(true, false);
     hud.build(&canvas, &cache, frameInputs(false), palette);
     req(cache.containsText(QStringLiteral("2: test entrance \u00b7 Tab / Esc: close"), font), "menu hints");

@@ -712,6 +712,8 @@ QString MapBgfxHud::walkingTitle() const
         title = !this->driving_active ? tr("Walking") : this->motorcycle_active ? tr("Riding motorbike")
             : this->buggy_active ? tr("Driving buggy") : tr("Driving SHERP");
         addHint(hints, tr("%1: camera"), keyName(keys.camera));
+        if (!this->chase_camera)
+            hints.append(tr("Caps Lock: own body"));
         addHint(hints, tr("%1: map"), keyName(keys.map));
         if (this->driving_active)
             hints.append(tr("Left click: get out"));
