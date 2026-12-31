@@ -39,8 +39,8 @@ public:
         QVector3D emission;
         // Relief (x, y), roughness and share of skin in the detail texture.
         bool detailed = false;
-        float alpha_cutoff = 0.0f; // of cut-out leaves and hair, 0 without
-        bool hair = false; // lit as strands along v of the texture
+        float alpha_cutoff = 0.0f; // of cut-out leaves and fibres, 0 without
+        bool fibres = false; // lit as strands along v of the texture
         float eye = 0.0f; // as in MapGlobeVehicleMaterial
     };
 

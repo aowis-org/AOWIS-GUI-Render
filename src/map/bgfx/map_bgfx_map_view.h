@@ -713,7 +713,7 @@ private:
         MapGlobeCharacterAnimator animator;
         MapGlobeCharacterCloth cloth;
         MapGlobeCharacterFace face;
-        double cloth_seconds = 0.0; // since the clothes moved last
+        double cloth_seconds = 0.0; // since the cloth moved last
         double up_mps = 0.0;
         bool airborne = false;
         bool seated = false; // as shown last
@@ -748,7 +748,7 @@ private:
                           double seconds);
     void settleSeatedFigure(PlayerFigure &figure, double seconds);
     void advancePlayerFigure(const MapGlobeWalking &walking, double seconds);
-    // All figures on foot. Their clothes are the most work, so they move at the
+    // All figures on foot. Their cloth is the most work, so it moves at the
     // same time on several processors.
     void appendFiguresOnFoot(std::vector<MapBgfxGlobeVehicleDrawPose> &poses);
     // Its right, forward and up in ECEF; lying down it follows the slope.

@@ -7,7 +7,7 @@
 #include <vector>
 
 namespace aowis::physics {
-// Garment or hair on an animated figure, simulated as a Jolt soft body in a small
+// Loose cloth or fibres on an animated figure, simulated as a Jolt soft body in a small
 // world of its own. Y is up, metres; the origin stays at the figure's feet
 // and the axes do not turn with it. Whether they are right-handed does not
 // matter, as long as everything handed over is in the same ones.
@@ -20,7 +20,7 @@ public:
         Point position{}; // at rest
         std::array<std::uint8_t, 4> joints{};
         std::array<float, 4> weights{};
-        // How far it may get away from where the joints carry it; 0 is sewn on.
+        // How far it may get away from where the joints carry it; 0 is fixed.
         float freedom = 0;
         // 0: folds as the material says; 1: limp, folds and creases freely.
         float softness = 0;
@@ -35,10 +35,10 @@ public:
         double mass_kg = 1.4;
         // The smaller, the more it resists folding.
         float bend_compliance = 1.0e-4f;
-        // Pull back into the shape at rest [1/s2]; for a garment `petticoat`
-        // is added where it sinks in towards the body, so a wide one stays wide.
+        // Pull back into the shape at rest [1/s2]; `spread` is added to cloth
+        // where it sinks in towards the body, so a wide cut stays wide.
         float shape_rate = 6.0f;
-        float petticoat_rate = 45.0f;
+        float spread_rate = 45.0f;
         // Share of the air rushing past it feels, and how fast it follows [1/s].
         float air_share = 0.6f;
         float air_rate = 2.4f;
@@ -52,10 +52,10 @@ public:
     Cloth(std::span<const Vertex> vertices, std::span<const std::uint32_t> triangles,
           std::span<const Capsule> capsules, std::size_t joints)
         : Cloth(vertices, triangles, capsules, joints, Material()) {}
-    // Locks of hair instead of a surface: vertices from root to tip, one lock
+    // Fibres instead of a surface: vertices from root to tip, one strand
     // after the other; lengths gives the number of each.
-    static std::unique_ptr<Cloth> hair(std::span<const Vertex> vertices, std::span<const std::uint32_t> lengths,
-                                       std::span<const Capsule> capsules, std::size_t joints, const Material &material);
+    static std::unique_ptr<Cloth> fibres(std::span<const Vertex> vertices, std::span<const std::uint32_t> lengths,
+                                         std::span<const Capsule> capsules, std::size_t joints, const Material &material);
     ~Cloth();
     Cloth(const Cloth &) = delete;
     Cloth &operator=(const Cloth &) = delete;

@@ -7,8 +7,8 @@
 #include <span>
 #include <vector>
 
-// Moves the clothes and hair of a figure (primitives with clothFreedom or
-// hairPoint) with Jolt: they hang from the skeleton, keep off the body and
+// Moves loose clothing and fibres of a figure (primitives with clothFreedom or
+// fibrePoint) with Jolt: they hang from the skeleton, keep off the body and
 // swing when it moves. Without physics, or without either in the figure,
 // vertices() stays empty and the skeleton alone carries them.
 class MapGlobeCharacterCloth final
@@ -26,10 +26,10 @@ public:
 
     void build(const MapGlobeVehicleAsset &asset);
     void clear();
-    // Sitting down gathers a skirt around the legs, and there is no ground at
+    // Sitting down gathers long clothing around the legs, and there is no ground at
     // the origin; the pose then is one of mapGlobeSeatedPose(). Restarts.
     void sit(bool seated);
-    // On hands and knees or flat on the ground the same garment is worn, but
+    // On hands and knees or flat on the ground it is gathered in the same way, but
     // above the ground: from 0 as it hangs when standing to 1 gathered.
     void lie(double share);
     // The next pose is a new beginning, not a movement.

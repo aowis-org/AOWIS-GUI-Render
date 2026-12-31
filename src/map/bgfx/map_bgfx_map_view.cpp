@@ -1037,7 +1037,7 @@ void MapBgfxMapView::movePlayerFigure(PlayerFigure &figure, const GeoWgs84Ellips
         figure.ground_normal = frame.up;
     const QVector3D below = ground_normal.isNull() ? frame.up : ground_normal;
     figure.ground_normal = (figure.ground_normal + (below - figure.ground_normal) * float(1.0 - std::exp(-seconds / 0.18))).normalized();
-    // Steps and bumps are no jumps: the clothes only feel the smooth part.
+    // Steps and bumps are no jumps: loose cloth only feels the smooth part.
     const double up = std::clamp(double(QVector3D::dotProduct(moved, frame.up)) / seconds, -12.0, 12.0);
     figure.up_mps += (up - figure.up_mps) * (1.0 - std::exp(-seconds / 0.06));
     figure.cloth_seconds += seconds;
@@ -1046,7 +1046,7 @@ void MapBgfxMapView::movePlayerFigure(PlayerFigure &figure, const GeoWgs84Ellips
 
 void MapBgfxMapView::settleSeatedFigure(PlayerFigure &figure, double seconds)
 {
-    // Clothes and hair keep swinging a little after a stop.
+    // Loose cloth keeps swinging a little after a stop.
     figure.cloth_seconds += seconds;
     figure.rest_seconds += seconds;
     if (figure.rest_seconds < 3.0 && !figure.cloth.vertices().empty())
@@ -1244,11 +1244,11 @@ QVector3D cameraInModel(const GeoWgs84Ellipsoid::EcefPositionD &camera, const Ge
 
 void MapBgfxMapView::showPlayerFigure(PlayerFigure &figure, const std::vector<QMatrix4x4> &matrices)
 {
-    std::vector<MapBgfxGlobeVehicleGpu::PosedVertex> clothes;
-    clothes.reserve(figure.cloth.vertices().size());
+    std::vector<MapBgfxGlobeVehicleGpu::PosedVertex> cloth_vertices;
+    cloth_vertices.reserve(figure.cloth.vertices().size());
     for (const MapGlobeCharacterCloth::Vertex &vertex : figure.cloth.vertices())
-        clothes.push_back({vertex.position, vertex.normal});
-    figure.gpu.pose(matrices, clothes);
+        cloth_vertices.push_back({vertex.position, vertex.normal});
+    figure.gpu.pose(matrices, cloth_vertices);
 }
 
 void MapBgfxMapView::appendSeatedFigures(const MapGlobeVehiclePlacement &vehicle, std::vector<MapBgfxGlobeVehicleDrawPose> &poses)

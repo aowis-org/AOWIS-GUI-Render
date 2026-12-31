@@ -29,12 +29,12 @@ struct MapGlobeVehiclePrimitive {
     std::vector<std::array<quint8,4>> joints;
     std::vector<std::array<float,4>> weights;
     // Per vertex for a cloth, otherwise empty: how many metres it may get
-    // away from where the skeleton carries it, 0 where it is sewn on.
+    // away from where the skeleton carries it, 0 where it is fixed.
     std::vector<float> clothFreedom;
     std::vector<float> clothSoftness; // empty, or 0..1 per vertex
-    // Per vertex for hair, otherwise empty: place along the points of the
-    // skin's hair, between two of them if fractional; negative if it is fixed.
-    std::vector<float> hairPoint;
+    // Per vertex for fibres, otherwise empty: place along the points of the
+    // skin's fibres, between two of them if fractional; negative if it is fixed.
+    std::vector<float> fibrePoint;
 };
 struct MapGlobeVehicleMaterial {
     QVector4D baseColor{1,1,1,1};
@@ -51,9 +51,9 @@ struct MapGlobeVehicleMaterial {
     int roughnessImage = -1;
     // The alpha of the roughness image is the share of living skin.
     bool skinInRoughnessAlpha = false;
-    // Strands of hair along v of the texture. Its roughness image holds how
+    // Fibres along v of the texture. Its roughness image holds how
     // each strand differs (green) and how open it lies (alpha).
-    bool hair = false;
+    bool fibres = false;
     // An eyeball: radius of the iris around the middle of the texture, 0 for
     // everything else, -1 for the shade that the lids throw on it.
     float eye = 0.0f;
@@ -77,19 +77,19 @@ struct MapGlobeVehicleSkin {
         int slot = 0;
         QVector3D from, to;
         float radius = 0;
-        bool hair = false; // keeps out hair instead of garments
+        bool fibres = false; // keeps out fibres instead of cloth
     };
     std::vector<Collider> clothColliders;
-    float clothStiffness = 0.5f; // 0 like silk to 1 like heavy satin
-    // Middle lines of the locks of hair, root to tip, one after the other.
-    struct HairPoint {
+    float clothStiffness = 0.5f; // 0 falls softly to 1 stiff like canvas
+    // Middle lines of the strands of fibres, root to tip, one after the other.
+    struct FibrePoint {
         QVector3D position;
         std::array<quint8,4> joints{};
         std::array<float,4> weights{};
         float freedom = 0;
     };
-    std::vector<HairPoint> hair;
-    std::vector<quint32> hairLengths;
+    std::vector<FibrePoint> fibres;
+    std::vector<quint32> fibreLengths;
 };
 struct MapGlobeVehicleClipChannel {
     enum class Path { Translation, Rotation, Scale };

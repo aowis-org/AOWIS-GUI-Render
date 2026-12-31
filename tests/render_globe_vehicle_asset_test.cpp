@@ -65,7 +65,7 @@ int main(int argc, char **argv)
       "bufferViews":[{"buffer":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":36},{"buffer":0,"byteOffset":72,"byteLength":24},{"buffer":0,"byteOffset":96,"byteLength":3},{"buffer":0,"byteOffset":100,"byteLength":1}],
       "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},{"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},{"bufferView":2,"componentType":5126,"count":3,"type":"VEC2"},{"bufferView":3,"componentType":5121,"count":3,"type":"SCALAR"}],
       "images":[{"bufferView":4,"mimeType":"image/png"}],"textures":[{"source":0}],
-      "materials":[{"alphaMode":"BLEND","doubleSided":true,"extras":{"hair":true},"pbrMetallicRoughness":{"baseColorFactor":[1,0.5,0.25,0.5],"baseColorTexture":{"index":0}}}],
+      "materials":[{"alphaMode":"BLEND","doubleSided":true,"extras":{"fibres":true},"pbrMetallicRoughness":{"baseColorFactor":[1,0.5,0.25,0.5],"baseColorTexture":{"index":0}}}],
       "meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},"indices":3,"material":0}]}],
       "nodes":[{"translation":[10,0,0],"children":[1,2]},{"mesh":0,"translation":[0,2,0]},{"mesh":0,"translation":[0,0,3]}],"scenes":[{"nodes":[0]}],"scene":0
     })JSON").object();
@@ -95,7 +95,7 @@ int main(int argc, char **argv)
     expect(asset.nodes.at(1).transform.map(QVector3D())==QVector3D(10,2,0),"parent transform");
     expect(asset.nodes.at(2).transform.map(QVector3D())==QVector3D(10,0,3),"second instance transform");
     expect(asset.materials.at(0).alphaMode==QStringLiteral("BLEND") && asset.materials.at(0).doubleSided && asset.materials.at(0).baseColorImage==0 && asset.materials.at(0).baseColor.w()==0.5f,"material metadata");
-    expect(asset.materials.at(0).hair,"hair material");
+    expect(asset.materials.at(0).fibres,"fibres material");
     expect(asset.images.at(0).pixelColor(0,0)==QColor(Qt::red),"embedded PNG");
     const auto bounds = mapGlobeVehicleBounds(asset);
     expect(bounds.has_value(), "scene has collision bounds");

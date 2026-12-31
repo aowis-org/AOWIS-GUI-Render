@@ -292,7 +292,7 @@ people of different height fit; who would touch the roof leans back, who cannot 
 the grips bends forwards or rounds the back. This needs the joint names of the built-in figure (`pelvis`, `spine`, `spine1`,
 `spine2`, `neck`, `head`, and with `_L`/`_R` `clavicle`, `upper_arm`, `forearm`,
 `hand`, `finger1`, `finger4`, `thigh`, `calf`, `foot`, `toe`); a figure without them
-walks, but does not show in vehicles. Seated, a skirt is gathered around the
+walks, but does not show in vehicles. Seated, long clothing such as a coat is gathered around the
 legs and simulated there (`MapGlobeCharacterCloth::sit()`).
 
 `MapGlobeWalking::setCrouch()` is held down like the handbrake: the capsule shrinks
@@ -305,7 +305,7 @@ until another stance is set (`map_globe_posture.h`): the capsule shrinks to 0.90
 0.72 m, the pace drops to 0.9 and 0.7 m/s (1.4 and 1.1 when running). Without room
 overhead he gets up only as far as there is (`takenStance()`). The figure plays its clips
 `crawl` and `prone`, driven by the distance covered like the others and with `strideM` of
-their own, and lies along the slope; a skirt is gathered around the legs
+their own, and lies along the slope; long clothing is gathered around the legs
 (`MapGlobeCharacterCloth::lie()`). A figure without these clips crouches instead.
 
 The key 0 calls a companion, up to twelve, and 9 sends the last one away. They look
@@ -318,7 +318,7 @@ with the motorbike, run along, stay behind and are back after getting off. Witho
 physics there are no companions.
 
 `MapGlobeCharacterFace` moves the face on top of any pose: blinks, glances, a look at the
-camera when it is in front of the figure and near, with the head turning along, a trace of a smile,
+camera when it is in front of the figure and near, with the head turning along, small changes of expression,
 breath when running. It turns joints below `head` which are not turned at rest: `eye`,
 `lid_top`, `lid_fold`, `lid_bottom`, `brow_inner`, `brow_outer`, `mouth_corner` (each `_L` and `_R`)
 and `jaw`; the header names their places and what counts as shut. Figures without them keep a still
@@ -326,24 +326,24 @@ face. The material extra `"eye": {"iris": 0.15}` draws an eyeball: the iris, of 
 the middle of the texture, is seen through the cornea. `"eyeShade": true` marks the shade that the
 lids throw on it, drawn as it is (alphaMode `BLEND`).
 
-Clothes can be simulated by Jolt (`MapGlobeCharacterCloth`, `physics/cloth.h`): a
+Loose clothing (a coat, a cape, rain wear) can be simulated by Jolt (`MapGlobeCharacterCloth`, `physics/cloth.h`): a
 skinned primitive with the float attribute `_CLOTH_FREEDOM` hangs from the
 skeleton where the value is 0 and may otherwise move that many metres away from
 where the joints carry it. `clothColliders` in the `extras` of the skin lists the
 capsules it cannot enter: `joint` (index into the skin), `from` and `to` in the rest
-pose, `radius`. The skirt trails, swings and falls back to its shape; the ground is
+pose, `radius`. It trails, swings and falls back to its shape; the ground is
 taken as flat at the feet. Without physics the skeleton alone carries it.
-`clothStiffness` in the same `extras` (0 like silk, 1 like heavy satin, default 0.5) sets
-how it folds and swings. Parts that should be limp all the same, such as puff sleeves on
-a stiff dress, carry the optional float attribute `_CLOTH_SOFTNESS` from 0 (as the
+`clothStiffness` in the same `extras` (0 falls softly, 1 is stiff like canvas, default 0.5) sets
+how it folds and swings. Parts that should be limp all the same, such as sleeves on
+a stiff coat, carry the optional float attribute `_CLOTH_SOFTNESS` from 0 (as the
 material) to 1 (folds and creases freely).
 
-Hair works the same way with strands: `extras.hair` of the skin has accessors
+Fibres (hair, fur, rope) work the same way with strands: `extras.fibres` of the skin has accessors
 `POSITION`, `JOINTS_0`, `WEIGHTS_0` and `FREEDOM` for the points along the middle
-lines of all locks, root to tip, and `lengths`, the number of points of each lock.
-Vertices of a hair primitive carry the float `_HAIR_POINT`, their place along these
+lines of all strands, root to tip, and `lengths`, the number of points of each strand.
+Vertices of a fibre primitive carry the float `_FIBRE_POINT`, their place along these
 points (2.5 is half-way between the third and the fourth), or -1 to stay with the
-skeleton. Colliders with `"hair": true` keep out hair, all others garments.
+skeleton. Colliders with `"fibres": true` keep out fibres, all others cloth.
 
 ### SHERP articulated entrances and boarding
 

@@ -10,14 +10,14 @@ $input v_normal, v_texcoord0, v_position, v_rest
 SAMPLER2D(s_net_albedo, 0);
 SAMPLER2DSHADOW(s_vehicle_shadow, 1);
 SAMPLER2D(s_vehicle_detail, 2); // relief x and y, roughness, share of skin;
-                                // hair: relief, difference of the strand, openness
+                                // fibres: relief, difference of the strand, openness
 
 uniform vec4 u_vehicle_sun;      // xyz: towards the sun, w: number of shadow maps (0..3)
 uniform vec4 u_vehicle_up;       // xyz: up, w: size of a shadow texel [m]
 uniform vec4 u_vehicle_eye;      // xyz: camera position
 uniform vec4 u_vehicle_material; // metallic, roughness, clear coat, 1: baked openness and dust in the UVs
 uniform vec4 u_vehicle_emission; // rgb
-uniform vec4 u_vehicle_surface;  // 1: has a detail texture, alpha below which nothing is drawn, 1: hair,
+uniform vec4 u_vehicle_surface;  // 1: has a detail texture, alpha below which nothing is drawn, 1: fibres,
                                  // radius of the iris in the texture of an eye (-1: shade below the lids)
 uniform mat4 u_vehicle_shadow_matrix[3]; // model metres to atlas UV and depth
 uniform vec4 u_vehicle_shadow_cell[3];   // smallest and largest UV of the caster's cell
@@ -133,7 +133,7 @@ vec3 relief(vec3 normal, vec2 slope, vec3 position, vec2 uv)
     return normalize((along_u * slope.x - along_v * slope.y) * scale + normal * straight);
 }
 
-// Direction of the strands: hair textures run along v, from root to tip.
+// Direction of the strands: fibre textures run along v, from root to tip.
 vec3 strandDirection(vec3 normal, vec3 position, vec2 uv)
 {
     vec3 across = dFdx(position);
@@ -151,10 +151,10 @@ float lobe(float width, float x)
     return exp(-0.5 * x * x / (width * width)) / (sqrt(2.0 * PI) * width);
 }
 
-// Light of a strand of hair towards the viewer (after Marschner, in Karis'
+// Light of a thin fibre towards the viewer (after Marschner, in Karis'
 // approximation): shine of its surface, light that shines through it, light
 // thrown back from its inside, and light scattered between the strands.
-vec3 hairScatter(vec3 strand, vec3 view, vec3 light, vec3 color, float roughness, float lit)
+vec3 fibreScatter(vec3 strand, vec3 view, vec3 light, vec3 color, float roughness, float lit)
 {
     float v_dot_l = dot(view, light);
     float sin_l = clamp(dot(strand, light), -1.0, 1.0);
@@ -165,14 +165,14 @@ vec3 hairScatter(vec3 strand, vec3 view, vec3 light, vec3 color, float roughness
     float cos_phi = dot(flat_l, flat_v) * inversesqrt(dot(flat_l, flat_l) * dot(flat_v, flat_v) + 1e-4);
     float cos_half_phi = sqrt(clamp(0.5 + 0.5 * cos_phi, 0.0, 1.0));
     float width = roughness * roughness;
-    float tilt = 0.035; // the scales of a hair lean towards its tip
+    float tilt = 0.035; // the surface of a fibre is rough towards its tip
     float sum = sin_l + sin_v;
 
     // Surface: a white streak across the strands.
     float shine_width = width * 1.41421 * max(cos_half_phi, 0.2);
     float shine_fresnel = 0.046 + 0.954 * pow(1.0 - sqrt(clamp(0.5 + 0.5 * v_dot_l, 0.0, 1.0)), 5.0);
     vec3 result = vec3_splat(lobe(shine_width, sum + 4.0 * tilt * cos_half_phi) * 0.25 * cos_half_phi * shine_fresnel * 1.6);
-    // Clean hair shines in its own colour, not like grey glass.
+    // Smooth fibres shine in their own colour, not like grey glass.
     vec3 own_tone = color / max(dot(color, vec3(0.2126, 0.7152, 0.0722)), 1e-3);
     result *= 0.55 * mix(vec3_splat(1.0), own_tone, 0.6);
 
@@ -184,7 +184,7 @@ vec3 hairScatter(vec3 strand, vec3 view, vec3 light, vec3 color, float roughness
     vec3 through = pow(color, vec3_splat(0.5 * sqrt(clamp(1.0 - h * h * bent * bent, 0.0, 1.0)) / cos_theta));
     result += through * (lobe(width * 0.5 + 0.04, sum - tilt) * enter * enter * exp(-3.65 * cos_phi - 3.98));
 
-    // From inside: a second streak in the colour of the hair, broken up.
+    // From inside: a second streak in the colour of the fibre, broken up.
     float inside = 0.046 + 0.954 * pow(1.0 - clamp(0.5 * cos_theta, 0.0, 1.0), 5.0);
     float leave = (1.0 - inside) * (1.0 - inside) * inside;
     result += pow(color, vec3_splat(0.8 / cos_theta)) * (lobe(width * 2.0 + 0.04, sum - 4.0 * tilt) * leave * exp(17.0 * cos_phi - 16.78));
@@ -245,17 +245,17 @@ void main()
     vec3 turn_x = dFdx(v_normal);
     vec3 turn_y = dFdy(v_normal);
     vec4 detail = texture2D(s_vehicle_detail, v_texcoord0);
-    float hair = u_vehicle_surface.z;
-    // Hair ends in its coverage of the pixel, one pixel wide; all else is cut.
-    if (hair > 0.5 && u_vehicle_surface.y > 0.0)
+    float fibres = u_vehicle_surface.z;
+    // Fibres end in their coverage of the pixel, one pixel wide; all else is cut.
+    if (fibres > 0.5 && u_vehicle_surface.y > 0.0)
         albedo.a = clamp((albedo.a - u_vehicle_surface.y) / max(fwidth(albedo.a), 0.02) + 0.5, 0.0, 1.0);
-    if (albedo.a <= (hair > 0.5 ? 0.02 : max(0.01, u_vehicle_surface.y)))
+    if (albedo.a <= (fibres > 0.5 ? 0.02 : max(0.01, u_vehicle_surface.y)))
         discard;
     float coverage = albedo.a;
     if (u_vehicle_surface.y > 0.0)
         albedo.a = 1.0;
     float photo = u_vehicle_surface.x;
-    float skin = photo * detail.a * (1.0 - hair);
+    float skin = photo * detail.a * (1.0 - fibres);
     if (photo > 0.5)
         normal = relief(normal, detail.xy * 2.0 - 256.0 / 255.0, v_position, v_texcoord0);
 
@@ -334,27 +334,27 @@ void main()
     if (eye > 0.0)
         specular *= 4.0; // tears on the cornea, the sparkle that makes it look alive
 
-    if (hair > 0.5)
+    if (fibres > 0.5)
     {
         // Strands, not a surface: the light depends on their direction.
         vec3 outward = normalize(v_normal);
         float different = photo * (detail.z - 0.5);
-        float open_hair = mix(1.0, detail.a, photo);
+        float open_fibre = mix(1.0, detail.a, photo);
         vec3 strand = strandDirection(outward, v_position, v_texcoord0);
         strand = normalize(strand + outward * (0.22 * different) + normal * (0.10 * different));
         float strand_roughness = clamp(u_vehicle_material.y * (1.0 + 0.5 * different), 0.12, 1.0);
-        // The head of hair shades itself more finely than any shadow map.
+        // A bundle of fibres shades itself more finely than any shadow map.
         float reached = lit * smoothstep(-0.45, 0.55, dot(outward, sun));
-        diffuse = hairScatter(strand, view, sun, base, strand_roughness, reached)
-            * vec3(2.70, 2.48, 2.12) * (PI * reached * mix(0.12, 1.0, open_hair));
+        diffuse = fibreScatter(strand, view, sun, base, strand_roughness, reached)
+            * vec3(2.70, 2.48, 2.12) * (PI * reached * mix(0.12, 1.0, open_fibre));
         vec3 across_view = normalize(view - strand * dot(view, strand) + vec3_splat(1e-5));
         vec3 soft_normal = normalize(outward + 0.35 * across_view);
         float height = 0.5 + 0.5 * dot(soft_normal, u_vehicle_up.xyz);
-        diffuse += base * mix(vec3(0.42, 0.38, 0.32), vec3(0.92, 0.98, 1.06), height) * (open_hair * open_hair + 0.12);
+        diffuse += base * mix(vec3(0.42, 0.38, 0.32), vec3(0.92, 0.98, 1.06), height) * (open_fibre * open_fibre + 0.12);
         // Sky along the strands: a wide, faint sheen.
         float rim = pow(1.0 - clamp(dot(soft_normal, view), 0.0, 1.0), 3.0);
         specular = environment(reflect(-view, soft_normal), 0.55) * (vec3_splat(0.012) + base * 0.10)
-            * ((1.0 + 2.5 * rim) * open_hair);
+            * ((1.0 + 2.5 * rim) * open_fibre);
     }
 
     // Clear coat: a thin smooth layer that reflects over the paint.
@@ -372,8 +372,8 @@ void main()
     vec3 emission = u_vehicle_emission.rgb * 2.0;
 
     // Glass shows what is behind it, but its reflection covers that.
-    float alpha = hair > 0.5 ? coverage : albedo.a;
-    if (hair < 0.5 && alpha < 0.99)
+    float alpha = fibres > 0.5 ? coverage : albedo.a;
+    if (fibres < 0.5 && alpha < 0.99)
     {
         float cover = clamp(max(specular.r, max(specular.g, specular.b)), 0.0, 1.0);
         alpha = 1.0 - (1.0 - alpha) * (1.0 - cover);

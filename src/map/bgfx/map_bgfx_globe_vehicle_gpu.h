@@ -25,7 +25,7 @@ public:
     void clear();
     // Moves a skinned figure's vertices (one matrix per slot of the asset's
     // skin, GLB axes) before it is drawn in this frame. No effect without skin.
-    // Vertices of cloth and hair primitives come from `cloth` instead, one after the
+    // Vertices of cloth and fibre primitives come from `cloth` instead, one after the
     // other in the order of the asset, unless it is empty.
     struct PosedVertex {
         QVector3D position; // GLB axes

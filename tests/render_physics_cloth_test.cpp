@@ -8,7 +8,7 @@
 #include <numbers>
 #include <stdexcept>
 
-// A plain skirt on a hip with two legs.
+// A loose tube of cloth, fixed at the top, around two swinging poles.
 namespace
 {
 using aowis::physics::Cloth;
@@ -23,17 +23,17 @@ void check(bool ok, const char *what)
 }
 constexpr int Around = 48;
 constexpr int Rows = 13;
-constexpr double LegRadius = 0.08;
+constexpr double PoleRadius = 0.08;
 
-struct Skirt
+struct Tube
 {
     std::vector<Cloth::Vertex> vertices;
     std::vector<std::uint32_t> triangles;
-    std::vector<Cloth::Capsule> legs;
+    std::vector<Cloth::Capsule> poles;
 };
-Skirt skirt()
+Tube tube()
 {
-    Skirt result;
+    Tube result;
     for (int row = 0; row < Rows; ++row)
         for (int k = 0; k <= Around; ++k) // the seam has its vertices twice
         {
@@ -52,10 +52,10 @@ Skirt skirt()
             for (std::uint32_t i : {q, q + 1, q + Around + 1, q + 1, q + Around + 2, q + Around + 1})
                 result.triangles.push_back(i);
         }
-    result.legs = {{1, {0.09, 0.95, 0}, {0.09, 0.1, 0}, LegRadius}, {2, {-0.09, 0.95, 0}, {-0.09, 0.1, 0}, LegRadius}};
+    result.poles = {{1, {0.09, 0.95, 0}, {0.09, 0.1, 0}, PoleRadius}, {2, {-0.09, 0.95, 0}, {-0.09, 0.1, 0}, PoleRadius}};
     return result;
 }
-// Legs swing about the hip; everything turned by a heading.
+// Poles swing about the top; everything turned by a heading.
 std::array<Cloth::Transform, 3> pose(double swing, double heading = 0.0)
 {
     const float c = float(std::cos(heading)), s = float(std::sin(heading));
@@ -80,24 +80,24 @@ Vector moved(const Cloth::Transform &m, Vector p)
     return {m[0] * p.x + m[1] * p.y + m[2] * p.z + m[3], m[4] * p.x + m[5] * p.y + m[6] * p.z + m[7],
             m[8] * p.x + m[9] * p.y + m[10] * p.z + m[11]};
 }
-// How deep the deepest vertex is inside a leg.
-double depth(const std::vector<Cloth::Point> &places, const Skirt &model, const std::array<Cloth::Transform, 3> &now)
+// How deep the deepest vertex is inside a pole.
+double depth(const std::vector<Cloth::Point> &places, const Tube &model, const std::array<Cloth::Transform, 3> &now)
 {
     double deepest = 0.0;
-    for (const Cloth::Capsule &leg : model.legs)
+    for (const Cloth::Capsule &pole : model.poles)
     {
-        const Vector a = moved(now[leg.joint], leg.from), b = moved(now[leg.joint], leg.to);
+        const Vector a = moved(now[pole.joint], pole.from), b = moved(now[pole.joint], pole.to);
         const Vector d{b.x - a.x, b.y - a.y, b.z - a.z};
         for (const Cloth::Point &p : places)
         {
             const Vector q{p[0] - a.x, p[1] - a.y, p[2] - a.z};
             const double t = std::clamp((q.x * d.x + q.y * d.y + q.z * d.z) / (d.x * d.x + d.y * d.y + d.z * d.z), 0.0, 1.0);
-            deepest = std::max(deepest, LegRadius - std::hypot(q.x - t * d.x, q.y - t * d.y, q.z - t * d.z));
+            deepest = std::max(deepest, PoleRadius - std::hypot(q.x - t * d.x, q.y - t * d.y, q.z - t * d.z));
         }
     }
     return deepest;
 }
-double hem(const std::vector<Cloth::Point> &places, std::size_t axis)
+double edge(const std::vector<Cloth::Point> &places, std::size_t axis)
 {
     double sum = 0.0;
     for (int k = 0; k < Around; ++k)
@@ -108,8 +108,8 @@ double hem(const std::vector<Cloth::Point> &places, std::size_t axis)
 
 int main()
 {
-    const Skirt model = skirt();
-    Cloth cloth(model.vertices, model.triangles, model.legs, 3);
+    const Tube model = tube();
+    Cloth cloth(model.vertices, model.triangles, model.poles, 3);
     std::vector<Cloth::Point> places;
     Cloth::Motion motion;
     motion.restart = true;
@@ -119,28 +119,28 @@ int main()
         cloth.advance(1.0 / 60, pose(0), motion);
     cloth.positions(places);
     check(places.size() == model.vertices.size(), "every vertex comes back");
-    double seam = 0.0, sewn = 0.0, lowest = 1.0, width = 0.0;
+    double seam = 0.0, fixed = 0.0, lowest = 1.0, width = 0.0;
     for (int row = 0; row < Rows; ++row)
         for (std::size_t k = 0; k < 3; ++k)
             seam = std::max(seam, double(std::abs(places[std::size_t(row * (Around + 1))][k] - places[std::size_t(row * (Around + 1) + Around)][k])));
     for (int k = 0; k <= Around; ++k)
         for (std::size_t c = 0; c < 3; ++c)
-            sewn = std::max(sewn, double(std::abs(places[std::size_t(k)][c] - model.vertices[std::size_t(k)].position[c])));
+            fixed = std::max(fixed, double(std::abs(places[std::size_t(k)][c] - model.vertices[std::size_t(k)].position[c])));
     for (const Cloth::Point &p : places)
     {
         lowest = std::min(lowest, double(p[1]));
         width = std::max(width, double(std::hypot(p[0], p[2])));
     }
-    check(seam == 0.0 && sewn < 1e-4, "seam closed, waist sewn on");
+    check(seam == 0.0 && fixed < 1e-4, "seam closed, upper edge fixed");
     check(lowest > -0.005 && width > 0.30 && width < 0.60, "hangs wide and above the ground");
-    check(std::abs(hem(places, 0)) < 0.03 && std::abs(hem(places, 2)) < 0.03, "hangs straight down");
+    check(std::abs(edge(places, 0)) < 0.03 && std::abs(edge(places, 2)) < 0.03, "hangs straight down");
 
-    // Running north (+z): the skirt trails, the legs stay inside.
+    // Running north (+z): the tube trails, the poles stay inside.
     motion.velocity = {0, 0, 7};
     for (int i = 0; i < 240; ++i)
         cloth.advance(1.0 / 60, pose(0), motion);
     cloth.positions(places);
-    const double trailing = hem(places, 2);
+    const double trailing = edge(places, 2);
     double deepest = 0.0, slowest = 0.0, total = 0.0;
     constexpr int Frames = 600;
     for (int i = 0; i < Frames; ++i)
@@ -155,9 +155,9 @@ int main()
         if (i > 60)
             deepest = std::max(deepest, depth(places, model, now));
     }
-    std::printf("running: %.1f mm into a leg at most, hem trails %.2f m, %.2f ms per step (worst %.2f)\n",
+    std::printf("running: %.1f mm into a pole at most, lower edge trails %.2f m, %.2f ms per step (worst %.2f)\n",
                 deepest * 1000, -trailing, total / Frames, slowest);
-    check(deepest < 0.03, "legs stay inside");
+    check(deepest < 0.03, "poles stay inside");
     check(trailing < -0.03 && trailing > -0.5, "trails behind");
     // Uneven frames and a sudden stop.
     motion.velocity = {};
@@ -170,35 +170,35 @@ int main()
             check(false, "settles after stopping and turning");
             break;
         }
-    // The same skirt, limp: it sinks towards the legs instead of standing out.
+    // The same tube, limp: it sinks towards the poles instead of standing out.
     {
-        Skirt limp = model;
+        Tube limp = model;
         for (Cloth::Vertex &vertex : limp.vertices)
             vertex.softness = 1.0f;
         std::array<double, 2> stands{};
         for (std::size_t which = 0; which < 2; ++which)
         {
-            Cloth garment(which == 0 ? model.vertices : limp.vertices, model.triangles, model.legs, 3);
+            Cloth sample(which == 0 ? model.vertices : limp.vertices, model.triangles, model.poles, 3);
             Cloth::Motion rest;
             rest.restart = true;
-            garment.advance(1.0 / 60, pose(0), rest);
+            sample.advance(1.0 / 60, pose(0), rest);
             rest.restart = false;
             for (int i = 0; i < 300; ++i)
-                garment.advance(1.0 / 60, pose(0), rest);
-            garment.positions(places);
+                sample.advance(1.0 / 60, pose(0), rest);
+            sample.positions(places);
             for (int k = 0; k < Around; ++k)
             {
                 const Cloth::Point &p = places[std::size_t((Rows - 1) * (Around + 1) + k)];
                 stands[which] += std::hypot(p[0], p[2]) / Around;
             }
         }
-        std::printf("hem stands out %.3f m, limp %.3f m\n", stands[0], stands[1]);
+        std::printf("lower edge stands out %.3f m, limp %.3f m\n", stands[0], stands[1]);
         check(stands[1] < stands[0] - 0.02, "soft parts hang limp");
         limp.vertices[0].softness = 1.5f;
         bool refused = false;
         try
         {
-            Cloth wrong(limp.vertices, limp.triangles, limp.legs, 3);
+            Cloth wrong(limp.vertices, limp.triangles, limp.poles, 3);
         }
         catch (const std::invalid_argument &)
         {
@@ -211,10 +211,10 @@ int main()
     broken[1][5] = std::nanf("");
     check(!cloth.advance(0.01, broken, motion) && !cloth.advance(-1, pose(0), motion)
         && !cloth.advance(0.01, std::span<const Cloth::Transform>(broken.data(), 2), motion), "refuses broken poses");
-    const std::function<bool(const Skirt &)> refused = [](const Skirt &bad) {
+    const std::function<bool(const Tube &)> refused = [](const Tube &bad) {
         try
         {
-            const Cloth unusable(bad.vertices, bad.triangles, bad.legs, 3);
+            const Cloth unusable(bad.vertices, bad.triangles, bad.poles, 3);
         }
         catch (const std::invalid_argument &)
         {
@@ -222,14 +222,14 @@ int main()
         }
         return false;
     };
-    Skirt bad = model;
+    Tube bad = model;
     bad.triangles[4] = 100000;
     check(refused(bad), "refuses unknown vertices");
     bad = model;
-    bad.legs[0].radius = -1;
+    bad.poles[0].radius = -1;
     check(refused(bad), "refuses broken colliders");
-    // Hair: two locks behind a head-sized ball, roots fixed.
-    std::vector<Cloth::Vertex> locks;
+    // Fibres: two strands behind a ball, roots fixed.
+    std::vector<Cloth::Vertex> points;
     const std::vector<std::uint32_t> lengths{10, 12};
     for (std::uint32_t length : lengths)
         for (std::uint32_t i = 0; i < length; ++i)
@@ -238,24 +238,24 @@ int main()
             vertex.position = {length == 10 ? -0.05f : 0.05f, 1.6f - 0.05f * float(i), -0.13f};
             vertex.weights = {1, 0, 0, 0};
             vertex.freedom = i == 0 ? 0.0f : 0.05f * float(i);
-            locks.push_back(vertex);
+            points.push_back(vertex);
         }
-    const std::vector<Cloth::Capsule> head{{0, {-0.03, 1.55, 0}, {0.03, 1.55, 0}, 0.1}};
+    const std::vector<Cloth::Capsule> ball{{0, {-0.03, 1.55, 0}, {0.03, 1.55, 0}, 0.1}};
     Cloth::Material strands;
     strands.shape_rate = 45.0f;
-    strands.petticoat_rate = 0.0f;
+    strands.spread_rate = 0.0f;
     strands.bend_compliance = 1.0e-5f;
     strands.mass_kg = 0.3;
-    const std::unique_ptr<Cloth> hair = Cloth::hair(locks, lengths, head, 3, strands);
+    const std::unique_ptr<Cloth> fibres = Cloth::fibres(points, lengths, ball, 3, strands);
     motion.restart = true;
-    hair->advance(1.0 / 60, pose(0), motion);
+    fibres->advance(1.0 / 60, pose(0), motion);
     motion.restart = false;
-    // Backwards, so that the air pushes the hair onto the head.
+    // Backwards, so that the air pushes the fibres onto the ball.
     motion.velocity = {0, 0, -7};
     for (int i = 0; i < 240; ++i)
-        check(hair->advance(1.0 / 60, pose(0), motion), "hair moves");
-    hair->positions(places);
-    check(places.size() == locks.size() && std::abs(places[0][1] - 1.6f) < 1e-4f && std::abs(places[10][1] - 1.6f) < 1e-4f, "roots stay");
+        check(fibres->advance(1.0 / 60, pose(0), motion), "fibres moves");
+    fibres->positions(places);
+    check(places.size() == points.size() && std::abs(places[0][1] - 1.6f) < 1e-4f && std::abs(places[10][1] - 1.6f) < 1e-4f, "roots stay");
     double longest = 0.0, inside = 1.0;
     for (std::size_t i = 0; i < places.size(); ++i)
     {
@@ -263,12 +263,12 @@ int main()
         if (i + 1 < places.size() && i != 9)
             longest = std::max(longest, double(std::hypot(places[i + 1][0] - places[i][0], places[i + 1][1] - places[i][1], places[i + 1][2] - places[i][2])));
     }
-    check(longest < 0.053 && inside > 0.095, "hair keeps its length and off the head");
-    check(places.back()[2] > -0.11f, "hair flies with the air");
+    check(longest < 0.053 && inside > 0.095, "fibres keeps its length and off the ball");
+    check(places.back()[2] > -0.11f, "fibres flies with the air");
     const std::vector<std::uint32_t> wrong{10, 11};
     try
     {
-        Cloth::hair(locks, wrong, head, 3, strands);
+        Cloth::fibres(points, wrong, ball, 3, strands);
         check(false, "refuses wrong lengths");
     }
     catch (const std::invalid_argument &)

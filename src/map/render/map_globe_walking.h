@@ -112,8 +112,8 @@ public:
         this->follow_distance_m = -1.0;
     }
     bool followCamera() const { return this->outside_view && !this->driving_vehicle && !this->boarding_pose; }
-    // Always, however close the camera is: it then passes her at the shoulder
-    // instead of going through her.
+    // Always, however close the camera is: it then passes the figure at
+    // the shoulder instead of going through it.
     bool playerFigureVisible() const { return followCamera(); }
     // Zooming in from behind would show the player's back: the camera goes
     // forward to the shoulder, from 0 behind to 1 there. No effect elsewhere.

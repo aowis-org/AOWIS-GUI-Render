@@ -356,7 +356,7 @@ MapGlobeEyePose MapGlobeWalking::eyePose() const
                 pivot.z - distance * double(direction.z())};
     if (shoulder > 0.0)
     {
-        // Aside first, then forward: clear of the hair all the way.
+        // Aside first, then forward: clear of the head all the way.
         const QVector3D right = pose.orientation.rotatedVector(QVector3D(1, 0, 0));
         const double aside = FollowShoulderAsideM * std::min(1.0, 2.0 * shoulder);
         const GeoWgs84Ellipsoid::EcefPositionD head = headPose().eye;
