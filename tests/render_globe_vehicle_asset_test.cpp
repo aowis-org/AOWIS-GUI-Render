@@ -96,7 +96,21 @@ int main(int argc, char **argv)
     expect(asset.nodes.at(2).transform.map(QVector3D())==QVector3D(10,0,3),"second instance transform");
     expect(asset.materials.at(0).alphaMode==QStringLiteral("BLEND") && asset.materials.at(0).doubleSided && asset.materials.at(0).baseColorImage==0 && asset.materials.at(0).baseColor.w()==0.5f,"material metadata");
     expect(asset.materials.at(0).fibres,"fibres material");
+    expect(!asset.materials.at(0).skinInRoughnessAlpha && !asset.materials.at(0).thinnessInRoughnessRed,"no skin by default");
     expect(asset.images.at(0).pixelColor(0,0)==QColor(Qt::red),"embedded PNG");
+    // How thin skin is counts only where skin is marked.
+    for (bool skin : {true,false}) {
+        QJsonObject figure = root;
+        QJsonObject material = root.value("materials").toArray().at(0).toObject();
+        QJsonObject surface = material.value("pbrMetallicRoughness").toObject();
+        surface.insert("metallicRoughnessTexture",QJsonObject{{"index",0}});
+        material.insert("pbrMetallicRoughness",surface);
+        material.insert("extras",QJsonObject{{"skinInRoughnessAlpha",skin},{"thinnessInRoughnessRed",true}});
+        figure.insert("materials",QJsonArray{material});
+        expect(load(makeGlb(figure,bin)) && asset.materials.at(0).skinInRoughnessAlpha == skin
+            && asset.materials.at(0).thinnessInRoughnessRed == skin,"thinness of skin");
+    }
+    expect(load(valid),"back to the first figure");
     const auto bounds = mapGlobeVehicleBounds(asset);
     expect(bounds.has_value(), "scene has collision bounds");
     if (bounds)

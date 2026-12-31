@@ -91,6 +91,8 @@ bool mapGlobeLoadVehicleAsset(const QByteArray &bytes, MapGlobeVehicleAsset &ass
         }
         material.skinInRoughnessAlpha=material.roughnessImage>=0
             && m.value("extras").toObject().value("skinInRoughnessAlpha").toBool();
+        material.thinnessInRoughnessRed=material.skinInRoughnessAlpha
+            && m.value("extras").toObject().value("thinnessInRoughnessRed").toBool();
         material.fibres=m.value("extras").toObject().value("fibres").toBool();
         const double iris=m.value("extras").toObject().value("eye").toObject().value("iris").toDouble();
         if (iris>0.01 && iris<0.5) material.eye=float(iris);

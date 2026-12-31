@@ -9,7 +9,8 @@ $input v_normal, v_texcoord0, v_position, v_rest
 // curve leaves ordinary colours alone (Khronos PBR Neutral).
 SAMPLER2D(s_net_albedo, 0);
 SAMPLER2DSHADOW(s_vehicle_shadow, 1);
-SAMPLER2D(s_vehicle_detail, 2); // relief x and y, roughness, share of skin;
+SAMPLER2D(s_vehicle_detail, 2); // relief x and y, roughness, skin (below 0.5 its
+                                // share, above how thin it is);
                                 // fibres: relief, difference of the strand, openness
 
 uniform vec4 u_vehicle_sun;      // xyz: towards the sun, w: number of shadow maps (0..3)
@@ -255,7 +256,8 @@ void main()
     if (u_vehicle_surface.y > 0.0)
         albedo.a = 1.0;
     float photo = u_vehicle_surface.x;
-    float skin = photo * detail.a * (1.0 - fibres);
+    float skin = photo * min(2.0 * detail.a, 1.0) * (1.0 - fibres);
+    float thin = photo * max(2.0 * detail.a - 1.0, 0.0) * (1.0 - fibres);
     if (photo > 0.5)
         normal = relief(normal, detail.xy * 2.0 - 256.0 / 255.0, v_position, v_texcoord0);
 
@@ -317,6 +319,24 @@ void main()
         vec3 reach = vec3(0.34, 0.13, 0.07);
         vec3 soft_light = clamp((vec3_splat(facing) + reach) / ((1.0 + reach) * (1.0 + reach)), 0.0, 1.0);
         diffuse = mix(diffuse, diffuse_color * (vec3_splat(1.0) - fresnel) * vec3(2.70, 2.48, 2.12) * soft_light * lit, skin);
+    }
+    if (thin > 0.05 && facing < 0.6)
+    {
+        // Against the sun thin skin glows: ears, nostrils and fingers. Red comes
+        // through furthest. It spreads within, so the edge of an ear glows even
+        // if the sun is beside it. Only if the sun reaches the far side.
+        float thickness = -0.010 * log(thin);
+        vec3 through = exp(-thickness / vec3(0.0070, 0.0022, 0.0013));
+        vec3 far_side = v_position + sun * (0.006 + 1.6 * thickness + 2.5 * u_vehicle_up.w) - normal * (1.5 * u_vehicle_up.w);
+        float behind = 1.0;
+        if (u_vehicle_sun.w > 0.5)
+            behind *= shadowMap(u_vehicle_shadow_matrix[0], u_vehicle_shadow_cell[0], far_side);
+        if (u_vehicle_sun.w > 1.5)
+            behind *= shadowMap(u_vehicle_shadow_matrix[1], u_vehicle_shadow_cell[1], far_side);
+        if (u_vehicle_sun.w > 2.5)
+            behind *= shadowMap(u_vehicle_shadow_matrix[2], u_vehicle_shadow_cell[2], far_side);
+        diffuse += diffuse_color * vec3(2.70, 2.48, 2.12) * through
+            * (smoothstep(-0.6, 0.6, -facing) * behind * smoothstep(0.05, 0.32, thin));
     }
     vec3 specular = fresnel * highlight * sunlight;
 

@@ -41,6 +41,14 @@ QImage materialImage(const MapGlobeVehicleAsset &asset, const MapGlobeVehicleMat
     }
     return image;
 }
+// Skin and its thinness in one channel: up to the middle the share of skin,
+// above it how thin the skin is. Thin places are skin entirely.
+uchar packedSkin(int skin, int thin)
+{
+    const float share = std::clamp((float(skin)/255.0f-0.5f)/0.4f,0.0f,1.0f);
+    const int light = int(float(thin)*0.5f*share*share*(3.0f-2.0f*share));
+    return uchar(light > 0 ? 128+std::min(light,127) : skin/2);
+}
 // Relief, roughness and skin of a photo-textured material in one RGBA image
 // (see fs_globe_vehicle.sc); null if it has neither.
 QImage detailImage(const MapGlobeVehicleAsset &asset, const MapGlobeVehicleMaterial &material)
@@ -63,7 +71,11 @@ QImage detailImage(const MapGlobeVehicleAsset &asset, const MapGlobeVehicleMater
             row[4*x] = relief ? relief[4*x] : 128;
             row[4*x+1] = relief ? relief[4*x+1] : 128;
             row[4*x+2] = surface ? surface[4*x+1] : 255;
-            row[4*x+3] = surface && (material.skinInRoughnessAlpha || material.fibres) ? surface[4*x+3] : material.fibres ? 255 : 0;
+            if (material.fibres)
+                row[4*x+3] = surface ? surface[4*x+3] : 255;
+            else
+                row[4*x+3] = surface && material.skinInRoughnessAlpha
+                    ? packedSkin(surface[4*x+3],material.thinnessInRoughnessRed ? surface[4*x] : 0) : 0;
         }
     }
     return result;

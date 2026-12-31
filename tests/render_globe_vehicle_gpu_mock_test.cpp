@@ -494,6 +494,22 @@ int main(int argc, char **argv)
         const unsigned expected = 4*(128*64+64*32+32*16+16*8+8*4+4*2+2*1+1) + 4*(256+64+16+4+1);
         expect(bgfx::mock::created_textures == 2 && bgfx::mock::texture_mips == 2
             && bgfx::mock::created_texture_bytes == expected,"complete mip chains");
+        // Skin and its thinness share a channel: its share below the middle,
+        // how thin it is above. Only skin can be thin.
+        const std::function<int(int,int,bool)> packed = [&photo](int skin, int red, bool measured) {
+            QImage surface(8,8,QImage::Format_RGBA8888);
+            surface.fill(QColor(red,90,0,skin));
+            photo.images[2] = surface;
+            photo.materials[0].thinnessInRoughnessRed = measured;
+            MapBgfxGlobeVehicleGpu other;
+            expect(other.upload(photo,false),"skin upload");
+            return bgfx::mock::last_texture.size() > 3 ? int(bgfx::mock::last_texture[3]) : -1;
+        };
+        expect(packed(255,255,false) == 127 && packed(100,255,false) == 50,"thinness only if it was measured");
+        expect(packed(255,200,true) == 228 && packed(255,255,true) == 255,"thin skin");
+        expect(packed(255,0,true) == 127 && packed(100,255,true) == 50,"thick skin and cloth");
+        photo.images[2] = rough;
+        photo.materials[0].thinnessInRoughnessRed = false;
         MapBgfxGlobeVehicleLighting lighting;
         expect(lighting.initialize(&loadLightingProgram),"lighting for photos");
         for (int pass = 0; pass < 2; ++pass) {

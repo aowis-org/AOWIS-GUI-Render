@@ -241,9 +241,11 @@ physically: the map's sun with a GGX highlight, light and reflections of sky and
 ground, clear coat on paint and reflecting glass, then tone mapping that leaves
 ordinary colours alone. It reads metallicFactor, roughnessFactor and
 emissiveFactor from the GLB. Photo-textured materials may add a normalTexture and a
-metallicRoughnessTexture (only its green channel, roughness, is used); with
+metallicRoughnessTexture (roughness, its green channel); with
 `"extras": {"skinInRoughnessAlpha": true}` the alpha of the latter is the share of
-living skin, which light penetrates a little. No tangents are needed. A base
+living skin, which light penetrates a little; with `"thinnessInRoughnessRed": true` its
+red is how thin the skin is, `exp(-thickness / 10 mm)`, and ears, nostrils and fingers
+glow when the sun is behind them. No tangents are needed. A base
 colour texture of at most 64 x 32 pixels counts as our own colour ramp, whose
 coordinates carry baked openness (u) and dust (v). Metallic factors above 0 and
 below 0.5 mean painted metal and get the clear coat.

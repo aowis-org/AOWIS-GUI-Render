@@ -51,6 +51,8 @@ struct MapGlobeVehicleMaterial {
     int roughnessImage = -1;
     // The alpha of the roughness image is the share of living skin.
     bool skinInRoughnessAlpha = false;
+    // Its red says how thin the skin is there: exp(-thickness / 10 mm).
+    bool thinnessInRoughnessRed = false;
     // Fibres along v of the texture. Its roughness image holds how
     // each strand differs (green) and how open it lies (alpha).
     bool fibres = false;

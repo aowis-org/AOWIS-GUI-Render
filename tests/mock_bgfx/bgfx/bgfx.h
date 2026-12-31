@@ -138,6 +138,7 @@ inline unsigned int destroyed_textures = 0;
 inline unsigned int destroyed_programs = 0;
 inline unsigned int created_texture_bytes = 0;
 inline unsigned int texture_mips = 0;
+inline std::vector<std::uint8_t> last_texture; // bytes of the newest one
 inline std::uint64_t texture_flags = 0;
 inline int fail_uniform_after = -1;
 inline int fail_texture_after = -1;
@@ -186,6 +187,7 @@ inline void reset()
     destroyed_programs = 0;
     created_texture_bytes = 0;
     texture_mips = 0;
+    last_texture.clear();
     texture_flags = 0;
     fail_uniform_after = -1;
     fail_texture_after = -1;
@@ -326,6 +328,7 @@ inline TextureHandle createTexture2D(std::uint16_t, std::uint16_t, bool has_mips
     mock::created_texture_bytes += static_cast<unsigned int>(memory->bytes.size());
     mock::texture_mips += has_mips ? 1u : 0u;
     mock::texture_flags = flags;
+    mock::last_texture = memory->bytes;
     delete memory;
     if (mock::fail_texture_after >= 0
         && mock::created_textures >= static_cast<unsigned int>(mock::fail_texture_after))
