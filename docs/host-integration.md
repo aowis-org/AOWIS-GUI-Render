@@ -259,7 +259,9 @@ follows from behind, showing a walking figure. `MapGlobeWalking::outsideView()`
 keeps the choice when boarding and leaving vehicles. The mouse turns the
 camera, movement stays relative to it and the figure turns to where it goes.
 The mouse wheel changes the distance, a middle click resets it; terrain and vehicles
-between player and camera pull the camera in.
+between player and camera pull the camera in. Companions may stand between them, but
+the camera is never inside anybody (`map_globe_camera_clearance.h`): it passes them in one
+step, in front or behind.
 
 Holding the right button zooms in, on foot and in vehicles, and the wheel then sets
 how much (`MapGlobeWalkingZoom`, 1.5 to 12 times, remembered). The host multiplies

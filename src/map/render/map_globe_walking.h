@@ -1,6 +1,7 @@
 #ifndef MAP_GLOBE_WALKING_H
 #define MAP_GLOBE_WALKING_H
 
+#include "map/render/map_globe_camera_clearance.h"
 #include "map/render/map_globe_picking.h"
 #include "map/render/map_globe_posture.h"
 #include "map/render/map_globe_walking_motion.h"
@@ -124,6 +125,8 @@ public:
     static constexpr double FollowFarthestScale = 60.0 / FollowDistanceM;
     static constexpr double ChaseFarthestScale = 12.0;
     static constexpr double FollowPivotHeightM = 1.50;
+    static constexpr double FollowPivotLowestM = 0.35;
+    static constexpr double FollowPivotHighestM = 2.40;
     // Nearer than the first distance the camera moves beside the head, where
     // it is at the second one.
     static constexpr double FollowShoulderFromM = 0.8;
@@ -136,8 +139,13 @@ public:
     GeoWgs84Ellipsoid::EcefPositionD followPivot() const;
     // Direction from the camera to the pivot, a unit vector in ECEF.
     QVector3D followDirection() const;
-    // In at once, out again smoothly. True if the camera moved.
-    bool resolveFollowDistance(double permitted_m, double seconds);
+    // In at once, out again smoothly. Never at a distance in `people`; the
+    // player's own body reaches up to own_m. Then the camera may be somewhat
+    // farther away than requested. True if it moved.
+    static constexpr double FollowBeyondM = 0.8;
+    bool resolveFollowDistance(double permitted_m, double seconds,
+                               const std::vector<MapGlobeCameraClearance::Range> &people = {}, double own_m = 0.0);
+    void raiseFollowPivot(double steps);
     // Held by the driver; has no effect on foot.
     void setHandbrake(bool pulled) { this->handbrake_pulled = pulled; }
     bool handbrake() const { return this->handbrake_pulled && this->driving_vehicle; }
@@ -192,6 +200,8 @@ private:
     double follow_scale = 1.0;
     double eyes_share = 0.0;
     double follow_distance_m = -1.0; // negative: no obstacle query yet
+    double follow_beyond_m = 0.0;
+    double follow_pivot_offset_m = 0.0;
     bool handbrake_pulled = false;
     bool crouch_held = false;
     double crouch_share = 0.0;

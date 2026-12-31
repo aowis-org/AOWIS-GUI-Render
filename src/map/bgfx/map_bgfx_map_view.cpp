@@ -2371,6 +2371,24 @@ void MapBgfxMapView::dispatchHudCommands()
     });
 }
 
+namespace
+{
+// The key at this place of the digit row (1 to 10), if Shift is held.
+bool shiftedDigit(const QKeyEvent &event, quint32 place)
+{
+    if (!event.modifiers().testFlag(Qt::ShiftModifier))
+        return false;
+#if defined(Q_OS_WIN)
+    return event.nativeScanCode() == place + 1;
+#elif defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
+    return event.nativeScanCode() == place + 9;
+#else
+    Q_UNUSED(place)
+    return false;
+#endif
+}
+}
+
 bool MapBgfxMapView::handleHudKeyPress(QKeyEvent *event)
 {
     requestRedraw();
@@ -2388,8 +2406,9 @@ bool MapBgfxMapView::handleHudKeyPress(QKeyEvent *event)
             return true;
         }
         // The keys of the digits 0 and 9, on French keyboards à and ç as well.
-        const bool call = event && (event->key() == Qt::Key_0 || event->key() == Qt::Key_Agrave);
-        const bool dismiss = event && (event->key() == Qt::Key_9 || event->key() == Qt::Key_Ccedilla);
+        // While running, Shift turns them into signs that depend on the layout.
+        const bool call = event && (event->key() == Qt::Key_0 || event->key() == Qt::Key_Agrave || shiftedDigit(*event, 10));
+        const bool dismiss = event && (event->key() == Qt::Key_9 || event->key() == Qt::Key_Ccedilla || shiftedDigit(*event, 9));
         if ((call || dismiss) && MapGlobeTerrainPhysics::enabled())
         {
             if (!event->isAutoRepeat()

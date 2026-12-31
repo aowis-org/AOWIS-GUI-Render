@@ -213,12 +213,31 @@ void showSeatView(MapGlobeWalking &walking, bool outside)
 
 // Build the chase pose in a tangent frame at the actual vehicle rather
 // than the older (potentially kilometre-distant) Jolt world origin.
+// Those on foot, in the axes of a physics frame.
+std::vector<MapGlobeCameraClearance::Range> peopleInTheWay(const MapGlobePhysicsFrame &frame,
+    std::span<const MapGlobeTerrainPhysics::Companion> companions, const MapGlobeCameraClearance::Point &origin,
+    const MapGlobeCameraClearance::Point &direction)
+{
+    std::vector<MapGlobeCameraClearance::Range> result;
+    for (const MapGlobeTerrainPhysics::Companion &one : companions)
+    {
+        if (one.place != MapGlobeTerrainPhysics::Companion::Place::OnFoot)
+            continue;
+        const aowis::physics::Vector feet = frame.toLocal({one.feet.x, one.feet.y, one.feet.z});
+        if (const std::optional<MapGlobeCameraClearance::Range> range = MapGlobeCameraClearance::range(
+                origin, direction, MapGlobeCameraClearance::body({feet.x, feet.y, feet.z}, one.stance, one.crouched)))
+            result.push_back(*range);
+    }
+    return result;
+}
+
 bool updateDrivingCamera(const MapGlobeSurfacePreparation &surface,
     const MapGlobePhysicsFrame &physics_frame,
     const aowis::physics::BodyState &local, const MapGlobeVehicleBounds &bounds,
     MapGlobeWalking &walking, const aowis::physics::World &world,
     aowis::physics::World::Body ignored, double seconds, bool coverage_ready,
-    MapGlobeChaseDiagnostics &diagnostics, MapGlobeVehicleKind kind)
+    MapGlobeChaseDiagnostics &diagnostics, MapGlobeVehicleKind kind,
+    std::span<const MapGlobeTerrainPhysics::Companion> companions)
 {
     using Counter = MapRenderDiagnostics::Counter;
     const MapRenderDiagnostics::Scope timing(Counter::GlobeChaseCameraUpdate);
@@ -468,7 +487,13 @@ bool updateDrivingCamera(const MapGlobeSurfacePreparation &surface,
         walking.setChaseCorrection(std::max(0.0, -chase.elevation_deg - requested));
         const double distance = std::hypot(chase.eye.x-body.center.x, chase.eye.y-body.center.y,
                                            chase.eye.z-body.center.z);
-        const double scale = std::max(minimum, walking.resolveChaseDistance(permitted, seconds)) / distance;
+        double resolved = std::max(minimum, walking.resolveChaseDistance(permitted, seconds));
+        const std::vector<MapGlobeCameraClearance::Range> people = MapGlobeCameraClearance::merged(peopleInTheWay(*tangent,
+            companions, {body.center.x,body.center.y,body.center.z}, {(chase.eye.x-body.center.x)/distance,
+            (chase.eye.y-body.center.y)/distance,(chase.eye.z-body.center.z)/distance}));
+        if (const std::optional<MapGlobeCameraClearance::Range> inside = MapGlobeCameraClearance::around(people, resolved))
+            resolved = inside->from >= minimum ? inside->from : inside->to <= permitted ? inside->to : resolved;
+        const double scale = resolved / distance;
         chase.eye = {body.center.x + (chase.eye.x-body.center.x)*scale,
                      body.center.y + (chase.eye.y-body.center.y)*scale,
                      body.center.z + (chase.eye.z-body.center.z)*scale};
@@ -945,7 +970,7 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advancePlayer(
                 const bool resetting = walking.advanceChaseCamera(seconds);
                 const bool moved = updateDrivingCamera(surface, this->impl->frame, body,
                     this->occupied_bounds, walking, this->impl->world, it->second, seconds, false,
-                    this->chase_diagnostics,this->occupied_kind);
+                    this->chase_diagnostics,this->occupied_kind,this->player_companions);
                 if (this->chase_diagnostics.mode != MapGlobeChaseMode::Waiting)
                     this->figure_visible = !walking.cockpitCamera() && this->chase_diagnostics.mode != MapGlobeChaseMode::SeatFallback;
                 if (moved || resetting)
@@ -975,7 +1000,7 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advancePlayer(
         }
         const bool resetting = walking.advanceChaseCamera(seconds);
         const bool camera_moved = updateDrivingCamera(surface, this->impl->frame,body,this->occupied_bounds,walking,
-                                                       this->impl->world,it->second,seconds,true,this->chase_diagnostics,this->occupied_kind);
+                                                       this->impl->world,it->second,seconds,true,this->chase_diagnostics,this->occupied_kind,this->player_companions);
         if (this->chase_diagnostics.mode != MapGlobeChaseMode::Waiting)
             this->figure_visible = !walking.cockpitCamera() && this->chase_diagnostics.mode != MapGlobeChaseMode::SeatFallback;
         return camera_moved || resetting ? Step::Moved : Step::Unchanged;
@@ -1080,12 +1105,21 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advancePlayer(
         constexpr double radius = 0.18;
         const GeoWgs84Ellipsoid::EcefPositionD pivot = walking.followPivot();
         const QVector3D direction = walking.followDirection();
-        const double distance = walking.followRequestedDistanceM();
-        const double fraction = this->impl->world.cameraCastFraction(
-            this->impl->frame.toLocal({pivot.x, pivot.y, pivot.z}),
-            this->impl->frame.toLocal({pivot.x - distance * direction.x(), pivot.y - distance * direction.y(),
-                                       pivot.z - distance * direction.z()}), radius);
-        moved = walking.resolveFollowDistance(distance * fraction, seconds) || moved;
+        // It may have to stand back behind somebody.
+        const double distance = walking.followRequestedDistanceM() + 2.0;
+        const Vector start = this->impl->frame.toLocal({pivot.x, pivot.y, pivot.z});
+        const Vector end = this->impl->frame.toLocal({pivot.x - distance * direction.x(), pivot.y - distance * direction.y(),
+                                                      pivot.z - distance * direction.z()});
+        const double fraction = this->impl->world.cameraCastFraction(start, end, radius);
+        const MapGlobeCameraClearance::Point origin{start.x, start.y, start.z};
+        const MapGlobeCameraClearance::Point backwards{(end.x - start.x) / distance, (end.y - start.y) / distance,
+                                                       (end.z - start.z) / distance};
+        const std::optional<MapGlobeCameraClearance::Range> own = MapGlobeCameraClearance::range(origin, backwards,
+            MapGlobeCameraClearance::body({state.shownFeet.x, state.shownFeet.y, state.shownFeet.z},
+                walking.posture().low() > 0.5 ? MapGlobeStance::AllFours : MapGlobeStance::Upright, walking.crouchShare() > 0.5));
+        moved = walking.resolveFollowDistance(distance * fraction, seconds,
+            peopleInTheWay(this->impl->frame, this->player_companions, origin, backwards),
+            own && own->from < 0.0 ? own->to : 0.0) || moved;
     }
     return moved ? Step::Moved : Step::Unchanged;
 #else

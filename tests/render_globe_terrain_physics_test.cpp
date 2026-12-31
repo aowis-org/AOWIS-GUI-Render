@@ -657,6 +657,30 @@ int main()
         for (const MapGlobeTerrainPhysics::Companion &other : physics.companions())
             CHECK(one.id==other.id || std::hypot(one.feet.x-other.feet.x,one.feet.y-other.feet.y,one.feet.z-other.feet.z)>.55);
     }
+    // Seen from behind among all of them: never from inside anybody.
+    rider.toggleWalkingCamera();
+    CHECK(rider.followCamera());
+    double nearest = 10.0;
+    int near_misses = 0;
+    for (int i=0;i<900;++i)
+    {
+        CHECK(rider.look(2.0,i%180<90 ? .3 : -.3));
+        CHECK(physics.advanceWalking(surface,rider,0,i%300<150 ? 1 : 0,1.0/60,false)!=Step::Waiting);
+        const GeoWgs84Ellipsoid::EcefPositionD camera = rider.eyePose().eye;
+        double longitude=0,latitude=0,height=0;
+        CHECK(GeoWgs84Ellipsoid::ecefToGeodetic(camera,&longitude,&latitude,&height));
+        for (const MapGlobeTerrainPhysics::Companion &one : physics.companions())
+        {
+            const GeoWgs84Ellipsoid::LocalFrame at = GeoWgs84Ellipsoid::localFrameAtGeodetic(longitude,latitude,0);
+            const QVector3D away(float(camera.x-one.feet.x),float(camera.y-one.feet.y),float(camera.z-one.feet.z));
+            const double up = QVector3D::dotProduct(away,at.up);
+            const double beside = (away-at.up*float(up)).length();
+            if (up > 0 && up < 1.8) { nearest = std::min(nearest,beside); near_misses += beside < 1.0; }
+        }
+    }
+    std::printf("camera among companions: %.2f m beside the nearest, %d near ones\n",nearest,near_misses);
+    CHECK(nearest > .40 && near_misses > 0);
+    rider.toggleWalkingCamera();
     const int last = physics.companions().back().id;
     CHECK(physics.dismissCompanion() && physics.companions().size()==MapGlobeTerrainPhysics::MaximumCompanions-1
         && physics.companions().back().id!=last);

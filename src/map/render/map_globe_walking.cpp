@@ -71,7 +71,14 @@ double MapGlobeWalking::eyeDropM() const
 
 double MapGlobeWalking::pivotHeightM() const
 {
-    return FollowPivotHeightM - 0.8 * eyeDropM();
+    return std::max(FollowPivotLowestM, FollowPivotHeightM + this->follow_pivot_offset_m - 0.8 * eyeDropM());
+}
+
+void MapGlobeWalking::raiseFollowPivot(double steps)
+{
+    if (followCamera() && std::isfinite(steps))
+        this->follow_pivot_offset_m = std::clamp(this->follow_pivot_offset_m + 0.05 * steps,
+            FollowPivotLowestM - FollowPivotHeightM, FollowPivotHighestM - FollowPivotHeightM);
 }
 
 bool MapGlobeWalking::advanceCrouch(bool down, double seconds)
@@ -182,7 +189,10 @@ void MapGlobeWalking::zoomChaseCamera(double steps)
 void MapGlobeWalking::resetChaseCamera()
 {
     if (followCamera())
+    {
         this->follow_scale = 1.0;
+        this->follow_pivot_offset_m = 0.0;
+    }
     if (this->driving_vehicle && !this->cockpit_camera)
     {
         this->chase_reset_active = true;
@@ -295,7 +305,7 @@ double MapGlobeWalking::followDistanceM() const
 {
     double distance = followRequestedDistanceM();
     if (this->follow_distance_m >= 0.0)
-        distance = std::min(distance, this->follow_distance_m);
+        distance = std::min(distance + this->follow_beyond_m, this->follow_distance_m);
     else
     {
         // Without an obstacle query at least stay above level ground.
@@ -318,24 +328,64 @@ QVector3D MapGlobeWalking::followDirection() const
     return lookPose(this->elevation_deg - FollowTiltDeg).orientation.rotatedVector(QVector3D(0, 0, -1));
 }
 
-bool MapGlobeWalking::resolveFollowDistance(double permitted_m, double seconds)
+bool MapGlobeWalking::resolveFollowDistance(double permitted_m, double seconds,
+                                            const std::vector<MapGlobeCameraClearance::Range> &people, double own_m)
 {
+    using MapGlobeCameraClearance::Range;
     if (!followCamera() || !std::isfinite(permitted_m))
         return false;
+    // Nearer than this it would be in the player's back.
+    constexpr double NearestM = 0.5;
+    // Room needed behind somebody before the camera goes back there, so that
+    // it does not jump to and fro.
+    constexpr double ReturnM = 0.15;
     // Hosts copy the state back only on a change: compare what is stored, not
     // followDistanceM(), which has a new wheel distance in it already.
     const double stored = this->follow_distance_m;
     const double previous = followDistanceM();
-    const double target = std::clamp(permitted_m, 0.0, followRequestedDistanceM());
-    if (this->follow_distance_m < 0.0 || target <= previous)
+    const double requested = followRequestedDistanceM();
+    // On the way to the player's shoulder it is only this far behind.
+    const double behind = std::max(0.05, 1.0 - this->eyes_share);
+    const double own = this->eyes_share > 0.0 ? 0.0 : own_m;
+    std::vector<Range> blocked;
+    for (const Range &range : people)
+        blocked.push_back({range.from / behind, range.to / behind});
+    blocked = MapGlobeCameraClearance::merged(std::move(blocked));
+
+    double target = std::clamp(permitted_m, 0.0, requested);
+    // No room behind his own body: over the shoulder.
+    if (target < own)
+        target = own + (stored >= 0.0 && previous < own ? ReturnM : 0.0) <= permitted_m ? own : 0.0;
+    if (const std::optional<Range> inside = MapGlobeCameraClearance::around(blocked, target))
+    {
+        const bool before = inside->from >= std::max(NearestM, own);
+        const bool there = previous >= 0.5 * (inside->from + inside->to) && inside->to <= requested + FollowBeyondM;
+        target = inside->to <= permitted_m && (there || !before) ? inside->to : before ? inside->from : 0.0;
+    }
+    else if (stored >= 0.0)
+    {
+        for (const Range &range : blocked)
+            if (range.from >= std::max(NearestM, own) && previous <= range.from + 1e-6 && target > range.to
+                && target < range.to + ReturnM)
+                target = range.from;
+    }
+
+    if (stored < 0.0 || target <= previous)
         this->follow_distance_m = target;
     else
     {
         const double dt = std::isfinite(seconds) ? std::max(0.0, seconds) : 0.0;
-        this->follow_distance_m = previous + (target - previous) * (1.0 - std::exp(-7.0 * dt));
-        if (target - this->follow_distance_m < 0.001)
-            this->follow_distance_m = target;
+        double distance = previous + (target - previous) * (1.0 - std::exp(-7.0 * dt));
+        if (target - distance < 0.001)
+            distance = target;
+        // Past bodies in one step, never through them.
+        if (distance < own && target >= own)
+            distance = own;
+        if (const std::optional<Range> inside = MapGlobeCameraClearance::around(blocked, distance))
+            distance = target >= inside->to ? inside->to : target;
+        this->follow_distance_m = distance;
     }
+    this->follow_beyond_m = std::max(0.0, this->follow_distance_m - requested);
     return stored < 0.0 || std::abs(this->follow_distance_m - stored) > 1e-6;
 }
 

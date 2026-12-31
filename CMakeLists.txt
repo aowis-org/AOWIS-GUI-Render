@@ -537,6 +537,7 @@ if(AOWIS_RENDER_BUILD_VIEW)
         src/map/render/map_camera_view_state.h
         src/map/render/map_globe_picking.h
         src/map/render/map_globe_picking.cpp
+        src/map/render/map_globe_camera_clearance.h
         src/map/render/map_globe_walking.h
         src/map/render/map_globe_walking.cpp
         src/map/render/map_render_cache_math.h

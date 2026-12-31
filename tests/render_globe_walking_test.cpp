@@ -286,6 +286,69 @@ int main()
         const GeoWgs84Ellipsoid::EcefPositionD head = followed.headPose().eye;
         check(std::hypot(eye.x - head.x, eye.y - head.y, eye.z - head.z) > 0.3, "camera never inside the head");
     }
+    // People around the camera: past them in one step, never inside.
+    {
+        using MapGlobeCameraClearance::Range;
+        const std::optional<Range> somebody = MapGlobeCameraClearance::range({0, 1.5, 0}, {0, 0, 1},
+            MapGlobeCameraClearance::body({0, 0, 3}, MapGlobeStance::Upright, false));
+        check(somebody && near(0.5 * (somebody->from + somebody->to), 3.0, 1e-9) && somebody->to - somebody->from > 1.0
+              && somebody->to - somebody->from < 1.4, "somebody on the way");
+        check(!MapGlobeCameraClearance::range({0, 1.5, 0}, {0, 0, 1}, MapGlobeCameraClearance::body({1, 0, 3}, MapGlobeStance::Upright, false))
+              && !MapGlobeCameraClearance::range({0, 1.5, 0}, {0, 0, 1}, MapGlobeCameraClearance::body({0, 0, -3}, MapGlobeStance::Upright, false))
+              && !MapGlobeCameraClearance::range({0, 1.5, 0}, {0, 0, 1}, MapGlobeCameraClearance::body({0, 0, 3}, MapGlobeStance::Prone, false)),
+              "not beside, on the other side or below");
+        check(MapGlobeCameraClearance::merged({{4, 5}, {1, 2}, {1.5, 3}}).size() == 2, "overlapping bodies are one");
+        MapGlobeWalking crowded(8.0, 50.0, 400.0, 0.0);
+        crowded.toggleWalkingCamera();
+        for (int i = 0; i < 100; ++i)
+            crowded.resolveFollowDistance(5.0, 0.016);
+        // Somebody walks through the camera from behind it to the player, and back.
+        double largest = 0.0, before = crowded.followDistanceM();
+        int cuts = 0;
+        bool clear = true;
+        for (int i = -400; i <= 400; ++i)
+        {
+            const double centre = 0.9 + 0.01 * std::abs(i);
+            crowded.resolveFollowDistance(5.0, 0.016, {{centre - 0.6, centre + 0.6}});
+            const double now = crowded.followDistanceM();
+            clear = clear && (now <= centre - 0.6 + 1e-6 || now >= centre + 0.6 - 1e-6);
+            cuts += std::abs(now - before) > 0.3 ? 1 : 0;
+            largest = std::max(largest, now);
+            before = now;
+        }
+        check(clear, "camera never inside somebody");
+        check(cuts <= 3, "without jumping to and fro");
+        check(largest <= MapGlobeWalking::FollowDistanceM + MapGlobeWalking::FollowBeyondM + 1e-6, "not far beyond the asked distance");
+        // Standing still at the edge, a little forwards and backwards.
+        cuts = 0;
+        for (int i = 0; i < 400; ++i)
+        {
+            const double centre = MapGlobeWalking::FollowDistanceM - 0.6 + 0.05 * std::sin(0.3 * i);
+            crowded.resolveFollowDistance(5.0, 0.016, {{centre - 0.6, centre + 0.6}});
+            cuts += std::abs(crowded.followDistanceM() - before) > 0.3 ? 1 : 0;
+            before = crowded.followDistanceM();
+        }
+        check(cuts <= 1, "calm beside somebody who moves a little");
+        // Out of his own body, or over the shoulder if a wall is there.
+        crowded.zoomChaseCamera(100.0);
+        crowded.resolveFollowDistance(5.0, 0.016, {}, 1.4);
+        check(near(crowded.followDistanceM(), 1.4, 1e-9), "outside his own body");
+        crowded.resolveFollowDistance(1.2, 0.016, {}, 1.4);
+        check(near(crowded.followDistanceM(), 0.0, 1e-9), "over the shoulder without room");
+        // The point it turns about.
+        MapGlobeWalking turned(8.0, 50.0, 400.0, 0.0);
+        const GeoWgs84Ellipsoid::EcefPositionD first = turned.followPivot();
+        turned.raiseFollowPivot(4.0);
+        check(near(separation(turned.followPivot(), first), 0.0, 1e-9), "only when following");
+        turned.toggleWalkingCamera();
+        turned.raiseFollowPivot(4.0);
+        check(near(separation(turned.followPivot(), first), 0.2, 1e-6), "pivot raised");
+        turned.raiseFollowPivot(-1000.0);
+        check(near(separation(turned.followPivot(), first), MapGlobeWalking::FollowPivotHeightM - MapGlobeWalking::FollowPivotLowestM, 1e-6),
+              "lowest pivot");
+        turned.resetChaseCamera();
+        check(near(separation(turned.followPivot(), first), 0.0, 1e-9), "pivot reset");
+    }
     // The wheel while standing still: every step works on a copy, which the
     // host keeps only when the step reports a change.
     MapGlobeWalking standing(8.0, 50.0, 400.0, 0.0);
