@@ -156,13 +156,17 @@ int main()
     check(!driving.move(0,1,1,false) && driving.look(5,5), "seated state allows mouse-look only");
     check(near(driving.drivingYaw(),5) && near(driving.drivingPitch(),5), "driving look offsets");
     driving.zoomChaseCamera(2);
+    driving.advanceCamera(10.0);
     check(driving.chaseDistanceScale() < 1.0, "wheel zoom moves chase camera closer");
     driving.setChaseNearestScale(0.45);
     driving.zoomChaseCamera(100);
+    driving.advanceCamera(10.0);
     check(near(driving.chaseDistanceScale(),0.45), "as close as the vehicle allows");
     driving.zoomChaseCamera(-100);
+    driving.advanceCamera(10.0);
     check(near(driving.chaseDistanceScale(),MapGlobeWalking::ChaseFarthestScale), "and far out");
     driving.zoomChaseCamera(18);
+    driving.advanceCamera(10.0);
     driving.resetChaseCamera();
     check(driving.advanceChaseCamera(0.1) && driving.drivingYaw() > 0 && driving.drivingYaw() < 5, "reset animates orbit");
     driving.advanceChaseCamera(2.0);
@@ -272,6 +276,7 @@ int main()
         followed.resolveFollowDistance(100.0, 0.016);
     check(near(followed.followDistanceM(), MapGlobeWalking::FollowDistanceM, 1e-9), "camera returns fully");
     followed.zoomChaseCamera(100.0);
+    followed.advanceCamera(10.0);
     check(near(followed.followDistanceM(), 0.5, 1e-9), "nearest zoom");
     {
         // Close it is to the right of the player, not in the figure.
@@ -286,8 +291,10 @@ int main()
     }
     check(followed.playerFigureVisible(), "still seen from there");
     followed.zoomChaseCamera(-100.0);
+    followed.advanceCamera(10.0);
     check(near(followed.followRequestedDistanceM(), 60.0, 1e-9), "farthest zoom");
     followed.resetChaseCamera();
+    followed.advanceCamera(10.0);
     followed.resolveFollowDistance(0.4, 0.016);
     check(followed.playerFigureVisible(), "figure still drawn when squeezed against it");
     for (const double squeezed : {0.8, 0.7, 0.6, 0.5, 0.4, 0.3, 0.2, 0.1, 0.0})
@@ -342,6 +349,7 @@ int main()
         check(cuts <= 1, "calm beside somebody who moves a little");
         // Out of his own body, or over the shoulder if a wall is there.
         crowded.zoomChaseCamera(100.0);
+    crowded.advanceCamera(10.0);
         crowded.resolveFollowDistance(5.0, 0.016, {}, 1.4);
         check(near(crowded.followDistanceM(), 1.4, 1e-9), "outside his own body");
         crowded.resolveFollowDistance(1.2, 0.016, {}, 1.4);
@@ -353,12 +361,41 @@ int main()
         check(near(separation(turned.followPivot(), first), 0.0, 1e-9), "only when following");
         turned.toggleWalkingCamera();
         turned.raiseFollowPivot(4.0);
+        turned.advanceCamera(10.0);
         check(near(separation(turned.followPivot(), first), 0.2, 1e-6), "pivot raised");
         turned.raiseFollowPivot(-1000.0);
+    turned.advanceCamera(10.0);
         check(near(separation(turned.followPivot(), first), MapGlobeWalking::FollowPivotHeightM - MapGlobeWalking::FollowPivotLowestM, 1e-6),
               "lowest pivot");
         turned.resetChaseCamera();
+    turned.advanceCamera(10.0);
         check(near(separation(turned.followPivot(), first), 0.0, 1e-9), "pivot reset");
+        // Sideways by the wheel, on top of what it does by itself.
+        turned.shiftFollowPivot(-6.0);
+        turned.advanceCamera(10.0);
+        const QVector3D right = turned.eyePose().orientation.rotatedVector(QVector3D(1, 0, 0));
+        const GeoWgs84Ellipsoid::EcefPositionD left = turned.followPivot();
+        check(near(double(QVector3D::dotProduct(QVector3D(float(left.x - first.x), float(left.y - first.y), float(left.z - first.z)), right)), -0.3, 1e-4),
+              "to the left");
+        turned.shiftFollowPivot(1000.0);
+        turned.advanceCamera(10.0);
+        check(near(separation(turned.followPivot(), first), MapGlobeWalking::FollowShiftMostM, 1e-6), "not any farther");
+        check(turned.setFollowAsideShare(0.2, 0.016) && near(separation(turned.followPivot(), first), 0.3, 1e-6), "a wall stops it at once");
+        check(turned.setFollowAsideShare(1.0, 0.016) && separation(turned.followPivot(), first) < 0.6, "and lets it out slowly");
+        turned.setFollowAsideShare(1.0);
+        turned.resetChaseCamera();
+        turned.advanceCamera(10.0);
+        // One click of the wheel is no jump, neither on foot nor in a vehicle.
+        double jump = 0.0, last = turned.followRequestedDistanceM();
+        turned.zoomChaseCamera(-1.0);
+        for (int i = 0; i < 120; ++i)
+        {
+            turned.advanceCamera(1.0 / 60.0);
+            jump = std::max(jump, std::abs(turned.followRequestedDistanceM() - last));
+            last = turned.followRequestedDistanceM();
+        }
+        check(jump < 0.10 && near(last, MapGlobeWalking::FollowDistanceM * std::exp(0.15), 1e-6) && !turned.advanceCamera(1.0 / 60.0),
+              "glides to the new distance and stops there");
     }
     // The wheel while standing still: every step works on a copy, which the
     // host keeps only when the step reports a change.
@@ -374,8 +411,10 @@ int main()
     };
     check(step() && !step(), "first distance is kept, then nothing changes");
     standing.zoomChaseCamera(5.0);
+    standing.advanceCamera(10.0);
     check(step() && !step(), "zooming in while standing still moves the camera");
     standing.zoomChaseCamera(-10.0);
+    standing.advanceCamera(10.0);
     check(step(), "zooming out while standing still moves the camera");
     for (int i = 0; i < 200; ++i)
         step();

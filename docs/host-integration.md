@@ -260,7 +260,8 @@ The keys below are defaults; the host maps its own to them (`setWalkingKeyResolv
 follows from behind, showing a walking figure. `MapGlobeWalking::outsideView()`
 keeps the choice when boarding and leaving vehicles. The mouse turns the
 camera, movement stays relative to it and the figure turns to where it goes.
-The mouse wheel changes the distance, a middle click resets it; terrain and vehicles
+The mouse wheel changes the distance, a middle click resets it (the host calls
+`advanceCamera()` in every frame, which glides there); terrain and vehicles
 between player and camera pull the camera in. Companions may stand between them, but
 the camera is never inside anybody (`map_globe_camera_clearance.h`): it passes them in one
 step, in front or behind.

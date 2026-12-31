@@ -64,6 +64,7 @@ public:
     {
         this->chase_nearest_scale = std::min(scale, 1.0);
         this->chase_distance_scale = std::max(this->chase_distance_scale, this->chase_nearest_scale);
+        this->chase_distance_wanted = std::max(this->chase_distance_wanted, this->chase_nearest_scale);
     }
     void setChaseDefaultAngle(double degrees) { this->chase_default_angle = degrees; }
     double chaseRecoveryAngle(double required, double seconds) const;
@@ -88,6 +89,9 @@ public:
     }
     bool chaseStateChanged(const MapGlobeWalking &previous) const;
     void zoomChaseCamera(double steps);
+    // The camera glides to what the wheel asks for. The host calls this in every
+    // frame, before the physics. True while something changes.
+    bool advanceCamera(double seconds);
     void resetChaseCamera();
     bool advanceChaseCamera(double seconds);
     void toggleDrivingCamera() {
@@ -144,8 +148,9 @@ public:
     GeoWgs84Ellipsoid::EcefPositionD followPivot() const;
     // The same with this share of the way to the right.
     GeoWgs84Ellipsoid::EcefPositionD followPivot(double aside_share) const;
-    // How much of that way is free.
-    void setFollowAsideShare(double share) { this->follow_aside_share = std::clamp(share, 0.0, 1.0); }
+    // How much of that way is free. Back at once, out again smoothly if there
+    // are seconds. True if it changed.
+    bool setFollowAsideShare(double share, double seconds = 1.0e3);
     // Direction from the camera to the pivot, a unit vector in ECEF.
     QVector3D followDirection() const;
     // In at once, out again smoothly. Never at a distance in `people`; the
@@ -155,6 +160,9 @@ public:
     bool resolveFollowDistance(double permitted_m, double seconds,
                                const std::vector<MapGlobeCameraClearance::Range> &people = {}, double own_m = 0.0);
     void raiseFollowPivot(double steps);
+    // Moves the camera to the right (or left) of where it is by itself.
+    void shiftFollowPivot(double steps);
+    static constexpr double FollowShiftMostM = 1.5;
     // Held by the driver; has no effect on foot.
     void setHandbrake(bool pulled) { this->handbrake_pulled = pulled; }
     bool handbrake() const { return this->handbrake_pulled && this->driving_vehicle; }
@@ -207,11 +215,15 @@ private:
     bool jump_requested = false;
     bool outside_view = false;
     double follow_scale = 1.0;
+    double follow_scale_wanted = 1.0;
     double follow_aside_share = 1.0;
     double eyes_share = 0.0;
     double follow_distance_m = -1.0; // negative: no obstacle query yet
     double follow_beyond_m = 0.0;
     double follow_pivot_offset_m = 0.0;
+    double follow_pivot_offset_wanted_m = 0.0;
+    double follow_shift_m = 0.0;
+    double follow_shift_wanted_m = 0.0;
     bool handbrake_pulled = false;
     bool crouch_held = false;
     double crouch_share = 0.0;
@@ -224,6 +236,7 @@ private:
     double driving_yaw = 0.0;
     double driving_pitch = 0.0;
     double chase_distance_scale = 1.0;
+    double chase_distance_wanted = 1.0;
     double chase_default_angle = 0.0;
     double chase_nearest_scale = 0.65;
     double chase_actual_distance = -1.0;
