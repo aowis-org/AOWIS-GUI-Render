@@ -172,6 +172,9 @@ vec3 hairScatter(vec3 strand, vec3 view, vec3 light, vec3 color, float roughness
     float shine_width = width * 1.41421 * max(cos_half_phi, 0.2);
     float shine_fresnel = 0.046 + 0.954 * pow(1.0 - sqrt(clamp(0.5 + 0.5 * v_dot_l, 0.0, 1.0)), 5.0);
     vec3 result = vec3_splat(lobe(shine_width, sum + 4.0 * tilt * cos_half_phi) * 0.25 * cos_half_phi * shine_fresnel * 1.6);
+    // Clean hair shines in its own colour, not like grey glass.
+    vec3 own_tone = color / max(dot(color, vec3(0.2126, 0.7152, 0.0722)), 1e-3);
+    result *= 0.55 * mix(vec3_splat(1.0), own_tone, 0.6);
 
     // Through: glows at the rim against the sun.
     float index = 1.19 / cos_theta + 0.36 * cos_theta;
