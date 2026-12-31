@@ -313,14 +313,25 @@ overhead he gets up only as far as there is (`takenStance()`). The figure plays 
 their own, and lies along the slope; long clothing is gathered around the legs
 (`MapGlobeCharacterCloth::lie()`). A figure without these clips crouches instead.
 
-The key 0 calls a companion, up to twelve, and 9 sends the last one away. They look
-like the player and share his images on the graphics card. `MapGlobeCompanion` walks
-along the player's track at the player's pace, stops about two metres away, keeps
-apart from the others, steps aside, crouches and crawls with him, jumps where he is stuck and
-turns up behind the player if he lost touch. In the SHERP and the buggies the first
-one takes the passenger seat (`mapGlobePassengerSeat()`); the others, and all of them
-with the motorbike, run along, stay behind and are back after getting off. Without
-physics there are no companions.
+Other people are placed from the walk-mode menu, up to twelve, by a click on their picture
+(`MapBgfxHud::Action::SpawnPerson` → `spawnPerson()`). The menu offers the explorer and the figures of
+`setFigureModelSource()`; these are read, and their pictures drawn (`mapGlobeFigurePreview()`), in another thread
+when the menu is first opened. All who look alike share the images on the graphics card. Close to somebody and
+facing him, a click opens his menu (`openPersonMenu()`, `closePersonMenu()`, `Action::ChoosePerson` →
+`choosePerson()`), and he waits while it is open:
+
+- *Stand here*: does not move or turn. So is everybody at first.
+- *Move freely* (`MapGlobeStroller`): stands about, strolls within 15 m of where he was told so, and walks
+  up to others to stay with them for a while.
+- *Follow me* (`MapGlobeCompanion`): walks along the player's track at the player's pace, stops about two
+  metres away, keeps apart from the others, steps aside, crouches and crawls with him, jumps where he is stuck
+  and turns up behind the player if he lost touch. In the SHERP and the buggies the first one takes the
+  passenger seat (`mapGlobePassengerSeat()`); the others, and all of them with the motorbike, run along, stay
+  behind and are back after getting off.
+- *Remove*.
+
+Those who do not follow stay where they are when the walk ends, until the view is closed. Beyond 45 m from
+the player they are not simulated, beyond 400 m not drawn. Without physics there are no other people.
 
 `MapGlobeCharacterFace` moves the face on top of any pose: blinks, glances, a look at the
 camera when it is in front of the figure and near, with the head turning along, small changes of expression,

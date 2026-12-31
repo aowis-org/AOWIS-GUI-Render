@@ -3,6 +3,7 @@
 
 #include "map/render/map_globe_walking.h"
 #include "map/render/map_globe_companion.h"
+#include "map/render/map_globe_stroller.h"
 #include "map/render/map_globe_chase_diagnostics.h"
 #include "map/render/map_globe_vehicle_boarding.h"
 
@@ -95,12 +96,15 @@ public:
     }
     std::uint64_t occupiedVehicleId() const { return this->occupied_vehicle_id; }
     bool drivingVehicle() const { return this->occupied_vehicle_id != 0; }
-    // Other figures that go with the player (MapGlobeCompanion): on foot, one of
-    // them in the passenger seat where the vehicle has one. They stay behind when
-    // the player drives off without them and turn up again when that ends.
+    // Other people. Followers go with the player (MapGlobeCompanion): on foot, one
+    // of them in the passenger seat where the vehicle has one. They stay behind when
+    // the player drives off without them and turn up again when that ends. The
+    // others are where they were left, also after the walk has ended.
     struct Companion
     {
         enum class Place { Away, OnFoot, Riding };
+        // Stand: does not move or turn. Roam: MapGlobeStroller.
+        enum class Behaviour { Stand, Roam, Follow };
         // Never used again for another one.
         int id = 0;
         Place place = Place::Away;
@@ -111,10 +115,24 @@ public:
         QVector3D ground_normal; // ECEF
         // Counts the times he was placed anew instead of walking there.
         int arrivals = 0;
+        QString model; // the host's name for his figure
+        Behaviour behaviour = Behaviour::Follow;
+        GeoWgs84Ellipsoid::EcefPositionD home; // where he was told to stay
+        // What he turns to while standing; the player if he follows.
+        std::optional<GeoWgs84Ellipsoid::EcefPositionD> looks_at;
     };
     static constexpr std::size_t MaximumCompanions = 12;
-    // One more; false if there are enough or without physics.
-    bool callCompanion();
+    // One more who follows and turns up near the player; false if there are
+    // enough or without physics.
+    bool callCompanion(const QString &model = {});
+    // One more who stands here. His id, 0 if there are enough or without physics.
+    int addCompanion(const QString &model, const GeoWgs84Ellipsoid::EcefPositionD &feet);
+    bool setCompanionBehaviour(int id, Companion::Behaviour behaviour);
+    bool dismissCompanion(int id);
+    // Whom the player stands close to and looks at, 0 for nobody.
+    int companionInReach(const MapGlobeWalking &walking) const;
+    // Whom the player talks to: he stops and turns to him. 0 for nobody.
+    void attendCompanion(int id) { this->attended_companion = id; }
     // The one called last; false if there is none.
     bool dismissCompanion();
     void dismissCompanions();
@@ -172,9 +190,13 @@ private:
                         double seconds);
     bool placeCompanion(std::size_t index, const MapGlobeSurfacePreparation &surface, const MapGlobeWalking &walking);
     void removeCompanionBody(int id);
+    void steerResident(std::size_t index, const MapGlobeSurfacePreparation &surface, const MapGlobeWalking &walking,
+                       double seconds);
+    int attended_companion = 0;
     struct CompanionMind
     {
         MapGlobeCompanion mind;
+        MapGlobeStroller stroller;
         double distance_m = 2.4; // where he turns up next
     };
     std::vector<Companion> player_companions;

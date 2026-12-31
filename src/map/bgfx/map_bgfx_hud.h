@@ -100,6 +100,10 @@ public:
         JoystickDrag,
         EnterWalkingMode,
         SpawnVehicle, // Command::value is MapGlobeVehicleKind
+        // Somebody in the menu clicked: Command::value is his index (setPeople()).
+        SpawnPerson,
+        // What the person the player talks to shall do: Command::value is a PersonChoice.
+        ChoosePerson,
         // A map credit clicked: Command::url, to be opened in a browser.
         OpenMapCredit
     };
@@ -283,7 +287,19 @@ public:
                    const QImage &zoom_in, const QImage &zoom_out);
     void setVehicleMenuImages(const QImage &sherp, const QImage &motorbike, const QImage &buggy = {},
                               const QImage &desert_buggy = {});
-    bool vehicleMenuOpen() const { return this->vehicle_menu_open; }
+    // Below the vehicles in the same menu. Without a picture only the name shows.
+    struct Person
+    {
+        QString key; // one picture per key
+        QString name; // empty for the explorer
+        QImage picture;
+    };
+    void setPeople(const QVector<Person> &people) { this->people = people; }
+    enum class PersonChoice { Stand, Roam, Follow, Remove };
+    // The menu of a click on somebody; `now` is what he does already.
+    void setPersonMenu(bool open, const QString &name = {}, PersonChoice now = PersonChoice::Stand);
+    // Either of them: the pointer belongs to the menu.
+    bool walkingMenuOpen() const { return this->vehicle_menu_open || this->person_menu_open; }
     void setGps(bool valid, double longitude_deg, double latitude_deg);
     void setDownloadActivity(int tiles_active, int tiles_queued,
                              int terrain_active, int terrain_queued);
@@ -359,15 +375,14 @@ public:
         QString map = QStringLiteral("M");
         QString menu = QStringLiteral("Tab");
         QString entrance = QStringLiteral("2");
-        QString call = QStringLiteral("0");
-        QString dismiss = QStringLiteral("9");
         QString leave = QStringLiteral("Esc");
     };
     void setWalkingKeys(const WalkingKeys &keys) { this->walking_keys = keys; }
     // On foot, something is near that a click acts on: this picture instead of the
     // crosshair.
     void setInteractionImage(const QImage &image) { this->interaction_image = image; }
-    void setInteractionAvailable(bool available) { this->interaction_available = available; }
+    enum class Interaction { None, Vehicle, Person };
+    void setInteraction(Interaction what) { this->interaction = what; }
     // Keyboard pan keys held: the view's direction (x right, y down; each
     // -1, 0 or 1). The joystick's arrows glow for them too.
     void setKeyboardPan(const QPointF &direction) { this->keyboard_pan_direction = direction; }
@@ -514,6 +529,8 @@ private:
         // Globe (index = toggle / underground mode / slider).
         EnterWalkingMode,
         VehicleSpawn,
+        PersonSpawn,
+        PersonChoice,
         GlobeWireframe,
         GlobeMapTiles,
         GlobeHillshade,
@@ -553,6 +570,13 @@ private:
         QString tooltip;
     };
 
+    static QString personName(const QString &name);
+    void personMenu(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache, const FrameInputs &inputs,
+                    const Palette &palette);
+    // One picture with a name in the menu.
+    void menuCard(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache, const MapBgfxHudRect &card, double label_height,
+                  const QString &key, const QImage &picture, const QString &label, const Target &target,
+                  const Palette &palette);
     // Title and hints of the walking HUD.
     QString walkingTitle() const;
     QString walkingHints() const;
@@ -699,7 +723,11 @@ private:
     NavigationKeys navigation_keys;
     WalkingKeys walking_keys;
     QImage interaction_image;
-    bool interaction_available = false;
+    Interaction interaction = Interaction::None;
+    QVector<Person> people;
+    bool person_menu_open = false;
+    QString person_menu_name;
+    PersonChoice person_menu_now = PersonChoice::Stand;
     NavigationGesture navigation_gesture = NavigationGesture::None;
     // Globe controls card: open, and an automatic close after
     // help_auto_close_s seconds of shown globe (0: none); the deadline is

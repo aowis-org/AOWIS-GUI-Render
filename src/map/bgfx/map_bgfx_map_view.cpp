@@ -1,4 +1,5 @@
 #include "map/bgfx/map_bgfx_map_view.h"
+#include "map/render/map_globe_figure_preview.h"
 #include "map/bgfx/map_bgfx_ground_depth.h"
 #include "map/bgfx/map_bgfx_hillshade_light.h"
 #include <functional>
@@ -279,10 +280,7 @@ MapBgfxMapView::MapBgfxMapView(MapModel *model, MapBgfxMapViewHost *view_host,
         // A walk may end and restart before the next presented frame.
         const std::optional<MapGlobeEyePose> &pose = this->map_model->globeEyePose();
         if (!pose || !pose->ground_walk || this->map_model->viewMode() != MapViewMode::Globe)
-        {
             this->terrain_physics.reset();
-            this->terrain_physics.dismissCompanions();
-        }
         const bool prime_terrain = this->globe_terrain_prime_pending
             && this->terrain_repository != nullptr && this->globe_ready
             && this->map_model->viewMode() == MapViewMode::Globe;
@@ -697,7 +695,7 @@ bool MapBgfxMapView::eventFilter(QObject *watched, QEvent *event)
             const std::optional<MapGlobeEyePose> &eye_pose = this->map_model->globeEyePose();
             const bool walker_has_keys = eye_pose && eye_pose->ground_walk
                 && mapInputFocusWithin(this->native_window);
-            if (!this->hud.vehicleMenuOpen() && !walker_has_keys)
+            if (!this->hud.walkingMenuOpen() && !walker_has_keys)
                 this->host->mapViewFocusNavigationInput(Qt::MouseFocusReason);
             return this->navigation_mouse_press(static_cast<QMouseEvent *>(event));
         }
@@ -974,7 +972,7 @@ MapGlobeWalkingStep MapBgfxMapView::advanceWalkingPhysics(
     this->hud.setChaseCamera(walking.chaseCamera() || walking.followCamera());
     advancePlayerFigure(walking, seconds);
     advanceCompanionFigures(walking, seconds);
-    updateVehicleInReach(walking);
+    updateInteraction(walking);
     const std::optional<MapGlobeBoarding::Sample> boarding = this->terrain_physics.boardingSample();
     const double now = double(this->hud_clock.elapsed())/1000.0;
     for (MapGlobeVehiclePlacement &vehicle : this->vehicles)
@@ -1093,15 +1091,19 @@ void MapBgfxMapView::advancePlayerFigure(const MapGlobeWalking &walking, double 
 void MapBgfxMapView::advanceCompanionFigures(const MapGlobeWalking &walking, double seconds)
 {
     const std::vector<MapGlobeTerrainPhysics::Companion> &companions = this->terrain_physics.companions();
-    // They come and go only at the end.
-    while (this->companion_figures.size() > companions.size()
-           || (!this->companion_figures.empty()
-               && this->companion_figures.back()->id != companions[this->companion_figures.size() - 1].id))
-        this->companion_figures.pop_back();
+    // New ones come at the end, others go from anywhere: the order stays.
+    std::size_t kept = 0;
+    std::erase_if(this->companion_figures, [&companions, &kept](const std::unique_ptr<CompanionFigure> &own)
+    {
+        while (kept < companions.size() && companions[kept].id < own->id)
+            ++kept;
+        return kept >= companions.size() || companions[kept].id != own->id;
+    });
     while (this->companion_figures.size() < companions.size())
     {
         this->companion_figures.push_back(std::make_unique<CompanionFigure>());
         this->companion_figures.back()->id = companions[this->companion_figures.size() - 1].id;
+        this->companion_figures.back()->model = companions[this->companion_figures.size() - 1].model;
     }
     for (std::size_t i = 0; i < companions.size(); ++i)
         advanceCompanionFigure(*this->companion_figures[i], companions[i], walking, seconds);
@@ -1112,7 +1114,11 @@ void MapBgfxMapView::advanceCompanionFigure(CompanionFigure &own, const MapGlobe
 {
     using Companion = MapGlobeTerrainPhysics::Companion;
     PlayerFigure &figure = own.figure;
-    figure.visible = companion.place == Companion::Place::OnFoot;
+    // Beyond this a person is hardly a dot.
+    constexpr double SeenM = 400.0;
+    const GeoWgs84Ellipsoid::EcefPositionD player = walking.feetPosition();
+    figure.visible = companion.place == Companion::Place::OnFoot
+        && std::hypot(player.x - companion.feet.x, player.y - companion.feet.y, player.z - companion.feet.z) < SeenM;
     if (!figure.visible)
     {
         figure.feet.reset();
@@ -1128,12 +1134,15 @@ void MapBgfxMapView::advanceCompanionFigure(CompanionFigure &own, const MapGlobe
     if (!GeoWgs84Ellipsoid::ecefToGeodetic(companion.feet, &longitude, &latitude))
         return;
     const GeoWgs84Ellipsoid::LocalFrame frame = GeoWgs84Ellipsoid::localFrameAtGeodetic(longitude, latitude, 0.0);
-    const GeoWgs84Ellipsoid::EcefPositionD player = walking.feetPosition();
-    const QVector3D towards(float(player.x - companion.feet.x), float(player.y - companion.feet.y),
-                            float(player.z - companion.feet.z));
-    const double facing = std::atan2(double(QVector3D::dotProduct(towards, frame.east)),
+    const bool arrived = own.arrivals != companion.arrivals;
+    // Who follows looks at the player; the others only when they have a reason.
+    const bool turns = arrived || companion.behaviour == Companion::Behaviour::Follow || companion.looks_at;
+    const GeoWgs84Ellipsoid::EcefPositionD target = arrived ? player : companion.looks_at.value_or(player);
+    const QVector3D towards(float(target.x - companion.feet.x), float(target.y - companion.feet.y),
+                            float(target.z - companion.feet.z));
+    const double facing = !turns ? figure.animator.headingDeg() : std::atan2(double(QVector3D::dotProduct(towards, frame.east)),
                                      double(QVector3D::dotProduct(towards, frame.north))) * 180.0 / std::numbers::pi;
-    if (!figure.feet || own.arrivals != companion.arrivals)
+    if (!figure.feet || arrived)
     {
         own.arrivals = companion.arrivals;
         own.crouch = companion.crouched ? 1.0 : 0.0;
@@ -1153,7 +1162,8 @@ void MapBgfxMapView::advanceCompanionFigure(CompanionFigure &own, const MapGlobe
         own.posture.advance(companion.stance, seconds);
         figure.animator.setPosture(own.posture);
         movePlayerFigure(figure, companion.feet, companion.airborne, companion.ground_normal, seconds);
-        figure.animator.face(facing, seconds);
+        if (turns)
+            figure.animator.face(facing, seconds);
     }
     figure.animator.setCrouch(own.crouch);
     figure.animator.setPosture(own.posture);
@@ -1196,24 +1206,207 @@ bool MapBgfxMapView::preparePlayerFigure(PlayerFigure &figure, const QByteArray 
     return true;
 }
 
-bool MapBgfxMapView::loadPlayerFigure(PlayerFigure &figure)
+namespace
 {
-    if (&figure != &this->player_figure)
+const QString ExplorerId = QStringLiteral("explorer");
+
+QByteArray explorerFigure()
+{
+    QFile file(QStringLiteral(":/characters/explorer.glb"));
+    if (!file.open(QIODevice::ReadOnly))
     {
-        // A companion looks like the player.
-        if (!figure.upload_attempted && loadPlayerFigure(this->player_figure))
+        qWarning() << "Explorer figure failed:" << file.errorString();
+        return {};
+    }
+    return file.readAll();
+}
+}
+
+MapBgfxMapView::PlayerFigure &MapBgfxMapView::figureTemplate(const QString &model)
+{
+    const std::vector<FigureModel>::const_iterator found = std::find_if(this->figure_models.begin(), this->figure_models.end(),
+        [&model](const FigureModel &one) { return one.id == model; });
+    if (found == this->figure_models.end() || found->player)
+    {
+        loadPlayerFigure();
+        return this->player_figure;
+    }
+    std::unique_ptr<PlayerFigure> &figure = this->figure_templates[model];
+    if (!figure)
+    {
+        figure = std::make_unique<PlayerFigure>();
+        QString error;
+        if (!preparePlayerFigure(*figure, found->load(), error))
+            qWarning() << "The figure" << found->name << "is unusable:" << error;
+    }
+    if (figure->ready)
+        return *figure;
+    loadPlayerFigure();
+    return this->player_figure;
+}
+
+bool MapBgfxMapView::loadCompanionFigure(CompanionFigure &own)
+{
+    PlayerFigure &figure = own.figure;
+    if (!figure.upload_attempted)
+    {
+        const PlayerFigure &from = figureTemplate(own.model);
+        figure.upload_attempted = true;
+        if (from.ready)
         {
-            figure.upload_attempted = true;
-            figure.asset = this->player_figure.asset;
-            figure.bounds = this->player_figure.bounds;
-            figure.low_bounds = this->player_figure.low_bounds;
+            figure.asset = from.asset;
+            figure.bounds = from.bounds;
+            figure.low_bounds = from.low_bounds;
             figure.animator.useStridesOf(figure.asset);
             figure.cloth.build(figure.asset);
             figure.face.bind(figure.asset, ++this->faces_bound);
-            figure.ready = figure.gpu.uploadLike(this->player_figure.gpu);
+            figure.ready = figure.gpu.uploadLike(from.gpu);
         }
-        return figure.ready;
     }
+    return figure.ready;
+}
+
+QString MapBgfxMapView::figureName(const QString &model) const
+{
+    for (const FigureModel &one : this->figure_models)
+        if (one.id == model && one.id != ExplorerId)
+            return one.name;
+    return {}; // the HUD knows the explorer's
+}
+
+// The explorer can be placed at once; pictures and the other figures follow
+// when they have been read.
+void MapBgfxMapView::prepareFigureModels()
+{
+    if (this->figure_models_requested || !MapGlobeTerrainPhysics::enabled())
+        return;
+    this->figure_models_requested = true;
+    FigureModel explorer;
+    explorer.id = ExplorerId;
+    explorer.player = !this->player_figure_source;
+    explorer.load = explorerFigure;
+    showFigureModels({explorer}, {QImage()});
+    const std::function<std::vector<FigureModel>()> source = this->figure_model_source;
+    const std::function<void()> read = [this, source, explorer]()
+    {
+        std::vector<FigureModel> models;
+        std::vector<QImage> pictures;
+        std::vector<FigureModel> offered = source ? source() : std::vector<FigureModel>();
+        const bool own = std::any_of(offered.begin(), offered.end(), [](const FigureModel &one) { return one.player; });
+        offered.insert(offered.begin(), explorer);
+        offered.front().player = !own;
+        for (const FigureModel &model : offered)
+        {
+            MapGlobeVehicleAsset asset;
+            QString error;
+            const QImage picture = model.load && mapGlobeLoadVehicleAsset(model.load(), asset, error)
+                ? mapGlobeFigurePreview(asset, QSize(240, 320)) : QImage();
+            if (picture.isNull() && model.id != ExplorerId)
+            {
+                qWarning() << "The figure" << model.name << "is unusable:" << error;
+                continue;
+            }
+            models.push_back(model);
+            pictures.push_back(picture);
+        }
+        QMetaObject::invokeMethod(this, [this, models, pictures]() { showFigureModels(models, pictures); }, Qt::QueuedConnection);
+    };
+#ifdef Q_OS_WASM
+    read();
+#else
+    this->figure_model_worker.start(read);
+#endif
+}
+
+void MapBgfxMapView::showFigureModels(const std::vector<FigureModel> &models, const std::vector<QImage> &pictures)
+{
+    this->figure_models = models;
+    QVector<MapBgfxHud::Person> people;
+    for (std::size_t i = 0; i < models.size() && i < pictures.size(); ++i)
+        people.append({models[i].id, figureName(models[i].id), pictures[i]});
+    this->hud.setPeople(people);
+    requestRedraw();
+}
+
+bool MapBgfxMapView::spawnPerson(int index, const MapGlobeWalking &walking)
+{
+    if (index < 0 || std::size_t(index) >= this->figure_models.size() || !this->globe_ready || walking.drivingVehicle())
+        return false;
+    // Straight ahead, or beside it where somebody stands or it is steep.
+    for (const double distance : {2.6, 3.8, 5.0})
+        for (const double aside : {0.0, 25.0, -25.0, 50.0, -50.0})
+        {
+            const double heading = qDegreesToRadians(walking.headingDeg() + aside);
+            CoordinateWGS84 place;
+            double height = 0.0;
+            if (!GeoWgs84Ellipsoid::offsetGeodetic(walking.longitudeDeg(), walking.latitudeDeg(), distance * std::sin(heading),
+                                                   distance * std::cos(heading), &place.longitude_deg, &place.latitude_deg))
+                continue;
+            const MapGlobeSurfacePreparation::DrawnSurfaceHeight kind = this->globe_surface->preparation().drawnSurfaceHeightAt(
+                place, 9000.0 * MapModel::MaxView3dVerticalExaggeration + 1000.0, &height);
+            if (kind == MapGlobeSurfacePreparation::DrawnSurfaceHeight::Unknown || !std::isfinite(height))
+                continue;
+            if (kind == MapGlobeSurfacePreparation::DrawnSurfaceHeight::Flat)
+                height = 0.0;
+            if (std::abs(height - walking.groundHeightM()) > 0.8 * distance)
+                continue;
+            const GeoWgs84Ellipsoid::EcefPositionD feet = GeoWgs84Ellipsoid::geodeticToEcefD(place.longitude_deg, place.latitude_deg, height + 0.05);
+            const std::vector<MapGlobeTerrainPhysics::Companion> &others = this->terrain_physics.companions();
+            if (std::any_of(others.begin(), others.end(), [&feet](const MapGlobeTerrainPhysics::Companion &one)
+                {
+                    return one.place == MapGlobeTerrainPhysics::Companion::Place::OnFoot
+                        && std::hypot(one.feet.x - feet.x, one.feet.y - feet.y, one.feet.z - feet.z) < 0.9;
+                }))
+                continue;
+            requestRedraw();
+            return this->terrain_physics.addCompanion(this->figure_models[std::size_t(index)].id, feet) != 0;
+        }
+    return false;
+}
+
+bool MapBgfxMapView::openPersonMenu()
+{
+    for (const MapGlobeTerrainPhysics::Companion &one : this->terrain_physics.companions())
+    {
+        if (one.id != this->person_in_reach || one.id == 0)
+            continue;
+        using Behaviour = MapGlobeTerrainPhysics::Companion::Behaviour;
+        this->person_menu_id = one.id;
+        this->terrain_physics.attendCompanion(one.id);
+        this->hud.setPersonMenu(true, figureName(one.model),
+            one.behaviour == Behaviour::Follow ? MapBgfxHud::PersonChoice::Follow
+                : one.behaviour == Behaviour::Roam ? MapBgfxHud::PersonChoice::Roam : MapBgfxHud::PersonChoice::Stand);
+        requestRedraw();
+        return true;
+    }
+    return false;
+}
+
+void MapBgfxMapView::closePersonMenu()
+{
+    this->person_menu_id = 0;
+    this->terrain_physics.attendCompanion(0);
+    this->hud.setPersonMenu(false);
+    requestRedraw();
+}
+
+void MapBgfxMapView::choosePerson(MapBgfxHud::PersonChoice choice)
+{
+    using Behaviour = MapGlobeTerrainPhysics::Companion::Behaviour;
+    const int id = this->person_menu_id;
+    switch (choice)
+    {
+        case MapBgfxHud::PersonChoice::Stand: this->terrain_physics.setCompanionBehaviour(id, Behaviour::Stand); break;
+        case MapBgfxHud::PersonChoice::Roam: this->terrain_physics.setCompanionBehaviour(id, Behaviour::Roam); break;
+        case MapBgfxHud::PersonChoice::Follow: this->terrain_physics.setCompanionBehaviour(id, Behaviour::Follow); break;
+        case MapBgfxHud::PersonChoice::Remove: this->terrain_physics.dismissCompanion(id); break;
+    }
+    requestRedraw();
+}
+
+bool MapBgfxMapView::loadPlayerFigure()
+{
+    PlayerFigure &figure = this->player_figure;
     if (!figure.upload_attempted)
     {
         figure.upload_attempted = true;
@@ -1223,10 +1416,8 @@ bool MapBgfxMapView::loadPlayerFigure(PlayerFigure &figure)
             qWarning() << "The player figure of the host is unusable:" << error;
         if (!figure.ready)
         {
-            QFile file(QStringLiteral(":/characters/explorer.glb"));
-            if (!file.open(QIODevice::ReadOnly))
-                qWarning() << "Player figure failed:" << file.errorString();
-            else if (!preparePlayerFigure(figure, file.readAll(), error))
+            const QByteArray explorer = explorerFigure();
+            if (!explorer.isEmpty() && !preparePlayerFigure(figure, explorer, error))
                 qWarning() << "Player figure failed:" << error;
         }
     }
@@ -1265,13 +1456,15 @@ void MapBgfxMapView::appendSeatedFigures(const MapGlobeVehiclePlacement &vehicle
         if (vehicle.kind == MapGlobeVehicleKind::Motorbike && vehicle.wheel_states && this->motorbike_gpu.wheelRig())
             mapGlobeTurnHandlebar(seat, this->motorbike_gpu.wheelRig()->steeringPivot,
                                   this->motorbike_gpu.wheelRig()->steeringAxis, (*vehicle.wheel_states)[0].steerAngle);
-        appendSeatedFigure(this->player_figure, seat, vehicle, pose, poses);
+        if (loadPlayerFigure())
+            appendSeatedFigure(this->player_figure, seat, vehicle, pose, poses);
     }
     // The passenger is also seen from the driver's own eyes.
     const std::optional<MapGlobeSeat> passenger = mapGlobePassengerSeat(vehicle.kind);
     const std::vector<MapGlobeTerrainPhysics::Companion> &companions = this->terrain_physics.companions();
     for (std::size_t i = 0; passenger && i < std::min(companions.size(), this->companion_figures.size()); ++i)
-        if (companions[i].place == MapGlobeTerrainPhysics::Companion::Place::Riding)
+        if (companions[i].place == MapGlobeTerrainPhysics::Companion::Place::Riding
+            && loadCompanionFigure(*this->companion_figures[i]))
             appendSeatedFigure(this->companion_figures[i]->figure, *passenger, vehicle, pose, poses);
 }
 
@@ -1279,8 +1472,6 @@ void MapBgfxMapView::appendSeatedFigures(const MapGlobeVehiclePlacement &vehicle
 void MapBgfxMapView::appendSeatedFigure(PlayerFigure &figure, const MapGlobeSeat &seat, const MapGlobeVehiclePlacement &vehicle,
                                         MapBgfxGlobeVehicleDrawPose pose, std::vector<MapBgfxGlobeVehicleDrawPose> &poses)
 {
-    if (!loadPlayerFigure(figure))
-        return;
     std::vector<QMatrix4x4> matrices = mapGlobeSeatedPose(figure.asset, seat, float(figure.bounds.maximum.y));
     if (matrices.empty())
         return;
@@ -1346,12 +1537,14 @@ void MapBgfxMapView::appendFiguresOnFoot(std::vector<MapBgfxGlobeVehicleDrawPose
     std::vector<Step> steps;
     const std::function<void(PlayerFigure &)> add = [&](PlayerFigure &figure)
     {
-        if (figure.visible && figure.feet && loadPlayerFigure(figure))
+        if (figure.visible && figure.feet && figure.ready)
             steps.push_back({&figure, {}, cameraInModel(eye->eye, *figure.feet, figureBasis(figure))});
     };
-    add(this->player_figure);
+    if (this->player_figure.visible && loadPlayerFigure())
+        add(this->player_figure);
     for (const std::unique_ptr<CompanionFigure> &companion : this->companion_figures)
-        add(companion->figure);
+        if (companion->figure.visible && loadCompanionFigure(*companion))
+            add(companion->figure);
     const std::function<void(Step &)> move = [](Step &step)
     {
         PlayerFigure &figure = *step.figure;
@@ -1704,6 +1897,7 @@ void MapBgfxMapView::releaseGpuResources()
     this->buggy.clear();
     this->desert_buggy.clear();
     this->companion_figures.clear();
+    this->figure_templates.clear();
     this->player_figure.clear();
     this->globe_network.release();
     this->globe_network_ready = false;
@@ -2334,7 +2528,7 @@ bool MapBgfxMapView::handleHudWheelEvent(QWheelEvent *event)
     if (!this->host->mapViewHudEnabled() || event == nullptr || !this->initialized)
         return false;
     const std::optional<MapGlobeEyePose> &pose = this->map_model->globeEyePose();
-    if (this->hud.vehicleMenuOpen() || (pose && pose->transition_distance_m > 0.0))
+    if (this->hud.walkingMenuOpen() || (pose && pose->transition_distance_m > 0.0))
         return true;
     // The pointer is captured and not seen: the wheel is the camera's distance,
     // whatever would be below it.
@@ -2382,8 +2576,6 @@ MapBgfxMapView::WalkingKey MapBgfxMapView::walkingKey(const QKeyEvent &event) co
     {
         case Qt::Key_C: return WalkingKey::Camera;
         case Qt::Key_M: return WalkingKey::Map;
-        case Qt::Key_0: return WalkingKey::CallCompanion;
-        case Qt::Key_9: return WalkingKey::DismissCompanion;
         default: return WalkingKey::None;
     }
 }
@@ -2396,7 +2588,7 @@ bool MapBgfxMapView::handleHudKeyPress(QKeyEvent *event)
         return false;
     if (eye_pose && eye_pose->ground_walk)
     {
-        if (this->hud.vehicleMenuOpen())
+        if (this->hud.walkingMenuOpen())
             return false;
         switch (event ? walkingKey(*event) : WalkingKey::None)
         {
@@ -2407,15 +2599,6 @@ bool MapBgfxMapView::handleHudKeyPress(QKeyEvent *event)
             case WalkingKey::Camera:
                 if (!event->isAutoRepeat() && this->terrain_physics.boardingVehicleId() == 0)
                     this->vehicle_camera_toggle_pending = !this->vehicle_camera_toggle_pending;
-                return true;
-            case WalkingKey::CallCompanion:
-            case WalkingKey::DismissCompanion:
-                if (!MapGlobeTerrainPhysics::enabled())
-                    return false;
-                if (!event->isAutoRepeat()
-                    && (walkingKey(*event) == WalkingKey::CallCompanion ? this->terrain_physics.callCompanion()
-                                                                        : this->terrain_physics.dismissCompanion()))
-                    requestRedraw();
                 return true;
             case WalkingKey::None:
                 break;
@@ -4147,8 +4330,6 @@ void MapBgfxMapView::renderFrameAt(double elapsed_seconds)
     if (!globe_shown || panoramaShown() || !walking_pose || !walking_pose->ground_walk)
     {
         this->terrain_physics.reset();
-        if (!walking_pose || !walking_pose->ground_walk)
-            this->terrain_physics.dismissCompanions();
         for (MapGlobeVehiclePlacement &vehicle : this->vehicles)
             vehicle.resetEntrances();
     }
@@ -4380,7 +4561,7 @@ void MapBgfxMapView::renderFrameAt(double elapsed_seconds)
         renderHud(logical, MapBgfx2d::cameraFor(
             this->camera_state.center_lon_deg, this->camera_state.center_lat_deg,
             this->camera_state.continuous_2d_zoom, logical.width(), logical.height()));
-    if (minimap_active && !this->hud.vehicleMenuOpen())
+    if (minimap_active && !this->hud.walkingMenuOpen())
         renderMinimap(logical, pixels);
     if (this->debug_overlay_enabled && !this->globe_benchmark.active())
         renderDebugOverlay();
@@ -5561,7 +5742,7 @@ void MapBgfxMapView::parkSherpVehicles()
     this->terrain_physics.parkVehicles();
 }
 
-void MapBgfxMapView::updateVehicleInReach(const MapGlobeWalking &walking)
+void MapBgfxMapView::updateInteraction(const MapGlobeWalking &walking)
 {
     const std::span<const MapGlobeVehiclePlacement> placements(this->vehicles.constData(),std::size_t(this->vehicles.size()));
     const std::function<bool()> near = [&]() {
@@ -5578,10 +5759,14 @@ void MapBgfxMapView::updateVehicleInReach(const MapGlobeWalking &walking)
                                                     rig.has_value(),rig && rig->rearAvailable);
     };
     const bool now = !this->vehicles.isEmpty() && near();
-    if (now == this->vehicle_in_reach)
+    // Somebody who is looked at comes before the vehicle he stands at.
+    const int person = this->terrain_physics.companionInReach(walking);
+    if (now == this->vehicle_in_reach && person == this->person_in_reach)
         return;
     this->vehicle_in_reach = now;
-    this->hud.setInteractionAvailable(now);
+    this->person_in_reach = person;
+    this->hud.setInteraction(person != 0 ? MapBgfxHud::Interaction::Person
+                                 : now ? MapBgfxHud::Interaction::Vehicle : MapBgfxHud::Interaction::None);
     requestRedraw();
 }
 

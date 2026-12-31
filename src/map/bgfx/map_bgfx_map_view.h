@@ -58,6 +58,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 
 #ifdef Q_OS_WASM
@@ -219,8 +220,8 @@ public:
     // elsewhere does nothing; one while driving only says why.
     bool vehicleInteractionPossible();
     // Keys on foot and in vehicles that this view handles itself. The host says
-    // which key is which; without it they are C, M, 0 and 9.
-    enum class WalkingKey { None, Camera, Map, CallCompanion, DismissCompanion };
+    // which key is which; without it they are C and M.
+    enum class WalkingKey { None, Camera, Map };
     void setWalkingKeyResolver(std::function<WalkingKey(const QKeyEvent &)> resolver)
     {
         this->walking_key_resolver = std::move(resolver);
@@ -235,7 +236,10 @@ public:
     void setVehicleMenu(bool open, bool failed)
     {
         if (open)
+        {
             parkSherpVehicles();
+            prepareFigureModels();
+        }
         this->hud.setVehicleMenu(open, failed);
         requestRedraw();
     }
@@ -246,6 +250,24 @@ public:
         requestRedraw();
     }
     void clearVehicles();
+    // Figures besides :/characters/explorer.glb for other people, offered in the
+    // menu below the vehicles. The source and load() are called once, in another
+    // thread, when the menu is first opened; what cannot be used is left out.
+    struct FigureModel
+    {
+        QString id; // unique, not "explorer"
+        QString name;
+        bool player = false; // the one of setPlayerFigureSource()
+        std::function<QByteArray()> load;
+    };
+    void setFigureModelSource(std::function<std::vector<FigureModel>()> source) { this->figure_model_source = std::move(source); }
+    // MapBgfxHud::Action::SpawnPerson: he stands in front of the player.
+    bool spawnPerson(int index, const MapGlobeWalking &walking);
+    // The player clicked: the menu of whoever he looks at. False if there is nobody.
+    bool openPersonMenu();
+    void closePersonMenu();
+    // MapBgfxHud::Action::ChoosePerson, of the open menu.
+    void choosePerson(MapBgfxHud::PersonChoice choice);
     // A figure of the host's (a GLB as in docs/host-integration.md) for the
     // walking player instead of :/characters/explorer.glb, which remains if
     // the source returns nothing usable. Asked once, when first needed.
@@ -253,6 +275,7 @@ public:
     {
         this->player_figure_source = std::move(source);
         this->companion_figures.clear();
+        this->figure_templates.clear();
         this->player_figure.clear();
         requestRedraw();
     }
@@ -681,7 +704,9 @@ private:
     MapGlobeTerrainPhysics terrain_physics;
     bool vehicle_camera_toggle_pending = false;
     bool vehicle_in_reach = false;
-    void updateVehicleInReach(const MapGlobeWalking &walking);
+    int person_in_reach = 0; // MapGlobeTerrainPhysics::Companion::id
+    int person_menu_id = 0;
+    void updateInteraction(const MapGlobeWalking &walking);
     void showInteractionFailed();
     std::function<WalkingKey(const QKeyEvent &)> walking_key_resolver;
     WalkingKey walkingKey(const QKeyEvent &event) const;
@@ -747,11 +772,12 @@ private:
     PlayerFigure player_figure;
     std::function<QByteArray()> player_figure_source;
     unsigned faces_bound = 0; // so that companions do not blink together
-    // Those who go with him, called with 0: he again, each with a pose of its own.
+    // Everybody else, each with a pose of his own.
     struct CompanionFigure
     {
         int id = 0;
         int arrivals = 0;
+        QString model;
         double crouch = 0.0;
         MapGlobePosture posture;
         PlayerFigure figure;
@@ -761,7 +787,17 @@ private:
     void advanceCompanionFigure(CompanionFigure &own, const MapGlobeTerrainPhysics::Companion &companion,
                                 const MapGlobeWalking &walking, double seconds);
     bool preparePlayerFigure(PlayerFigure &figure, const QByteArray &glb, QString &error);
-    bool loadPlayerFigure(PlayerFigure &figure);
+    bool loadPlayerFigure();
+    bool loadCompanionFigure(CompanionFigure &own);
+    // What all who look like this copy; the player's own figure if it is his.
+    PlayerFigure &figureTemplate(const QString &model);
+    std::map<QString, std::unique_ptr<PlayerFigure>> figure_templates; // by FigureModel::id
+    std::function<std::vector<FigureModel>()> figure_model_source;
+    std::vector<FigureModel> figure_models; // as in the menu
+    bool figure_models_requested = false;
+    void prepareFigureModels();
+    void showFigureModels(const std::vector<FigureModel> &models, const std::vector<QImage> &pictures);
+    QString figureName(const QString &model) const;
     void showPlayerFigure(PlayerFigure &figure, const std::vector<QMatrix4x4> &matrices);
     void movePlayerFigure(PlayerFigure &figure, const GeoWgs84Ellipsoid::EcefPositionD &feet, bool airborne, const QVector3D &ground_normal,
                           double seconds);
@@ -779,6 +815,7 @@ private:
     void appendSeatedFigures(const MapGlobeVehiclePlacement &vehicle, std::vector<MapBgfxGlobeVehicleDrawPose> &poses);
     void appendSeatedFigure(PlayerFigure &figure, const MapGlobeSeat &seat, const MapGlobeVehiclePlacement &vehicle,
                             MapBgfxGlobeVehicleDrawPose pose, std::vector<MapBgfxGlobeVehicleDrawPose> &poses);
+    QThreadPool figure_model_worker;
     bool vehicle_upload_attempted = false;
     bool vehicle_ready = false;
     mutable MapBgfxGlobeNetwork globe_network;

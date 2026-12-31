@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <array>
 #include <functional>
+#include <set>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -1758,7 +1759,7 @@ void testWalkingHud()
                                   share * view.viewport.height() - 30.0, 0.5);
     };
     req(!mouseShown(0.5), "no picture where a click does nothing");
-    hud.setInteractionAvailable(true);
+    hud.setInteraction(MapBgfxHud::Interaction::Vehicle);
     req(mouseShown(0.5), "picture where a click does something");
     hud.setChaseCamera(true);
     req(!mouseShown(0.5) && mouseShown(0.8), "below the figure in the chase camera");
@@ -1777,13 +1778,48 @@ void testWalkingHud()
     keys.map.clear();
     hud.setWalkingKeys(keys);
     hud.build(&canvas, &cache, frameInputs(false), palette);
-    req(cache.containsText(QStringLiteral("Walking \u2014 K: camera \u00b7 Tab: vehicles \u00b7 Left click: get in \u00b7 Esc: return to map"), bold_font),
+    req(cache.containsText(QStringLiteral("Walking \u2014 K: camera \u00b7 Tab: vehicles and people \u00b7 Left click: get in \u00b7 Esc: return to map"), bold_font),
         "hints with the configured keys");
     hud.setVehicleMenu(true, false);
     hud.build(&canvas, &cache, frameInputs(false), palette);
     req(cache.containsText(QStringLiteral("2: test entrance \u00b7 Tab / Esc: close"), font), "menu hints");
     hud.setVehicleMenu(false, false);
-    hud.setInteractionAvailable(false);
+    // People below the vehicles; a click says which one.
+    QImage portrait(30, 40, QImage::Format_ARGB32);
+    portrait.fill(qRgba(12, 240, 34, 255));
+    hud.setPeople({{QStringLiteral("explorer"), QString(), portrait}, {QStringLiteral("a"), QStringLiteral("Somebody"), portrait}});
+    const std::function<std::set<int>(MapBgfxHud::Action)> clickable = [&](MapBgfxHud::Action action)
+    {
+        std::set<int> values;
+        const MapBgfxHud::FrameInputs view = frameInputs(false);
+        for (double y = 4.0; y < view.viewport.height(); y += 8.0)
+            for (double x = 4.0; x < view.viewport.width(); x += 8.0)
+            {
+                hud.mousePress(x, y);
+                bool consumed = false;
+                MapBgfxHud::Command command;
+                if (hud.mouseRelease(x, y, &consumed, &command) == action)
+                    values.insert(command.value);
+            }
+        return values;
+    };
+    hud.setVehicleMenu(true, false);
+    hud.build(&canvas, &cache, frameInputs(false), palette);
+    req(cache.containsText(QStringLiteral("People"), bold_font) && cache.containsText(QStringLiteral("Explorer"), bold_font)
+            && cache.containsText(QStringLiteral("Somebody"), bold_font), "people in the menu");
+    req(clickable(MapBgfxHud::Action::SpawnPerson) == std::set<int>({0, 1})
+            && clickable(MapBgfxHud::Action::SpawnVehicle).size() == 4, "each with a card besides the vehicles");
+    hud.setVehicleMenu(false, false);
+    hud.setInteraction(MapBgfxHud::Interaction::Person);
+    hud.build(&canvas, &cache, frameInputs(false), palette);
+    req(clickable(MapBgfxHud::Action::SpawnPerson).empty(), "only while the menu is open");
+    hud.setPersonMenu(true, QStringLiteral("Somebody"), MapBgfxHud::PersonChoice::Roam);
+    hud.build(&canvas, &cache, frameInputs(false), palette);
+    req(cache.containsText(QStringLiteral("Stand here"), bold_font) || cache.containsText(QStringLiteral("Stand here"), font),
+        "what a person can be told");
+    req(hud.walkingMenuOpen() && clickable(MapBgfxHud::Action::ChoosePerson) == std::set<int>({0, 1, 2, 3}), "four choices");
+    hud.setPersonMenu(false);
+    hud.setInteraction(MapBgfxHud::Interaction::None);
     hud.setWalkingActive(false);
     hud.build(&canvas, &cache, frameInputs(false), palette);
     req(walk_button_x() > 0.0, "Walk is available again after returning to orbit");

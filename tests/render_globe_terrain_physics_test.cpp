@@ -695,7 +695,51 @@ int main()
         && physics.companions().back().id!=last);
     physics.dismissCompanions();
     CHECK(walk(2,0,false) && physics.companions().empty());
+    // Left where they are: one stands like a post, one strolls about near by.
+    using Behaviour = MapGlobeTerrainPhysics::Companion::Behaviour;
+    const std::function<double(const GeoWgs84Ellipsoid::EcefPositionD &,const GeoWgs84Ellipsoid::EcefPositionD &)> between =
+        [](const GeoWgs84Ellipsoid::EcefPositionD &a,const GeoWgs84Ellipsoid::EcefPositionD &b) { return std::hypot(a.x-b.x,a.y-b.y,a.z-b.z); };
+    const std::function<GeoWgs84Ellipsoid::EcefPositionD(double,double)> beside = [&](double east,double north) {
+        double at_lon=0,at_lat=0;
+        (void)GeoWgs84Ellipsoid::offsetGeodetic(rider.longitudeDeg(),rider.latitudeDeg(),east,north,&at_lon,&at_lat);
+        return GeoWgs84Ellipsoid::geodeticToEcefD(at_lon,at_lat,.05);
+    };
+    const double ahead = qDegreesToRadians(rider.headingDeg());
+    const int post = physics.addCompanion(QStringLiteral("a"),beside(1.8*std::sin(ahead),1.8*std::cos(ahead)));
+    CHECK(post!=0 && physics.companions()[0].behaviour==Behaviour::Stand && physics.companions()[0].model==QStringLiteral("a"));
+    CHECK(walk(60,0,false) && physics.companionInReach(rider)==post);
+    CHECK(rider.look(90,0) && physics.companionInReach(rider)==0 && rider.look(-90,0));
+    const GeoWgs84Ellipsoid::EcefPositionD stood = physics.companions()[0].feet;
+    CHECK(walk(300,-1,false) && between(stood,physics.companions()[0].feet)<.03 && !physics.companions()[0].looks_at
+        && between(stood,rider.feetPosition())>5.0 && physics.companionInReach(rider)==0);
+    const int walker = physics.addCompanion(QStringLiteral("b"),beside(-2.5*std::sin(ahead),-2.5*std::cos(ahead)));
+    CHECK(walker!=0 && physics.setCompanionBehaviour(walker,Behaviour::Roam) && !physics.setCompanionBehaviour(999,Behaviour::Roam));
+    const GeoWgs84Ellipsoid::EcefPositionD home = physics.companions()[1].home;
+    double farthest = 0.0, gone = 0.0;
+    for (int i=0;i<7200;++i)
+    {
+        CHECK(walk(1,0,false));
+        farthest = std::max(farthest,between(home,physics.companions()[1].feet));
+    }
+    std::printf("left to himself: up to %.1f m from where he was left\n",farthest);
+    CHECK(farthest>2.0 && farthest<MapGlobeStroller::RadiusM+2.0);
+    CHECK(between(stood,physics.companions()[0].feet)<.6); // others may brush against him
+    // He stops for who talks to him, and goes on afterwards.
+    physics.attendCompanion(walker);
+    CHECK(walk(30,0,false) && physics.companions()[1].looks_at);
+    const GeoWgs84Ellipsoid::EcefPositionD talking = physics.companions()[1].feet;
+    CHECK(walk(1200,0,false) && between(talking,physics.companions()[1].feet)<.05);
+    physics.attendCompanion(0);
+    for (int i=0;i<3600;++i) { CHECK(walk(1,0,false)); gone = std::max(gone,between(talking,physics.companions()[1].feet)); }
+    CHECK(gone>1.0);
+    CHECK(physics.setCompanionBehaviour(walker,Behaviour::Follow) && walk(600,0,false)
+        && between(rider.feetPosition(),physics.companions()[1].feet)<5.0);
+    // From the middle, and they outlive the walk.
+    CHECK(physics.setCompanionBehaviour(walker,Behaviour::Stand) && physics.dismissCompanion(post) && !physics.dismissCompanion(post));
+    const GeoWgs84Ellipsoid::EcefPositionD left = physics.companions()[0].feet;
     physics.reset();
+    CHECK(physics.companions().size()==1 && physics.companions()[0].place==Place::OnFoot && between(left,physics.companions()[0].feet)<1e-6);
+    physics.dismissCompanions();
 
     // All types coexist. Board each buggy from the open driver's side,
     // verify its own cockpit and chase visibility, then reserve a clear landing.

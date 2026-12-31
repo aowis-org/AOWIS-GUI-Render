@@ -380,8 +380,12 @@ if(AOWIS_RENDER_BUILD_GLOBE_MODELS)
         src/map/render/map_globe_character_seat.cpp
         src/map/render/map_globe_character_limbs.h
         src/map/render/map_globe_companion.h
+        src/map/render/map_globe_stroller.h
+        src/map/render/map_globe_figure_preview.h
         src/map/render/map_globe_posture.h
         src/map/render/map_globe_companion.cpp
+        src/map/render/map_globe_stroller.cpp
+        src/map/render/map_globe_figure_preview.cpp
         src/map/render/map_globe_walking_motion.h
         src/map/render/map_globe_walking_zoom.h
         src/map/render/map_globe_reservoir_model.cpp)
@@ -461,6 +465,10 @@ if(AOWIS_RENDER_BUILD_GLOBE_MODELS)
         target_link_libraries(aowis-render-globe-companion-tests PRIVATE AOWIS::RenderGlobe)
         add_test(NAME aowis-render-globe-companion COMMAND aowis-render-globe-companion-tests)
         set_tests_properties(aowis-render-globe-companion PROPERTIES LABELS "aowis;geometry")
+        add_executable(aowis-render-globe-stroller-tests tests/render_globe_stroller_test.cpp)
+        target_link_libraries(aowis-render-globe-stroller-tests PRIVATE AOWIS::RenderGlobe)
+        add_test(NAME aowis-render-globe-stroller COMMAND aowis-render-globe-stroller-tests)
+        set_tests_properties(aowis-render-globe-stroller PROPERTIES LABELS "aowis;geometry")
         add_executable(aowis-render-globe-vehicle-gpu-mock-tests
             src/map/bgfx/map_bgfx_globe_vehicle_gpu.cpp
             src/map/bgfx/map_bgfx_globe_vehicle_lighting.cpp

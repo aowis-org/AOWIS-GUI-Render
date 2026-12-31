@@ -679,25 +679,114 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advanceWalking(
     return step;
 }
 
-bool MapGlobeTerrainPhysics::callCompanion()
+bool MapGlobeTerrainPhysics::callCompanion(const QString &model)
 {
     if (!enabled() || this->player_companions.size() >= MaximumCompanions)
         return false;
     Companion companion;
     companion.id = this->next_companion_id++;
+    companion.model = model;
     this->player_companions.push_back(companion);
     this->companion_minds.emplace_back();
     return true;
 }
 
+int MapGlobeTerrainPhysics::addCompanion(const QString &model, const GeoWgs84Ellipsoid::EcefPositionD &feet)
+{
+    if (!std::isfinite(feet.x) || !std::isfinite(feet.y) || !std::isfinite(feet.z))
+        return 0;
+    if (this->player_companions.size() >= MaximumCompanions)
+    {
+        // Somebody left behind far away, whom nobody sees, makes room.
+        constexpr double ForgottenM = 500.0;
+        int farthest = 0;
+        double most = ForgottenM;
+        for (const Companion &one : this->player_companions)
+        {
+            const double distance = std::hypot(one.feet.x - feet.x, one.feet.y - feet.y, one.feet.z - feet.z);
+            if (one.behaviour != Companion::Behaviour::Follow && distance > most)
+            {
+                most = distance;
+                farthest = one.id;
+            }
+        }
+        if (farthest == 0 || !dismissCompanion(farthest))
+            return 0;
+    }
+    if (!callCompanion(model))
+        return 0;
+    Companion &own = this->player_companions.back();
+    own.place = Companion::Place::OnFoot;
+    own.behaviour = Companion::Behaviour::Stand;
+    own.feet = own.home = feet;
+    own.arrivals = 1;
+    return own.id;
+}
+
+bool MapGlobeTerrainPhysics::setCompanionBehaviour(int id, Companion::Behaviour behaviour)
+{
+    for (std::size_t i = 0; i < this->player_companions.size(); ++i)
+    {
+        Companion &own = this->player_companions[i];
+        if (own.id != id)
+            continue;
+        if (own.place == Companion::Place::Riding && behaviour != Companion::Behaviour::Follow)
+            return false;
+        own.behaviour = behaviour;
+        own.home = own.feet;
+        own.looks_at.reset();
+        this->companion_minds[i].mind.reset();
+        this->companion_minds[i].stroller = MapGlobeStroller(unsigned(id));
+        return true;
+    }
+    return false;
+}
+
+bool MapGlobeTerrainPhysics::dismissCompanion(int id)
+{
+    for (std::size_t i = 0; i < this->player_companions.size(); ++i)
+        if (this->player_companions[i].id == id)
+        {
+            removeCompanionBody(id);
+            this->player_companions.erase(this->player_companions.begin() + std::ptrdiff_t(i));
+            this->companion_minds.erase(this->companion_minds.begin() + std::ptrdiff_t(i));
+            return true;
+        }
+    return false;
+}
+
+int MapGlobeTerrainPhysics::companionInReach(const MapGlobeWalking &walking) const
+{
+    constexpr double ReachM = 2.4;
+    constexpr double AsideDeg = 38.0;
+    if (drivingVehicle() || walking.drivingVehicle() || walking.boardingVehicle())
+        return 0;
+    const GeoWgs84Ellipsoid::EcefPositionD player = walking.feetPosition();
+    const GeoWgs84Ellipsoid::LocalFrame frame = GeoWgs84Ellipsoid::localFrameAtGeodetic(
+        walking.longitudeDeg(), walking.latitudeDeg(), walking.groundHeightM());
+    int result = 0;
+    double best = AsideDeg;
+    for (const Companion &one : this->player_companions)
+    {
+        if (one.place != Companion::Place::OnFoot)
+            continue;
+        const QVector3D away(float(one.feet.x - player.x), float(one.feet.y - player.y), float(one.feet.z - player.z));
+        const double east = double(QVector3D::dotProduct(away, frame.east)), north = double(QVector3D::dotProduct(away, frame.north));
+        if (std::hypot(east, north) > ReachM || std::abs(double(QVector3D::dotProduct(away, frame.up))) > 1.6)
+            continue;
+        const double aside = std::abs(std::remainder(std::atan2(east, north) * 180.0 / std::numbers::pi - walking.headingDeg(), 360.0));
+        if (aside < best)
+        {
+            best = aside;
+            result = one.id;
+        }
+    }
+    return result;
+}
+
 bool MapGlobeTerrainPhysics::dismissCompanion()
 {
-    if (this->player_companions.empty())
-        return false;
-    removeCompanionBody(this->player_companions.back().id);
-    this->player_companions.pop_back();
-    this->companion_minds.pop_back();
-    return true;
+    return !this->player_companions.empty() && dismissCompanion(this->player_companions.back().id);
 }
 
 void MapGlobeTerrainPhysics::dismissCompanions()
@@ -834,9 +923,16 @@ void MapGlobeTerrainPhysics::steerCompanion(std::size_t index, const MapGlobeSur
     using aowis::physics::Vector;
     Companion &own = this->player_companions[index];
     CompanionMind &own_mind = this->companion_minds[index];
+    if (own.behaviour != Companion::Behaviour::Follow)
+    {
+        steerResident(index, surface, walking, seconds);
+        return;
+    }
     const bool driving = drivingVehicle() || walking.drivingVehicle();
-    // The seat is for the one who has been there longest.
-    if (index == 0 && driving && mapGlobePassengerSeat(this->occupied_kind))
+    // The seat is for the follower who has been there longest.
+    const bool first = std::none_of(this->player_companions.begin(), this->player_companions.begin() + std::ptrdiff_t(index),
+        [](const Companion &other) { return other.behaviour == Companion::Behaviour::Follow; });
+    if (first && driving && mapGlobePassengerSeat(this->occupied_kind))
     {
         removeCompanionBody(own.id);
         own.place = Companion::Place::Riding;
@@ -891,6 +987,90 @@ void MapGlobeTerrainPhysics::steerCompanion(std::size_t index, const MapGlobeSur
     own.stance = fitting.stance;
     if (decision.jump && !own.crouched && own.stance == MapGlobeStance::Upright)
         this->impl->world.requestCharacterJump(body);
+    if (own.id == this->attended_companion)
+        this->impl->world.setCharacterVelocity(body, {});
+    else
+        this->impl->world.setCharacterVelocity(body, {decision.x_mps, 0.0, decision.y_mps});
+#else
+    (void)index;
+    (void)surface;
+    (void)walking;
+    (void)seconds;
+#endif
+}
+
+// Whoever has been told to stay somewhere. Far from the player he is not
+// simulated, because there is no ground under him.
+void MapGlobeTerrainPhysics::steerResident(std::size_t index, const MapGlobeSurfacePreparation &surface,
+                                           const MapGlobeWalking &walking, double seconds)
+{
+#ifdef AOWIS_RENDER_HAS_PHYSICS
+    using aowis::physics::Vector;
+    constexpr double SimulatedM = 45.0;
+    Companion &own = this->player_companions[index];
+    own.looks_at.reset();
+    own.airborne = own.crouched = false;
+    own.stance = MapGlobeStance::Upright;
+    const GeoWgs84Ellipsoid::EcefPositionD at = walking.feetPosition();
+    const double fallen = std::hypot(own.feet.x - own.home.x, own.feet.y - own.home.y, own.feet.z - own.home.z);
+    if (std::hypot(own.feet.x - at.x, own.feet.y - at.y, own.feet.z - at.z) > SimulatedM || fallen > 3.0 * MapGlobeStroller::RadiusM)
+    {
+        removeCompanionBody(own.id);
+        if (fallen > 3.0 * MapGlobeStroller::RadiusM)
+        {
+            own.feet = own.home;
+            ++own.arrivals;
+        }
+        return;
+    }
+    if (!this->impl->companions.contains(own.id))
+    {
+        CoordinateWGS84 place;
+        double stored = 0.0, height = 0.0;
+        if (!GeoWgs84Ellipsoid::ecefToGeodetic(own.feet, &place.longitude_deg, &place.latitude_deg, &stored))
+            return;
+        constexpr double ray_start = 9000.0 * MapModel::MaxView3dVerticalExaggeration + 1000.0;
+        const MapGlobeSurfacePreparation::DrawnSurfaceHeight kind = surface.drawnSurfaceHeightAt(place, ray_start, &height);
+        if (kind == MapGlobeSurfacePreparation::DrawnSurfaceHeight::Unknown || !std::isfinite(height))
+            return;
+        // The terrain may have been drawn more finely or coarsely before.
+        if (kind == MapGlobeSurfacePreparation::DrawnSurfaceHeight::Flat)
+            height = 0.0;
+        const GeoWgs84Ellipsoid::EcefPositionD ecef = GeoWgs84Ellipsoid::geodeticToEcefD(
+            place.longitude_deg, place.latitude_deg, std::max(stored, height) + 0.05);
+        const aowis::physics::World::Character body = this->impl->world.addCharacter(this->impl->frame.toLocal({ecef.x, ecef.y, ecef.z}));
+        if (body == 0)
+            return;
+        this->impl->companions[own.id] = body;
+    }
+    const aowis::physics::World::Character body = this->impl->companions.at(own.id);
+    aowis::physics::CharacterState state;
+    if (!this->impl->world.characterState(body, state))
+        return;
+    // Did he follow somebody low before?
+    this->impl->world.setCharacterHeight(body, MapGlobeWalking::StandingHeightM);
+    if (own.id == this->attended_companion || own.behaviour == Companion::Behaviour::Stand)
+    {
+        if (own.behaviour != Companion::Behaviour::Stand)
+            own.looks_at = at;
+        this->impl->world.setCharacterVelocity(body, {});
+        return;
+    }
+    const Vector player = this->impl->frame.toLocal({at.x, at.y, at.z});
+    const Vector home = this->impl->frame.toLocal({own.home.x, own.home.y, own.home.z});
+    MapGlobeStroller::Senses senses{{state.feet.x, state.feet.z, state.feet.y}, {home.x, home.z, home.y}, {player.x, player.z, player.y}, {}};
+    for (const std::pair<const int, aowis::physics::World::Character> &other : this->impl->companions)
+    {
+        aowis::physics::CharacterState beside;
+        if (other.first != own.id && this->impl->world.characterState(other.second, beside))
+            senses.others.push_back({beside.feet.x, beside.feet.z, beside.feet.y});
+    }
+    const MapGlobeStroller::Decision decision = this->companion_minds[index].stroller.advance(senses, seconds);
+    if (decision.look)
+    {
+        const Vector ecef = this->impl->frame.toEcef({decision.look->x, decision.look->height, decision.look->y});
+        own.looks_at = GeoWgs84Ellipsoid::EcefPositionD{ecef.x, ecef.y, ecef.z};
+    }
     this->impl->world.setCharacterVelocity(body, {decision.x_mps, 0.0, decision.y_mps});
 #else
     (void)index;
@@ -1807,7 +1987,8 @@ void MapGlobeTerrainPhysics::reset()
     this->impl.reset();
     for (std::size_t i = 0; i < this->player_companions.size(); ++i)
     {
-        this->player_companions[i].place = Companion::Place::Away;
+        if (this->player_companions[i].behaviour == Companion::Behaviour::Follow)
+            this->player_companions[i].place = Companion::Place::Away;
         this->companion_minds[i].distance_m = 2.4;
     }
     this->initialization_failed = false;
