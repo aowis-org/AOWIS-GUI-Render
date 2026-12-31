@@ -727,10 +727,12 @@ bool MapBgfxMapView::handleKeyPress(QKeyEvent *event)
 bool MapBgfxMapView::handleKeyRelease(QKeyEvent *event)
 {
     const std::optional<MapGlobeEyePose> &eye_pose = this->map_model->globeEyePose();
-    if (event && event->key() == Qt::Key_M && eye_pose && eye_pose->ground_walk)
-        return true;
-    if (event && event->key() == Qt::Key_C && this->terrain_physics.drivingVehicle())
-        return true;
+    if (event && eye_pose && eye_pose->ground_walk)
+    {
+        const WalkingKey key = walkingKey(*event);
+        if (key == WalkingKey::Map || (key == WalkingKey::Camera && this->terrain_physics.drivingVehicle()))
+            return true;
+    }
     if ((!eye_pose || !eye_pose->ground_walk) && isGlobeBenchmarkKey(event))
         return true;
     return this->initialized && this->navigation_key_release
@@ -972,6 +974,7 @@ MapGlobeWalkingStep MapBgfxMapView::advanceWalkingPhysics(
     this->hud.setChaseCamera(walking.chaseCamera() || walking.followCamera());
     advancePlayerFigure(walking, seconds);
     advanceCompanionFigures(walking, seconds);
+    updateVehicleInReach(walking);
     const std::optional<MapGlobeBoarding::Sample> boarding = this->terrain_physics.boardingSample();
     const double now = double(this->hud_clock.elapsed())/1000.0;
     for (MapGlobeVehiclePlacement &vehicle : this->vehicles)
@@ -2371,22 +2374,18 @@ void MapBgfxMapView::dispatchHudCommands()
     });
 }
 
-namespace
+MapBgfxMapView::WalkingKey MapBgfxMapView::walkingKey(const QKeyEvent &event) const
 {
-// The key at this place of the digit row (1 to 10), if Shift is held.
-bool shiftedDigit(const QKeyEvent &event, quint32 place)
-{
-    if (!event.modifiers().testFlag(Qt::ShiftModifier))
-        return false;
-#if defined(Q_OS_WIN)
-    return event.nativeScanCode() == place + 1;
-#elif defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
-    return event.nativeScanCode() == place + 9;
-#else
-    Q_UNUSED(place)
-    return false;
-#endif
-}
+    if (this->walking_key_resolver)
+        return this->walking_key_resolver(event);
+    switch (event.key())
+    {
+        case Qt::Key_C: return WalkingKey::Camera;
+        case Qt::Key_M: return WalkingKey::Map;
+        case Qt::Key_0: return WalkingKey::CallCompanion;
+        case Qt::Key_9: return WalkingKey::DismissCompanion;
+        default: return WalkingKey::None;
+    }
 }
 
 bool MapBgfxMapView::handleHudKeyPress(QKeyEvent *event)
@@ -2399,28 +2398,27 @@ bool MapBgfxMapView::handleHudKeyPress(QKeyEvent *event)
     {
         if (this->hud.vehicleMenuOpen())
             return false;
-        if (event && event->key() == Qt::Key_M)
+        switch (event ? walkingKey(*event) : WalkingKey::None)
         {
-            if (!event->isAutoRepeat())
-                this->minimap_expanded = !this->minimap_expanded;
-            return true;
-        }
-        // The keys of the digits 0 and 9, on French keyboards à and ç as well.
-        // While running, Shift turns them into signs that depend on the layout.
-        const bool call = event && (event->key() == Qt::Key_0 || event->key() == Qt::Key_Agrave || shiftedDigit(*event, 10));
-        const bool dismiss = event && (event->key() == Qt::Key_9 || event->key() == Qt::Key_Ccedilla || shiftedDigit(*event, 9));
-        if ((call || dismiss) && MapGlobeTerrainPhysics::enabled())
-        {
-            if (!event->isAutoRepeat()
-                && (call ? this->terrain_physics.callCompanion() : this->terrain_physics.dismissCompanion()))
-                requestRedraw();
-            return true;
-        }
-        if (event && event->key() == Qt::Key_C)
-        {
-            if (!event->isAutoRepeat() && this->terrain_physics.boardingVehicleId() == 0)
-                this->vehicle_camera_toggle_pending = !this->vehicle_camera_toggle_pending;
-            return true;
+            case WalkingKey::Map:
+                if (!event->isAutoRepeat())
+                    this->minimap_expanded = !this->minimap_expanded;
+                return true;
+            case WalkingKey::Camera:
+                if (!event->isAutoRepeat() && this->terrain_physics.boardingVehicleId() == 0)
+                    this->vehicle_camera_toggle_pending = !this->vehicle_camera_toggle_pending;
+                return true;
+            case WalkingKey::CallCompanion:
+            case WalkingKey::DismissCompanion:
+                if (!MapGlobeTerrainPhysics::enabled())
+                    return false;
+                if (!event->isAutoRepeat()
+                    && (walkingKey(*event) == WalkingKey::CallCompanion ? this->terrain_physics.callCompanion()
+                                                                        : this->terrain_physics.dismissCompanion()))
+                    requestRedraw();
+                return true;
+            case WalkingKey::None:
+                break;
         }
         return false;
     }
@@ -5449,6 +5447,18 @@ void MapBgfxMapView::setHudNavigationKeys(const MapBgfxHud::NavigationKeys &keys
     requestRedraw();
 }
 
+void MapBgfxMapView::setHudWalkingKeys(const MapBgfxHud::WalkingKeys &keys)
+{
+    this->hud.setWalkingKeys(keys);
+    requestRedraw();
+}
+
+void MapBgfxMapView::setHudInteractionImage(const QImage &image)
+{
+    this->hud.setInteractionImage(image);
+    requestRedraw();
+}
+
 void MapBgfxMapView::setHudScaleProvider(MapBgfxHud::ScaleProvider provider)
 {
     this->hud.setScaleProvider(std::move(provider));
@@ -5551,6 +5561,56 @@ void MapBgfxMapView::parkSherpVehicles()
     this->terrain_physics.parkVehicles();
 }
 
+void MapBgfxMapView::updateVehicleInReach(const MapGlobeWalking &walking)
+{
+    const std::span<const MapGlobeVehiclePlacement> placements(this->vehicles.constData(),std::size_t(this->vehicles.size()));
+    const std::function<bool()> near = [&]() {
+        for (const BuggyModel *const model : {&this->buggy, &this->desert_buggy})
+            if (model->ready && model->bounds
+                && this->terrain_physics.vehicleInReach(walking,*model->bounds,placements,model->kind))
+                return true;
+        if (this->motorbike_ready && this->motorbike_bounds
+            && this->terrain_physics.vehicleInReach(walking,*this->motorbike_bounds,placements,MapGlobeVehicleKind::Motorbike))
+            return true;
+        const std::optional<MapGlobeVehicleEntranceRig> &rig = this->vehicle_gpu.entranceRig();
+        return this->vehicle_ready && this->vehicle_bounds
+            && this->terrain_physics.vehicleInReach(walking,*this->vehicle_bounds,placements,MapGlobeVehicleKind::Sherp,
+                                                    rig.has_value(),rig && rig->rearAvailable);
+    };
+    const bool now = !this->vehicles.isEmpty() && near();
+    if (now == this->vehicle_in_reach)
+        return;
+    this->vehicle_in_reach = now;
+    this->hud.setInteractionAvailable(now);
+    requestRedraw();
+}
+
+void MapBgfxMapView::showInteractionFailed()
+{
+    this->hud.setVehicleInteractionFailed(true);
+    requestRedraw();
+    QTimer::singleShot(4000, this, [this]()
+    {
+        this->hud.setVehicleInteractionFailed(false);
+        requestRedraw();
+    });
+}
+
+bool MapBgfxMapView::vehicleInteractionPossible()
+{
+    if (this->terrain_physics.boardingVehicleId() != 0)
+        return true;
+    if (!this->terrain_physics.drivingVehicle())
+        return this->vehicle_in_reach;
+    for (const MapGlobeVehiclePlacement &vehicle : this->vehicles)
+        if (vehicle.id == this->terrain_physics.occupiedVehicleId() && vehicle.physical_state
+            && mapGlobeVehicleAccessStopped(*vehicle.physical_state))
+            return true;
+    // Neither brakes nor lets go of the keys, as a real attempt would.
+    showInteractionFailed();
+    return false;
+}
+
 bool MapBgfxMapView::toggleVehicleDriving(MapGlobeWalking &walking)
 {
     const bool ready = this->initialized && this->globe_ready
@@ -5594,7 +5654,10 @@ bool MapBgfxMapView::toggleVehicleDriving(MapGlobeWalking &walking)
                 vehicle.resetEntrances();
         }
     }
-    this->hud.setVehicleInteractionFailed(!changed);
+    if (changed)
+        this->hud.setVehicleInteractionFailed(false);
+    else
+        showInteractionFailed();
     requestRedraw();
     return changed;
 }

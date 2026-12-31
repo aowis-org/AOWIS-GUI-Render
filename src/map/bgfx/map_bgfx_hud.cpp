@@ -600,6 +600,134 @@ void MapBgfxHud::drawScalePanel(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *c
     canvas->line(right, top, right, bottom + 1.0, 2.0, palette.text);
 }
 
+namespace
+{
+const QString HintSeparator = QStringLiteral(" \u00b7 ");
+
+// Appends "key: what it does" unless the key is unassigned.
+void addHint(QStringList &hints, const QString &hint, const QString &key)
+{
+    if (!key.isEmpty())
+        hints.append(hint.arg(key));
+}
+
+QString keyName(const QString &key)
+{
+    for (const char *name : {QT_TRANSLATE_NOOP("MapBgfxHud", "Shift"), QT_TRANSLATE_NOOP("MapBgfxHud", "Ctrl"),
+                             QT_TRANSLATE_NOOP("MapBgfxHud", "Space"), QT_TRANSLATE_NOOP("MapBgfxHud", "Esc")})
+        if (key == QLatin1String(name))
+            return QCoreApplication::translate("MapBgfxHud", name);
+    return key;
+}
+}
+
+QString MapBgfxHud::walkingTitle() const
+{
+    const WalkingKeys &keys = this->walking_keys;
+    if (this->vehicle_menu_open && !this->driving_active && !this->boarding_stage)
+        return tr("Vehicles");
+    QString title;
+    QStringList hints;
+    if (this->boarding_stage)
+    {
+        title = MapGlobeBoarding::isExitStage(*this->boarding_stage) ? tr("Exiting SHERP") : tr("Boarding SHERP");
+        hints.append(tr("Left click: cancel"));
+    }
+    else
+    {
+        title = !this->driving_active ? tr("Walking") : this->motorcycle_active ? tr("Riding motorbike")
+            : this->buggy_active ? tr("Driving buggy") : tr("Driving SHERP");
+        addHint(hints, tr("%1: camera"), keyName(keys.camera));
+        addHint(hints, tr("%1: map"), keyName(keys.map));
+        if (this->driving_active)
+            hints.append(tr("Left click: get out"));
+        else
+        {
+            addHint(hints, tr("%1: vehicles"), keyName(keys.menu));
+            if (this->interaction_available)
+                hints.append(tr("Left click: get in"));
+        }
+    }
+    addHint(hints, tr("%1: return to map"), keyName(keys.leave));
+    return title + QStringLiteral(" \u2014 ") + hints.join(HintSeparator);
+}
+
+QString MapBgfxHud::walkingHints() const
+{
+    const WalkingKeys &keys = this->walking_keys;
+    if (this->boarding_stage)
+    {
+        using Stage = MapGlobeBoarding::Stage;
+        switch (*this->boarding_stage)
+        {
+        case Stage::Align: return tr("Approaching entrance");
+        case Stage::Open:
+        case Stage::ExitOpen: return tr("Opening entrance");
+        case Stage::LeaveSeat: return tr("Leaving the driver's seat");
+        case Stage::Descend: return tr("Climbing down");
+        case Stage::Climb: return tr("Climbing into cabin");
+        case Stage::Traverse: return tr("Walking through cabin");
+        case Stage::Seat: return tr("Taking the driver's seat");
+        case Stage::Close:
+        case Stage::Complete: return tr("Closing entrance");
+        }
+    }
+    if (this->driving_active && this->vehicle_interaction_failed)
+        return this->motorcycle_active ? tr("Dismount unavailable — stop and clear space on either side")
+            : this->buggy_active ? tr("Exit unavailable — stop and clear space on either side")
+            : tr("Exit unavailable — stop and clear space at the front or rear");
+    QStringList hints;
+    if (this->vehicle_menu_open && !this->driving_active)
+    {
+        if (this->vehicle_entrance_preview_failed)
+            hints.append(tr("Entrance test unavailable — approach a stopped SHERP"));
+        else if (this->vehicle_spawn_failed)
+            hints.append(tr("Spawn failed — select a vehicle to retry"));
+        else
+            addHint(hints, tr("%1: test entrance"), keyName(keys.entrance));
+        addHint(hints, tr("%1: close"), keys.menu.isEmpty() ? keyName(QStringLiteral("Esc"))
+            : keyName(keys.menu) + QStringLiteral(" / ") + keyName(QStringLiteral("Esc")));
+        return hints.join(HintSeparator);
+    }
+    if (!this->driving_active && this->vehicle_interaction_failed)
+        return tr("Cannot board or exit — stop and approach a SHERP entrance or the side of a motorbike or buggy");
+
+    QStringList move_keys;
+    for (const QString &key : {keys.forward, keys.left, keys.backward, keys.right})
+        if (!key.isEmpty())
+            move_keys.append(key);
+    const QString move = move_keys.isEmpty()
+        ? tr("Arrow keys") : tr("%1 or arrows").arg(move_keys.join(QStringLiteral(" / ")));
+#ifdef Q_OS_WASM
+    const QString look = tr("Left drag: look");
+#else
+    const QString look = tr("Mouse: look");
+#endif
+    const QString zoom = tr("Right button: zoom");
+    if (this->driving_active)
+    {
+        addHint(hints, this->motorcycle_active ? tr("%1: ride") : tr("%1: drive"), move);
+        if (this->motorcycle_active)
+            hints << tr("Forward: throttle") << tr("Backward: brake, then walk back");
+        addHint(hints, tr("%1: faster"), keyName(keys.run));
+        addHint(hints, tr("%1: handbrake"), keyName(keys.jump));
+        hints << look << zoom;
+        if (!this->motorcycle_active)
+            hints << tr("Release keys: coast");
+        return hints.join(HintSeparator);
+    }
+    hints << look << zoom;
+    addHint(hints, tr("%1: move"), move);
+    addHint(hints, tr("%1: run"), keyName(keys.run));
+    addHint(hints, tr("%1: crouch"), keyName(keys.crouch));
+    addHint(hints, tr("%1: all fours"), keyName(keys.all_fours));
+    addHint(hints, tr("%1: prone"), keyName(keys.prone));
+    addHint(hints, tr("%1: jump"), keyName(keys.jump));
+    if (!keys.call.isEmpty() && !keys.dismiss.isEmpty())
+        hints.append(tr("%1 / %2: companions").arg(keyName(keys.call), keyName(keys.dismiss)));
+    return hints.join(HintSeparator);
+}
+
 void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
                            const FrameInputs &inputs, const Palette &palette)
 {
@@ -613,7 +741,20 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
     const double ratio = cache->devicePixelRatio();
 
     // Crosshair (MapRenderHudWidget: :/icon/crosshair.png, 60x60 keep aspect).
-    if (!this->crosshair_image.isNull() && !this->vehicle_menu_open
+    const bool interaction = this->walking_active && this->interaction_available && !this->interaction_image.isNull()
+        && !this->vehicle_menu_open && !this->driving_active && !this->boarding_stage;
+    if (interaction)
+    {
+        QSizeF size = QSizeF(this->interaction_image.size());
+        size.scale(CrosshairExtentPx, CrosshairExtentPx, Qt::KeepAspectRatio);
+        size = QSizeF(std::round(size.width()), std::round(size.height()));
+        // Seen from behind, the player himself is in the middle: below him.
+        const double middle = this->chase_camera ? 0.8 : 0.5;
+        canvas->sprite(std::floor(0.5 * (viewport_width - size.width())),
+                       std::floor(middle * viewport_height - 0.5 * size.height()),
+                       cache->image(QStringLiteral("interaction"), this->interaction_image, size), 0xffffffffu);
+    }
+    else if (!this->crosshair_image.isNull() && !this->vehicle_menu_open
         && !(this->walking_active && this->chase_camera))
     {
         QSizeF size = QSizeF(this->crosshair_image.size());
@@ -630,67 +771,8 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
     {
         // Walking hides the ordinary map controls. The vehicle menu is the
         // only interactive HUD while the walking pointer is released.
-        QStringList move_keys;
-        for (const QString &key : {this->navigation_keys.pan_up, this->navigation_keys.pan_left,
-                                   this->navigation_keys.pan_down, this->navigation_keys.pan_right})
-        {
-            if (!key.isEmpty())
-                move_keys.append(key);
-        }
-        const QString title = this->boarding_stage
-            ? (MapGlobeBoarding::isExitStage(*this->boarding_stage)
-                ? tr("Exiting SHERP — Enter: cancel · Esc: return to map")
-                : tr("Boarding SHERP — Enter: cancel · Esc: return to map"))
-            : this->driving_active
-            ? (this->motorcycle_active ? tr("Riding motorbike — C: camera · M: map · Enter: dismount · Esc: return to map")
-                : this->buggy_active ? tr("Driving buggy — C: camera · M: map · Enter: exit · Esc: return to map")
-                : tr("Driving SHERP — C: camera · M: map · Enter: exit · Esc: return to map"))
-            : this->vehicle_menu_open ? tr("Vehicles")
-            : tr("Walking — C: camera · M: map · Tab: vehicles · Enter: board · Esc: return to map");
-        const QString keys = move_keys.isEmpty()
-            ? tr("Arrow keys") : tr("%1 or arrows").arg(move_keys.join(QStringLiteral(" / ")));
-#ifdef Q_OS_WASM
-        QString detail = tr("Left drag: look · Right button: zoom · %1: move · Shift: run · Ctrl: crouch · X: all fours · Z: prone · Space: jump · 0 / 9: companions").arg(keys);
-#else
-        QString detail = tr("Mouse: look · Right button: zoom · %1: move · Shift: run · Ctrl: crouch · X: all fours · Z: prone · Space: jump · 0 / 9: companions").arg(keys);
-#endif
-        if (this->boarding_stage)
-        {
-            using Stage = MapGlobeBoarding::Stage;
-            switch (*this->boarding_stage)
-            {
-            case Stage::Align: detail = tr("Approaching entrance"); break;
-            case Stage::Open:
-            case Stage::ExitOpen: detail = tr("Opening entrance"); break;
-            case Stage::LeaveSeat: detail = tr("Leaving the driver's seat"); break;
-            case Stage::Descend: detail = tr("Climbing down"); break;
-            case Stage::Climb: detail = tr("Climbing into cabin"); break;
-            case Stage::Traverse: detail = tr("Walking through cabin"); break;
-            case Stage::Seat: detail = tr("Taking the driver's seat"); break;
-            case Stage::Close:
-            case Stage::Complete: detail = tr("Closing entrance"); break;
-            }
-        }
-        else if (this->driving_active && this->motorcycle_active)
-            detail = this->vehicle_interaction_failed
-                ? tr("Dismount unavailable — stop and clear space on either side")
-                : tr("%1: ride · Forward: throttle · Backward: brake, then walk back · Shift: faster · Space: handbrake · Right button: zoom").arg(keys);
-        else if (this->driving_active && this->buggy_active)
-            detail = this->vehicle_interaction_failed
-                ? tr("Exit unavailable — stop and clear space on either side")
-                : tr("%1: drive · Shift: faster · Space: handbrake · Mouse: look · Right button: zoom · Release keys: coast").arg(keys);
-        else if (this->driving_active)
-            detail = this->vehicle_interaction_failed
-                ? tr("Exit unavailable — clear space at the front or rear and try Enter")
-                : tr("%1: drive · Shift: faster · Space: handbrake · Mouse: look · Right button: zoom · Release keys: coast").arg(keys);
-        else if (this->vehicle_menu_open)
-            detail = this->vehicle_entrance_preview_failed
-                ? tr("Entrance test unavailable — approach a stopped SHERP · Tab / Esc: close")
-                : this->vehicle_spawn_failed
-                    ? tr("Spawn failed — select a vehicle to retry · Tab / Esc: close")
-                    : tr("Click to spawn · Enter: SHERP · 2: test entrance · Tab / Esc: close");
-        else if (this->vehicle_interaction_failed)
-            detail = tr("Cannot board or exit — stop and approach a SHERP entrance or the side of a motorbike or buggy");
+        const QString title = walkingTitle();
+        const QString detail = walkingHints();
         const bool menu = this->vehicle_menu_open && !this->driving_active && !this->boarding_stage;
         const double gap = 8.0;
         constexpr int card_count = 4;

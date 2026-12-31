@@ -1411,6 +1411,106 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advanceBoarding(MapGlobeWalking &wal
 #endif
 }
 
+std::optional<MapGlobeTerrainPhysics::Reachable> MapGlobeTerrainPhysics::nearestSherp(
+    const MapGlobeWalking &walking, const MapGlobeVehicleBounds &bounds,
+    std::span<const MapGlobeVehiclePlacement> placements, bool entranceAvailable, bool rearEntranceAvailable) const
+{
+#ifdef AOWIS_RENDER_HAS_PHYSICS
+    using namespace MapGlobeBoarding;
+    using aowis::physics::BodyState;
+    using aowis::physics::Vector;
+    const std::optional<Vector> extent = mapGlobeVehicleHalfExtent(bounds);
+    aowis::physics::CharacterState character;
+    if (!extent || walking.drivingVehicle() || this->impl->character == 0
+        || !this->impl->world.characterState(this->impl->character,character)
+        || character.ground != aowis::physics::CharacterGroundState::OnGround)
+        return std::nullopt;
+    const Vector player = character.feet;
+    Reachable result;
+    double nearest = 2.0;
+    for (const std::pair<const std::uint64_t, aowis::physics::World::Body> &entry : this->impl->vehicle_bodies)
+    {
+        if (!placements.empty() && std::none_of(placements.begin(),placements.end(),[&](const MapGlobeVehiclePlacement &p) {
+            return p.id==entry.first && p.kind==MapGlobeVehicleKind::Sherp;
+        })) continue;
+        BodyState body;
+        if (entry.second == 0 || !this->impl->world.bodyState(entry.second,body) || !stable(body))
+            continue;
+        const std::optional<MapGlobeEntranceSide> side = boardingSide(toModel(body,bounds,player),bounds,entranceAvailable,rearEntranceAvailable);
+        if (!side) continue;
+        const double distance = mapGlobeVehicleAccessDistance(player,body,*extent);
+        if (distance < nearest || (distance == nearest && (result.id == 0 || entry.first < result.id)))
+        {
+            result = {entry.first,*side == MapGlobeEntranceSide::Rear};
+            nearest = distance;
+        }
+    }
+    return result.id != 0 ? std::optional(result) : std::nullopt;
+#else
+    (void)walking;
+    (void)bounds;
+    (void)placements;
+    (void)entranceAvailable;
+    (void)rearEntranceAvailable;
+    return std::nullopt;
+#endif
+}
+
+std::optional<MapGlobeTerrainPhysics::Reachable> MapGlobeTerrainPhysics::nearestSideEntry(
+    const MapGlobeWalking &walking, const MapGlobeVehicleBounds &bounds,
+    std::span<const MapGlobeVehiclePlacement> placements, MapGlobeVehicleKind kind) const
+{
+#ifdef AOWIS_RENDER_HAS_PHYSICS
+    using namespace MapGlobeBoarding;
+    using aowis::physics::BodyState;
+    const bool buggy = mapGlobeVehicleIsBuggy(kind);
+    aowis::physics::CharacterState character;
+    if (walking.drivingVehicle() || this->impl->character == 0
+        || !this->impl->world.characterState(this->impl->character,character)
+        || character.ground != aowis::physics::CharacterGroundState::OnGround)
+        return std::nullopt;
+    const Vector seatEye = mapGlobeVehicleDriverEye(kind);
+    Reachable result;
+    double nearest = 2.0;
+    for (const MapGlobeVehiclePlacement &placement : placements)
+    {
+        if (placement.kind != kind) continue;
+        const std::unordered_map<std::uint64_t, aowis::physics::World::Body>::const_iterator it = this->impl->vehicle_bodies.find(placement.id);
+        BodyState body;
+        if (it == this->impl->vehicle_bodies.end() || it->second == 0
+            || !this->impl->world.bodyState(it->second,body) || !stable(body))
+            continue;
+        const Vector localFeet = toModel(body,bounds,character.feet);
+        if (!(buggy ? mapGlobeBuggyApproach(localFeet) : mapGlobeMotorbikeApproach(localFeet))) continue;
+        const double distance = std::hypot(localFeet.x,localFeet.z+(buggy ? .12 : .45));
+        if (distance >= nearest) continue;
+        const GeoWgs84Ellipsoid::EcefPositionD eye = walking.headPose().eye;
+        if (this->impl->world.cameraCastFraction(this->impl->frame.toLocal({eye.x,eye.y,eye.z}),
+            fromModel(body,bounds,seatEye),.12,it->second) < .999) continue;
+        result.id = placement.id;
+        nearest = distance;
+    }
+    return result.id != 0 ? std::optional(result) : std::nullopt;
+#else
+    (void)walking;
+    (void)bounds;
+    (void)placements;
+    (void)kind;
+    return std::nullopt;
+#endif
+}
+
+bool MapGlobeTerrainPhysics::vehicleInReach(const MapGlobeWalking &walking, const MapGlobeVehicleBounds &bounds,
+    std::span<const MapGlobeVehiclePlacement> placements, MapGlobeVehicleKind kind,
+    bool entranceAvailable, bool rearEntranceAvailable) const
+{
+    if (!this->impl || !this->coverage_ready || this->boarding || walking.boardingVehicle() || drivingVehicle())
+        return false;
+    return kind == MapGlobeVehicleKind::Sherp
+        ? nearestSherp(walking,bounds,placements,entranceAvailable,rearEntranceAvailable).has_value()
+        : nearestSideEntry(walking,bounds,placements,kind).has_value();
+}
+
 bool MapGlobeTerrainPhysics::toggleDriving(const MapGlobeSurfacePreparation &surface,
     MapGlobeWalking &walking, const MapGlobeVehicleBounds &bounds,
     bool entranceAvailable,std::span<const MapGlobeVehiclePlacement> placements,bool rearEntranceAvailable)
@@ -1431,37 +1531,12 @@ bool MapGlobeTerrainPhysics::toggleDriving(const MapGlobeSurfacePreparation &sur
     if (this->occupied_vehicle_id == 0)
     {
         using namespace MapGlobeBoarding;
-        aowis::physics::CharacterState character;
-        if (walking.drivingVehicle() || this->impl->character == 0
-            || !this->impl->world.characterState(this->impl->character,character)
-            || character.ground != aowis::physics::CharacterGroundState::OnGround)
-            return false;
-        const Vector player = character.feet;
-        std::uint64_t selected = 0;
-        double nearest = 2.0;
+        const std::optional<Reachable> found = nearestSherp(walking,bounds,placements,entranceAvailable,rearEntranceAvailable);
         BodyState selected_body;
-        bool rear = false;
-        for (const std::pair<const std::uint64_t, aowis::physics::World::Body> &entry : this->impl->vehicle_bodies)
-        {
-            if (!placements.empty() && std::none_of(placements.begin(),placements.end(),[&](const MapGlobeVehiclePlacement &p) {
-                return p.id==entry.first && p.kind==MapGlobeVehicleKind::Sherp;
-            })) continue;
-            BodyState body;
-            if (entry.second == 0 || !this->impl->world.bodyState(entry.second,body) || !stable(body))
-                continue;
-            const std::optional<MapGlobeEntranceSide> side = boardingSide(toModel(body,bounds,player),bounds,entranceAvailable,rearEntranceAvailable);
-            if (!side) continue;
-            const double distance = mapGlobeVehicleAccessDistance(player,body,*extent);
-            if (distance < nearest || (distance == nearest && (selected == 0 || entry.first < selected)))
-            {
-                selected = entry.first;
-                nearest = distance;
-                selected_body = body;
-                rear = *side == MapGlobeEntranceSide::Rear;
-            }
-        }
-        if (selected == 0)
+        if (!found || !this->impl->world.bodyState(this->impl->vehicle_bodies.at(found->id),selected_body))
             return false;
+        const std::uint64_t selected = found->id;
+        const bool rear = found->rear;
         double initialDoor = 0.0;
         for (const MapGlobeVehiclePlacement &placement : placements)
             if (placement.id == selected)
@@ -1492,7 +1567,7 @@ bool MapGlobeTerrainPhysics::toggleDriving(const MapGlobeSurfacePreparation &sur
     }
 
     // Before changing any camera or reservation, try the front exit.
-    // If any of its clearance checks fail, try the rear on the same Enter.
+    // If any of its clearance checks fail, try the rear on the same click.
     using namespace MapGlobeBoarding;
     const std::unordered_map<std::uint64_t, aowis::physics::World::Body>::iterator current = this->impl->vehicle_bodies.find(this->occupied_vehicle_id);
     BodyState body;
@@ -1598,34 +1673,11 @@ bool MapGlobeTerrainPhysics::toggleSideEntryDriving(const MapGlobeSurfacePrepara
         return false;
     if (this->occupied_vehicle_id == 0)
     {
-        aowis::physics::CharacterState character;
-        if (walking.drivingVehicle() || this->impl->character == 0
-            || !this->impl->world.characterState(this->impl->character,character)
-            || character.ground != aowis::physics::CharacterGroundState::OnGround)
-            return false;
-        std::uint64_t selected = 0;
+        const std::optional<Reachable> found = nearestSideEntry(walking,bounds,placements,kind);
         BodyState selectedBody;
-        double nearest = 2.0;
-        for (const MapGlobeVehiclePlacement &placement : placements)
-        {
-            if (placement.kind != kind) continue;
-            const std::unordered_map<std::uint64_t, aowis::physics::World::Body>::iterator it = this->impl->vehicle_bodies.find(placement.id);
-            BodyState body;
-            if (it == this->impl->vehicle_bodies.end() || it->second == 0
-                || !this->impl->world.bodyState(it->second,body) || !stable(body))
-                continue;
-            const Vector localFeet = toModel(body,bounds,character.feet);
-            if (!(buggy ? mapGlobeBuggyApproach(localFeet) : mapGlobeMotorbikeApproach(localFeet))) continue;
-            const double distance = std::hypot(localFeet.x,localFeet.z+(buggy ? .12 : .45));
-            if (distance < nearest)
-            {
-                const GeoWgs84Ellipsoid::EcefPositionD eye = walking.headPose().eye;
-                if (this->impl->world.cameraCastFraction(this->impl->frame.toLocal({eye.x,eye.y,eye.z}),
-                    fromModel(body,bounds,seatEye),.12,it->second) < .999) continue;
-                selected = placement.id; selectedBody = body; nearest = distance;
-            }
-        }
-        if (selected == 0) return false;
+        if (!found || !this->impl->world.bodyState(this->impl->vehicle_bodies.at(found->id),selectedBody))
+            return false;
+        const std::uint64_t selected = found->id;
         const std::optional<BoardingEye> seat = boardingEye(this->impl->frame,selectedBody,bounds,{seatEye,0,0});
         if (!seat) return false;
         MapGlobeWalking seated = walking;

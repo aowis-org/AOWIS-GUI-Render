@@ -342,6 +342,32 @@ public:
         QString look_modifier;
     };
     void setNavigationKeys(const NavigationKeys &keys) { this->navigation_keys = keys; }
+    // The host's keys on foot and in vehicles, for the hints at the top (shortcut
+    // texts, empty: none).
+    struct WalkingKeys
+    {
+        QString forward = QStringLiteral("W");
+        QString backward = QStringLiteral("S");
+        QString left = QStringLiteral("A");
+        QString right = QStringLiteral("D");
+        QString run = QStringLiteral("Shift");
+        QString crouch = QStringLiteral("Ctrl");
+        QString jump = QStringLiteral("Space");
+        QString all_fours = QStringLiteral("X");
+        QString prone = QStringLiteral("Z");
+        QString camera = QStringLiteral("C");
+        QString map = QStringLiteral("M");
+        QString menu = QStringLiteral("Tab");
+        QString entrance = QStringLiteral("2");
+        QString call = QStringLiteral("0");
+        QString dismiss = QStringLiteral("9");
+        QString leave = QStringLiteral("Esc");
+    };
+    void setWalkingKeys(const WalkingKeys &keys) { this->walking_keys = keys; }
+    // On foot, something is near that a click acts on: this picture instead of the
+    // crosshair.
+    void setInteractionImage(const QImage &image) { this->interaction_image = image; }
+    void setInteractionAvailable(bool available) { this->interaction_available = available; }
     // Keyboard pan keys held: the view's direction (x right, y down; each
     // -1, 0 or 1). The joystick's arrows glow for them too.
     void setKeyboardPan(const QPointF &direction) { this->keyboard_pan_direction = direction; }
@@ -527,6 +553,9 @@ private:
         QString tooltip;
     };
 
+    // Title and hints of the walking HUD.
+    QString walkingTitle() const;
+    QString walkingHints() const;
     void buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
                    const FrameInputs &inputs, const Palette &palette);
     void benchmarkNotice(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
@@ -668,6 +697,9 @@ private:
     bool joystick_active = false;
     QPointF keyboard_pan_direction;
     NavigationKeys navigation_keys;
+    WalkingKeys walking_keys;
+    QImage interaction_image;
+    bool interaction_available = false;
     NavigationGesture navigation_gesture = NavigationGesture::None;
     // Globe controls card: open, and an automatic close after
     // help_auto_close_s seconds of shown globe (0: none); the deadline is

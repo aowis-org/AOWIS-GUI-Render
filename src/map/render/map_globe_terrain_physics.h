@@ -68,6 +68,11 @@ public:
     bool toggleSideEntryDriving(const MapGlobeSurfacePreparation &surface, MapGlobeWalking &walking,
         const MapGlobeVehicleBounds &bounds, std::span<const MapGlobeVehiclePlacement> placements,
         MapGlobeVehicleKind kind);
+    // The same choice without boarding: is a vehicle of this kind near enough
+    // to get in from where the player stands?
+    bool vehicleInReach(const MapGlobeWalking &walking, const MapGlobeVehicleBounds &bounds,
+        std::span<const MapGlobeVehiclePlacement> placements, MapGlobeVehicleKind kind,
+        bool entranceAvailable = false, bool rearEntranceAvailable = false) const;
     bool occupiedMotorbike() const { return drivingVehicle() && this->occupied_kind == MapGlobeVehicleKind::Motorbike; }
     // Either buggy; occupiedKind() tells which.
     bool occupiedBuggy() const { return drivingVehicle() && mapGlobeVehicleIsBuggy(this->occupied_kind); }
@@ -148,6 +153,15 @@ private:
             return std::visit([this]<typename BoardingPath>(const BoardingPath &p) { return p.sample(this->elapsed); },this->path);
         }
     };
+    struct Reachable
+    {
+        std::uint64_t id = 0;
+        bool rear = false;
+    };
+    std::optional<Reachable> nearestSherp(const MapGlobeWalking &walking, const MapGlobeVehicleBounds &bounds,
+        std::span<const MapGlobeVehiclePlacement> placements, bool entranceAvailable, bool rearEntranceAvailable) const;
+    std::optional<Reachable> nearestSideEntry(const MapGlobeWalking &walking, const MapGlobeVehicleBounds &bounds,
+        std::span<const MapGlobeVehiclePlacement> placements, MapGlobeVehicleKind kind) const;
     void cancelBoarding(MapGlobeWalking &walking, bool interrupted);
     MapGlobeWalkingStep advancePlayer(const MapGlobeSurfacePreparation &surface, MapGlobeWalking &walking,
                                       double right, double forward, double seconds, bool running);

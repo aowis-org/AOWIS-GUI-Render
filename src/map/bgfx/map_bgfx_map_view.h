@@ -214,6 +214,20 @@ public:
     void parkSherpVehicles();
     // Enter/exit from the same host walking state and physics session.
     bool toggleVehicleDriving(MapGlobeWalking &walking);
+    // The player clicked: is there a vehicle to get into, or is his own one standing
+    // so that he can get out? Then the host calls toggleVehicleDriving(). A click
+    // elsewhere does nothing; one while driving only says why.
+    bool vehicleInteractionPossible();
+    // Keys on foot and in vehicles that this view handles itself. The host says
+    // which key is which; without it they are C, M, 0 and 9.
+    enum class WalkingKey { None, Camera, Map, CallCompanion, DismissCompanion };
+    void setWalkingKeyResolver(std::function<WalkingKey(const QKeyEvent &)> resolver)
+    {
+        this->walking_key_resolver = std::move(resolver);
+    }
+    void setHudWalkingKeys(const MapBgfxHud::WalkingKeys &keys);
+    // Shown instead of the crosshair where a click does something.
+    void setHudInteractionImage(const QImage &image);
     bool toggleSherpDriving(MapGlobeWalking &walking) { return toggleVehicleDriving(walking); }
     // Temporary geometry inspection in walk mode. Does not board the
     // vehicle or change physics / the character's collision shape.
@@ -666,6 +680,11 @@ private:
     MapGlobeTerrainNavigation terrain_navigation;
     MapGlobeTerrainPhysics terrain_physics;
     bool vehicle_camera_toggle_pending = false;
+    bool vehicle_in_reach = false;
+    void updateVehicleInReach(const MapGlobeWalking &walking);
+    void showInteractionFailed();
+    std::function<WalkingKey(const QKeyEvent &)> walking_key_resolver;
+    WalkingKey walkingKey(const QKeyEvent &event) const;
     // Cache stable drawn-terrain heights, never screen-space icon positions.
     MapBgfxGlobeHeightCache globe_overlay_height_cache;
     // The network on the globe (slice 3); its inputs are applied lazily on

@@ -286,13 +286,19 @@ int main()
     };
     MapGlobeWalking sideWalker = walkerAt({1.8,.05,0});
     CHECK(spawnWalker(sideWalker));
+    const std::function<bool(const MapGlobeWalking &,bool)> sherpInReach = [&](const MapGlobeWalking &who,bool rig) {
+        return physics.vehicleInReach(who,bounds,vehicles,MapGlobeVehicleKind::Sherp,rig,rig);
+    };
+    CHECK(!sherpInReach(sideWalker,true));
     CHECK(!physics.toggleDriving(surface,sideWalker,bounds,true,vehicles,true));
     CHECK(!physics.drivingVehicle() && !sideWalker.drivingVehicle() && !sideWalker.boardingVehicle());
     MapGlobeWalking driver = walkerAt({MapGlobeBoarding::EntranceX,.05,MapGlobeBoarding::StagingForward});
     CHECK(spawnWalker(driver));
     // Missing rigs no longer allow instant access, even from the front.
+    CHECK(!sherpInReach(driver,false) && sherpInReach(driver,true));
     CHECK(!physics.toggleDriving(surface,driver,bounds,false,vehicles,false));
     CHECK(physics.toggleDriving(surface,driver,bounds,true,vehicles,true));
+    CHECK(!sherpInReach(driver,true));
     CHECK(driver.boardingVehicle() && !driver.drivingVehicle());
     for (int i=0;i<360 && driver.boardingVehicle();++i)
     {
@@ -587,7 +593,10 @@ int main()
     }
     CHECK(vehicles[0].wheel_states && (*vehicles[0].wheel_states)[0].grounded
         && (*vehicles[0].wheel_states)[1].grounded && !(*vehicles[0].wheel_states)[2].grounded);
+    CHECK(physics.vehicleInReach(rider,bikeBounds,vehicles,MapGlobeVehicleKind::Motorbike)
+        && !physics.vehicleInReach(rider,bikeBounds,vehicles,MapGlobeVehicleKind::Buggy));
     CHECK(physics.toggleMotorbikeDriving(surface,rider,bikeBounds,vehicles));
+    CHECK(!physics.vehicleInReach(rider,bikeBounds,vehicles,MapGlobeVehicleKind::Motorbike));
     CHECK(rider.drivingVehicle() && rider.cockpitCamera() && physics.occupiedMotorbike()
         && physics.occupiedVehicleId()==20 && !physics.seatedFigureVisible());
     rider.toggleDrivingCamera();

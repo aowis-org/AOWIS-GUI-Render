@@ -210,7 +210,8 @@ mesh normals; tire deformation and parameter tuning remain separate. The physics
 distinct from its provisional lowered mass centre. Earth-fixed chassis
 pose and velocities are retained across rebases; wheel contacts and
 spring solver state are rebuilt in the new world. The desktop host calls
-`toggleSherpDriving(walking)` on Enter with the spawn menu closed. This
+`toggleVehicleDriving(walking)` for a click if `vehicleInteractionPossible()`, with the
+spawn menu closed. A picture replaces the crosshair there (`setHudInteractionImage()`). This
 boards the nearest stopped upright vehicle within 2 m of its approximate
 bounds. During driving the character capsule is removed and the ordinary
 walking navigation tick instead mixes the same configurable movement
@@ -225,7 +226,7 @@ coverage the solver supplements its casts with retained surface-height
 samples; unknown height does not imply flat terrain. Automatic emergency
 transitions interpolate only when the intermediate pose and movement path
 pass clearance checks; otherwise they cut to the accepted destination.
-Enter dismounts only once stopped and from a clear, articulated front
+A click dismounts only once stopped and from a clear, articulated front
 or rear entrance. Clearance checks validate the terrain, walking capsule
 and animated access path before reserving an exit.
 Escape still returns directly to orbit. No driver state is persisted. Coverage interruption, focus loss and opening the
@@ -254,7 +255,8 @@ draws them as before. Terrain and network do not change.
 
 ### The player's figure
 
-C also works on foot: it switches between the player's eyes and a camera that
+The keys below are defaults; the host maps its own to them (`setWalkingKeyResolver()`,
+`setHudWalkingKeys()`). C also works on foot: it switches between the player's eyes and a camera that
 follows from behind, showing a walking figure. `MapGlobeWalking::outsideView()`
 keeps the choice when boarding and leaving vehicles. The mouse turns the
 camera, movement stays relative to it and the figure turns to where it goes.
@@ -389,7 +391,7 @@ leaving walking resets the rig. The entrance geometry test exercises the
 signed sweep, timeline, nested pivots and struts, and GPU mock tests
 cover submission of the articulated pose and silhouette.
 
-Enter near the stopped vehicle in its front approach sector starts
+A click near the stopped vehicle in its front approach sector starts
 first-person boarding when the articulated rig is available. The physics
 session reserves the grounded character, brakes the chassis, aligns the
 camera to the ladder, opens the rig from its current pose, climbs while
@@ -405,14 +407,14 @@ the climb keyframes with continuous velocity and acceleration; it no
 longer stops at each one. A single smooth half-turn into the driver's
 seat is independent of the positional keyframes. The independent manual
 door preview retains its original timing. Input is
-locked except Enter to cancel (restoring the reserved ground camera),
+locked except a click to cancel (restoring the reserved ground camera),
 or Escape to leave walking. Terrain and other vehicles are checked with
 a swept head sphere; movement or excessive roll of the selected body
 interrupts entry. Missing terrain coverage pauses the path. Entry is
 only possible at an available front or rear entrance sector of a stopped
 vehicle. Side approaches and missing entrance rigs cannot bypass the animation.
 
-Enter from the rear approach sector of the revised model aligns the
+A click from the rear approach sector of the revised model aligns the
 camera outside the rear hatch sweep, lifts the upper window, lowers the
 cable-supported gate and unfolds the ladder. The camera climbs the two
 rungs, ducks under the raised window, steps onto the higher cargo floor
@@ -423,10 +425,10 @@ eye anchor. The rear rig has its own timing at the existing 2x boarding
 rate; front previews and closing animations do not drive the rear hinges.
 Assets without a complete split rear rig cannot be boarded from the rear.
 
-Enter while seated first attempts the front exit on a stopped SHERP.
+A click while seated first attempts the front exit on a stopped SHERP.
 If its staging terrain, walking capsule, lower ladder corridor, nearby
 vehicle clearance, or full camera path fails the preflight, the same
-Enter press tries the rear entrance instead. Both routes require their
+click tries the rear entrance instead. Both routes require their
 complete articulated rigs. If neither validates, the player remains
 seated with brakes applied and no capsule reservation. Physics reserves a real
 character at that position, keeps the selected vehicle occupied
@@ -453,13 +455,13 @@ rig closes independently over 1.325 seconds. The front rig is not opened
 by a rear exit. From the exterior chase view
 there is an explicit cut into the cockpit before the sequence starts.
 
-Enter cancels while exiting, removing the reserved capsule and
+A click cancels while exiting, removing the reserved capsule and
 returning to the cockpit; an interrupted entrance closes from its
 last published state, with driving demand held at zero until it
 closes. Missing coverage pauses the path. Unsafe or displaced
 landings and moving chassis abort rather than forcing an exit.
 If an obstacle appears after an exit has started, the existing sweep
-checks abort to the seated state; a subsequent Enter reevaluates both
+checks abort to the seated state; a subsequent click reevaluates both
 entrances. No instant side dismount is available.
 
 The authored path is visually aligned to the SHERP asset; it is not an
@@ -494,7 +496,7 @@ sustained wheelspin; backward brakes (less while leaning) and, held at
 standstill, walks the bike backwards at 1 m/s. Releasing everything slows down
 gently, also downhill, and holds. Without a steering key the rider keeps his
 line. Shift raises the speed governor. The handbrake (see below) locks the
-rear wheel only. A stopped bike can be mounted with Enter
+rear wheel only. A stopped bike can be mounted with a click
 from either side. Dismount reserves a clear standing position on either side;
 there is no SHERP door animation. Both chassis and tire proxy shapes block
 the walking capsule.
@@ -505,7 +507,7 @@ and rear suspension travel use current physics snapshots. The mass, torque,
 speed limits and proxy dimensions are initial tuning values, not a validated
 vehicle dynamics model.
 
-The host packages `:/vehicles/motorbike.glb` and invokes `toggleVehicleDriving` for Enter.
+The host packages `:/vehicles/motorbike.glb` and invokes `toggleVehicleDriving` for a click.
 The `aowis-render-physics-motorbike` test exercises the Jolt rig and collision
 with a mixed vehicle world; the terrain-physics integration test also covers
 mounting, dismounting and when the seated figure shows.
@@ -730,7 +732,7 @@ physics world still uses the existing SHERP and motorcycle controllers
 for those respective placement kinds. Suspension travel, engine torque,
 mass, braking and steering limits are provisional initial tuning values.
 
-Enter boards a stopped buggy from either side or safely dismounts it.
+A click boards a stopped buggy from either side or safely dismounts it.
 Camera C switches between the left-seat driver eye and the shared chase
 camera, which shows the player's figure at the wheel.
 Steering and suspension motion apply to the wheels and their shadows.

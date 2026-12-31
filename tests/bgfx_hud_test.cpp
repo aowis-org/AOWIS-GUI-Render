@@ -1745,6 +1745,45 @@ void testWalkingHud()
     req(!crosshairShown(), "no crosshair following the player on foot");
     hud.setChaseCamera(false);
     req(crosshairShown(), "crosshair again through the player's eyes");
+    // Near a vehicle the host's picture replaces it, also seen from behind.
+    QImage mouse(60, 60, QImage::Format_ARGB32);
+    mouse.fill(qRgba(255, 255, 255, 255));
+    hud.setImages({}, {}, {}, {}, {});
+    hud.setInteractionImage(mouse);
+    const std::function<bool(double)> mouseShown = [&](double share)
+    {
+        const MapBgfxHud::FrameInputs view = frameInputs(false);
+        hud.build(&canvas, &cache, view, palette);
+        return canvasHasColorNear(canvas, 0xffffffffu, 0.5 * view.viewport.width() - 30.0,
+                                  share * view.viewport.height() - 30.0, 0.5);
+    };
+    req(!mouseShown(0.5), "no picture where a click does nothing");
+    hud.setInteractionAvailable(true);
+    req(mouseShown(0.5), "picture where a click does something");
+    hud.setChaseCamera(true);
+    req(!mouseShown(0.5) && mouseShown(0.8), "below the figure in the chase camera");
+    hud.setChaseCamera(false);
+    hud.setVehicleMenu(true, false);
+    req(!mouseShown(0.5), "not behind the menu");
+    hud.setVehicleMenu(false, false);
+    hud.setDrivingActive(true);
+    req(!mouseShown(0.5), "not in a vehicle");
+    hud.setDrivingActive(false);
+    // The hints name the host's keys and leave out unassigned ones.
+    QFont bold_font = font;
+    bold_font.setBold(true);
+    MapBgfxHud::WalkingKeys keys;
+    keys.camera = QStringLiteral("K");
+    keys.map.clear();
+    hud.setWalkingKeys(keys);
+    hud.build(&canvas, &cache, frameInputs(false), palette);
+    req(cache.containsText(QStringLiteral("Walking \u2014 K: camera \u00b7 Tab: vehicles \u00b7 Left click: get in \u00b7 Esc: return to map"), bold_font),
+        "hints with the configured keys");
+    hud.setVehicleMenu(true, false);
+    hud.build(&canvas, &cache, frameInputs(false), palette);
+    req(cache.containsText(QStringLiteral("2: test entrance \u00b7 Tab / Esc: close"), font), "menu hints");
+    hud.setVehicleMenu(false, false);
+    hud.setInteractionAvailable(false);
     hud.setWalkingActive(false);
     hud.build(&canvas, &cache, frameInputs(false), palette);
     req(walk_button_x() > 0.0, "Walk is available again after returning to orbit");
