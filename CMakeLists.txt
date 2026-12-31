@@ -530,6 +530,8 @@ if(AOWIS_RENDER_BUILD_VIEW)
     add_library(aowis-render-view STATIC
         src/map/core/map_view_types.h
         src/map/core/map_imagery_provider_directory.h
+        src/map/core/map_credits.h
+        src/map/core/map_credits.cpp
         src/map/core/map_model.h
         src/map/core/map_model.cpp
         src/map/render/map_camera_view_state.h

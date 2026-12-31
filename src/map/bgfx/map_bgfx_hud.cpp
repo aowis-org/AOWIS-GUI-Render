@@ -30,6 +30,11 @@ constexpr double SegmentMinimumWidthPx = 36.0;
 // Fullscreen button: (TopControlBarHeight 62 - 8) / 2 = 27 px, padding 4.
 // Scale label font (QWidget HUD: pixel size 11).
 constexpr int ScaleLabelPixelSize = 11;
+// Map credits: flush with the corner; below this width beside the controls
+// they take the whole width instead.
+constexpr double CreditPaddingPx = 5.0;
+constexpr double CreditSpacingPx = 4.0;
+constexpr double CreditMinimumWidthPx = 160.0;
 
 // Legend combo (a compact QComboBox): text inset, arrow area on the right.
 constexpr double ComboTextPaddingPx = 6.0;
@@ -564,6 +569,7 @@ void MapBgfxHud::scaleBar(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
     const ScaleBar scale = this->scale_provider(lon0, lat0, lon1, lat1, maximum_bar_width);
     const double scale_x = this->right_to_left
         ? std::max(MarginPx, viewport_width - ScaleWidthPx - MarginPx) : MarginPx;
+    this->bottom_controls_width = MarginPx + ScaleWidthPx;
     drawScalePanel(canvas, cache, scale_x,
                    std::max(MarginPx, viewport_height - ScaleHeightPx - MarginPx), scale, palette);
 }
@@ -599,6 +605,8 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
 {
     this->hit_boxes.clear();
     this->blocking_panels.clear();
+    this->credits_height = 0.0;
+    this->bottom_controls_width = 0.0;
     canvas->setWhiteTexel(cache->whiteU(), cache->whiteV());
     const double viewport_width = inputs.viewport.width();
     const double viewport_height = inputs.viewport.height();
@@ -931,6 +939,9 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
     // Globe camera controls, compass and scale, bottom left (slice 5).
     globeControls(canvas, cache, inputs, palette);
 
+    // Map credits, in the bottom right corner below everything else there.
+    creditLine(canvas, cache, inputs, palette);
+
     // The running camera gesture's hint, bottom centre.
     gestureHint(canvas, cache, inputs, palette);
 
@@ -1096,6 +1107,76 @@ void MapBgfxHud::globeHelpCard(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *ca
              this->font, palette.disabled_text);
 }
 
+double MapBgfxHud::bottomMargin() const
+{
+    return this->credits_height > 0.0 ? std::max(MarginPx, this->credits_height + CreditSpacingPx) : MarginPx;
+}
+
+void MapBgfxHud::creditLine(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
+                            const FrameInputs &inputs, const Palette &palette)
+{
+    if (this->credits.isEmpty() || this->fullscreen_active)
+        return;
+    const double viewport_width = inputs.viewport.width();
+    double available = viewport_width - this->bottom_controls_width - CreditSpacingPx;
+    if (available < CreditMinimumWidthPx)
+        available = viewport_width;
+    available -= 2.0 * CreditPaddingPx;
+    if (!(available > 0.0))
+        return;
+
+    struct Part { int credit = 0; double x = 0.0; QString text; QSizeF size; };
+    struct Line { QVector<Part> parts; double width = 0.0; };
+    const QString separator = QStringLiteral("  |  ");
+    const double separator_width = std::ceil(cache->measure(separator, this->scale_font).width());
+    QVector<Line> lines(1);
+    double line_height = 0.0;
+    double width = 0.0;
+    for (int index = 0; index < int(this->credits.size()); ++index)
+    {
+        Part part;
+        part.credit = index;
+        part.text = QFontMetricsF(this->scale_font).elidedText(this->credits.at(index).text, Qt::ElideRight, available);
+        part.size = cache->measure(part.text, this->scale_font);
+        if (!lines.last().parts.isEmpty() && lines.last().width + separator_width + part.size.width() > available)
+            lines.append(Line());
+        Line &line = lines.last();
+        part.x = line.parts.isEmpty() ? 0.0 : line.width + separator_width;
+        line.width = part.x + std::ceil(part.size.width());
+        line.parts.append(part);
+        line_height = std::max(line_height, std::ceil(part.size.height()));
+        width = std::max(width, line.width);
+    }
+
+    const double box_width = width + 2.0 * CreditPaddingPx;
+    const double box_height = line_height * double(lines.size()) + 2.0;
+    const MapBgfxHudRect box{this->right_to_left ? 0.0 : viewport_width - box_width,
+                             inputs.viewport.height() - box_height, box_width, box_height};
+    canvas->fillRect(box, palette.panel);
+    this->blocking_panels.append(box);
+    this->credits_height = box_height;
+    for (int row = 0; row < int(lines.size()); ++row)
+    {
+        const Line &line = lines.at(row);
+        const double y = box.y + 1.0 + double(row) * line_height;
+        const double left = this->right_to_left ? box.x + CreditPaddingPx : box.right() - CreditPaddingPx - line.width;
+        for (const Part &part : line.parts)
+        {
+            const MapCredit &credit = this->credits.at(part.credit);
+            const Target target{Element::MapCredit, -1, part.credit};
+            const double x = left + part.x;
+            if (part.x > 0.0)
+                drawText(canvas, cache, x - separator_width, y, separator, this->scale_font, palette.text);
+            drawText(canvas, cache, x, y, part.text, this->scale_font, palette.text);
+            if (this->hovered == target)
+                canvas->line(x, y + line_height - 1.0, x + part.size.width(), y + line_height - 1.0, 1.0, palette.text);
+            const QString hint = tr("Click to open the terms of use in the browser.");
+            addHitBox(MapBgfxHudRect{x, y, part.size.width(), line_height}, target, !credit.url.isEmpty(),
+                      Cursor::PointingHand, credit.notice.isEmpty() ? hint : credit.notice + QLatin1Char('\n') + hint);
+        }
+    }
+}
+
 void MapBgfxHud::gestureHint(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
                              const FrameInputs &inputs, const Palette &palette)
 {
@@ -1127,7 +1208,7 @@ void MapBgfxHud::gestureHint(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cach
     const double height = std::ceil(size.height() + 2.0 * FramePaddingPx);
     const double x = std::max(MarginPx, std::floor(0.5 * (inputs.viewport.width() - width)));
     // Above the bottom row of controls' baseline, clear of the edge.
-    const double y = std::max(MarginPx, inputs.viewport.height() - MarginPx - height);
+    const double y = std::max(MarginPx, inputs.viewport.height() - bottomMargin() - height);
     const MapBgfxHudRect hint{x, y, width, height};
     // Informational: not a blocking panel (the pointer is captured anyway).
     canvas->fillRoundedRect(hint, PanelRadiusPx, palette.panel);
@@ -1541,6 +1622,11 @@ void MapBgfxHud::globeControls(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *ca
         scale_x = this->right_to_left
             ? std::max(MarginPx, viewport_width - ScaleWidthPx - MarginPx) : MarginPx;
         scale_y = std::max(MarginPx, std::min({sliders.y, underground.y, compass_y}) - ScaleHeightPx - CompassGapPx);
+        this->bottom_controls_width = this->right_to_left ? viewport_width - compass_x : heading_panel.right();
+    }
+    else
+    {
+        this->bottom_controls_width = this->right_to_left ? viewport_width - scale_x : scale_x + ScaleWidthPx;
     }
     drawScalePanel(canvas, cache, scale_x, scale_y, this->globe.scale, palette);
 }
@@ -1657,7 +1743,7 @@ void MapBgfxHud::legendPanel(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cach
     // Bottom right (positionDesktopHudWidgets()).
     const MapBgfxHudRect panel{this->right_to_left ? MarginPx
                                    : std::max(MarginPx, viewport_width - width - MarginPx),
-                               std::max(MarginPx, viewport_height - height - MarginPx),
+                               std::max(MarginPx, viewport_height - height - bottomMargin()),
                                width, height};
     drawPanel(canvas, panel, palette);
     this->legend_rect = panel;
@@ -2322,6 +2408,7 @@ bool MapBgfxHud::isClickable(Element element)
         case Element::GlobeHillshade:
         case Element::GlobeUnderground:
         case Element::GlobeHelp:
+        case Element::MapCredit:
             return true;
         default:
             return false;
@@ -2364,6 +2451,8 @@ MapBgfxHud::Action MapBgfxHud::actionFor(Element element)
             return Action::ToggleHillshade;
         case Element::GlobeUnderground:
             return Action::UndergroundMode;
+        case Element::MapCredit:
+            return Action::OpenMapCredit;
         default:
             break;
     }
@@ -2382,6 +2471,8 @@ MapBgfxHud::Command MapBgfxHud::commandFor(const Target &target)
         command.group = -1;
         if (target.element == Element::GlobeUnderground || target.element == Element::VehicleSpawn)
             command.value = target.index;
+        if (target.element == Element::MapCredit && target.index >= 0 && target.index < int(this->credits.size()))
+            command.url = this->credits.at(target.index).url;
         return command;
     }
     LegendGroup &group = this->legend_content.groups[std::size_t(target.group)];

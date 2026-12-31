@@ -12,6 +12,7 @@
 #include "geo/geo_metric_projection.h"
 #include "geo/geo_web_mercator.h"
 #include "geo/geo_wgs84_ellipsoid.h"
+#include "map/core/map_credits.h"
 #include "map/core/map_view_types.h"
 #include "map/render/map_camera_view_state.h"
 #include "map/render/map_globe_picking.h"
@@ -152,6 +153,8 @@ public:
     QString providerId() const;
     int imageryMaximumZoom() const;
     int imageryTileZoom(int requested_zoom) const;
+    // Credits of the imagery drawn at the zoom levels from .. to.
+    QVector<MapCredit> imageryCredits(int from_zoom, int to_zoom) const;
     MapViewMode viewMode() const;
     double view3dNetworkGroundOffsetM() const;
     double view3dVerticalExaggeration() const;

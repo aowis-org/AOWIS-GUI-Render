@@ -3489,6 +3489,25 @@ void MapBgfxMapView::renderHud(const QSizeF &logical, const MapBgfx2d::Camera &c
         this->globe_surface->terrainMeshProgress(&globe.mesh_completed, &globe.mesh_total, &globe.mesh_active);
     }
     this->hud.setGlobe(globe);
+    // The globe draws coarser tiles towards the horizon, so it credits every
+    // source of the provider's fallback chain; 2D only the one in view.
+    QVector<MapCredit> credits;
+    if (globe.visible)
+    {
+        if (globe.map_tiles)
+            credits = this->map_model->imageryCredits(MapModel::MinZoom, MapModel::MaxTileZoom);
+        const MapTerrainDatasetInfo *terrain = this->terrain_repository != nullptr
+            ? this->terrain_repository->activeDataset() : nullptr;
+        if (terrain != nullptr)
+            MapCredits::merge(&credits, MapCredits::terrain(terrain->dataset));
+    }
+    else
+    {
+        const int zoom = MapBgfx2dImagery::imageryZoomFor(this->camera_state.continuous_2d_zoom,
+                                                          MapModel::MinZoom, MapModel::MaxTileZoom);
+        credits = this->map_model->imageryCredits(zoom, zoom);
+    }
+    this->hud.setCredits(credits);
     this->hud.build(&this->hud_canvas, &this->hud_text_cache, inputs,
                     MapBgfxHud::Palette::fromQPalette(this->host->mapViewPalette()));
     this->hud_gpu.uploadAtlas(&this->hud_text_cache);

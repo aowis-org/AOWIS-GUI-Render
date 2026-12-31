@@ -111,6 +111,12 @@ bool MapProviderCatalog::sourceZoomRange(const QString &source, int *minimum_zoo
     return true;
 }
 
+QString MapProviderCatalog::sourceUrl(const QString &source) const
+{
+    const MapProviderEntry *entry = provider(source);
+    return entry != nullptr ? entry->url : QString();
+}
+
 QString MapProviderCatalog::builtinProviderId(MapProvider provider) const
 {
     return builtinId(int(provider));

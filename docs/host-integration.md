@@ -81,7 +81,8 @@ Every host:
   `handleHudWheelEvent()`) and acts on the returned `HudPointer`; a consumed
   press keeps its moves and release;
 - applies HUD commands from `setHudActionHandler()` (view mode, zoom,
-  joystick, toggles, underground mode, download cancel, legend choices);
+  joystick, toggles, underground mode, download cancel, legend choices, map
+  credits: open `Command::url` in a browser);
 - injects settings and assets: `setTerrainDetailReductionSource()`,
   `setAntialiasingSamplesSource()` (MSAA 0 / 2 / 4 / 8 / 16, read live),
   `setGlobeModelImages()`, `setHudImages()`, `setHudNavigationKeys()` (pan

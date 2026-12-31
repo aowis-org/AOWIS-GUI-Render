@@ -169,6 +169,21 @@ int MapModel::imageryTileZoom(int requested_zoom) const
     return qBound(minimum_zoom, requested_zoom, maximum_zoom);
 }
 
+QVector<MapCredit> MapModel::imageryCredits(int from_zoom, int to_zoom) const
+{
+    QVector<MapCredit> credits;
+    QString last;
+    for (int zoom = from_zoom; zoom <= to_zoom; ++zoom)
+    {
+        const QString source = tileSourcePath(zoom);
+        if (source.isEmpty() || source == last)
+            continue;
+        last = source;
+        MapCredits::merge(&credits, MapCredits::imagery(source, this->m_provider_directory->sourceUrl(source)));
+    }
+    return credits;
+}
+
 MapViewMode MapModel::viewMode() const
 {
     return this->m_view_mode;

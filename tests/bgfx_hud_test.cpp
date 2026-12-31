@@ -499,6 +499,57 @@ void testHud()
         hud.build(&canvas, &cache, frameInputs(true), palette);
     }
 
+    // Map credits: flush with the bottom right corner, clear of the scale
+    // bar, clickable; hidden fullscreen and on foot.
+    {
+        const QVector<MapCredit> credits{{QStringLiteral("(c) First"), {}, QStringLiteral("https://first.invalid/")},
+                                         {QStringLiteral("(c) Second"), QStringLiteral("In full"),
+                                          QStringLiteral("https://second.invalid/")}};
+        hud.setCredits(credits);
+        hud.build(&canvas, &cache, frameInputs(true), palette);
+        const ActionScan shown = scanActions(&hud, 1.0);
+        const QRectF line = shown.where(MapBgfxHud::Action::OpenMapCredit);
+        req(shown.found(MapBgfxHud::Action::OpenMapCredit) && line.right() > ViewportWidth - 10.0
+                && line.bottom() > ViewportHeight - 5.0 && line.height() < 24.0
+                && line.left() > MapBgfxHud::MarginPx + MapBgfxHud::ScaleWidthPx,
+            "credits are one small line in the corner");
+        const std::function<QString(double)> url_at = [&hud, &line](double x) {
+            bool ignored = false;
+            MapBgfxHud::Command command;
+            hud.mousePress(x, line.center().y());
+            hud.mouseRelease(x, line.center().y(), &ignored, &command);
+            return command.url;
+        };
+        req(url_at(line.left() + 2.0) == credits.first().url && url_at(line.right() - 2.0) == credits.last().url,
+            "a click names the terms of that source");
+        req(hud.blocksInput(line.center().x(), line.center().y()), "credits block map input");
+        // Too much for one line: more lines, nothing beside the map.
+        QVector<MapCredit> many;
+        for (int i = 0; i < 12; ++i)
+            many.append({QStringLiteral("A rather long credit, number %1").arg(i), {}, QStringLiteral("https://many.invalid/")});
+        hud.setCredits(many);
+        hud.build(&canvas, &cache, frameInputs(true), palette);
+        const QRectF block = scanActions(&hud, 1.0).where(MapBgfxHud::Action::OpenMapCredit);
+        req(block.height() > 2.0 * line.height() && block.left() > MapBgfxHud::MarginPx + MapBgfxHud::ScaleWidthPx,
+            "many credits wrap beside the scale bar");
+        MapBgfxHud::FrameInputs mirrored = frameInputs(true);
+        mirrored.layout_direction = Qt::RightToLeft;
+        hud.setCredits(credits);
+        hud.build(&canvas, &cache, mirrored, palette);
+        req(scanActions(&hud, 1.0).where(MapBgfxHud::Action::OpenMapCredit).left() < 10.0, "credits are mirrored");
+        hud.setFullscreen(true);
+        hud.build(&canvas, &cache, frameInputs(true), palette);
+        req(!scanActions(&hud, 2.0).found(MapBgfxHud::Action::OpenMapCredit), "no credits fullscreen");
+        hud.setFullscreen(false);
+        hud.setWalkingActive(true);
+        hud.build(&canvas, &cache, frameInputs(false), palette);
+        req(!scanActions(&hud, 2.0).found(MapBgfxHud::Action::OpenMapCredit), "no credits on foot");
+        hud.setWalkingActive(false);
+        hud.setCredits({});
+        hud.build(&canvas, &cache, frameInputs(true), palette);
+        hud.takeCommands();
+    }
+
     // Pan joystick, top right: a press starts the map's drag (command with
     // the press position) and is consumed, but the HUD does not hold it.
     {

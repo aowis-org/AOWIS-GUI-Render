@@ -214,6 +214,14 @@ draw per frame. Every host gets the same HUD.
   (`setHudNavigationGesture()`: orbit by hold key, orbit by middle button,
   free look), a line at the bottom centre says what it does and how to end
   it ("Release Ctrl to stop."). Not a blocking panel.
+* Map credits (`MapBgfxHud::creditLine()`), one small line flush with the
+  bottom right corner (left for right-to-left languages), the legend above it:
+  who the imagery in view comes from and, on the globe, the terrain. Not shown
+  in map fullscreen or on foot. `map/core/map_credits.*` knows the sources by
+  provider id, tile address (`MapImageryProviderDirectory::sourceUrl()`) and
+  terrain dataset; unknown sources show nothing. A click sends
+  `OpenMapCredit` with the address of the terms, the tooltip has the full
+  wording. Add new sources there.
 * Map legend, bottom right: node /
   link / heatmap metric combos (list opens on press, below or above the
   combo and tall enough for every entry; only when neither side has room it

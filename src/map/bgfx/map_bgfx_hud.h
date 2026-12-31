@@ -1,6 +1,7 @@
 #ifndef MAP_BGFX_HUD_H
 #define MAP_BGFX_HUD_H
 
+#include "map/core/map_credits.h"
 #include "map/render/map_globe_vehicle_boarding.h"
 
 #include "map/bgfx/map_bgfx_2d_projection.h"
@@ -98,7 +99,9 @@ public:
         // map, which reports the deflection back (setJoystick()).
         JoystickDrag,
         EnterWalkingMode,
-        SpawnVehicle // Command::value is MapGlobeVehicleKind
+        SpawnVehicle, // Command::value is MapGlobeVehicleKind
+        // A map credit clicked: Command::url, to be opened in a browser.
+        OpenMapCredit
     };
 
     // Continuous interactions (sliders, compass) report their course.
@@ -120,6 +123,7 @@ public:
         double number = 0.0;
         Phase phase = Phase::None;
         QPointF position;
+        QString url;
     };
 
     // The globe's camera sliders, left to right (QWidget HUD order).
@@ -316,6 +320,9 @@ public:
     // The map is shown fullscreen: the button shows "leave fullscreen". The
     // button is always there (first in the top-left panel).
     void setFullscreen(bool active);
+    // Who the map data come from: one small line in the bottom right corner,
+    // not shown fullscreen or on foot.
+    void setCredits(const QVector<MapCredit> &credits) { this->credits = credits; }
     // Pan joystick: the knob's deflection (|deflection| <= 1, screen
     // directions) and whether a joystick drag is running.
     void setJoystick(const QPointF &deflection, bool active);
@@ -490,6 +497,8 @@ private:
         Joystick,
         // "?" next to the globe toggles: the globe controls card.
         GlobeHelp,
+        // Map credits, bottom right (index = credit).
+        MapCredit,
         // Background of an open popup: blocks what lies underneath
         // (Target::index: PopupComboList or PopupPaletteMenu).
         Popup
@@ -554,6 +563,11 @@ private:
     void globeHelpCard(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
                        const FrameInputs &inputs, const MapBgfxHudRect &anchor,
                        const Palette &palette);
+    // Map credits in the bottom right corner; sets credits_height.
+    void creditLine(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
+                    const FrameInputs &inputs, const Palette &palette);
+    // Free space below the panels at the bottom that the credits reach.
+    double bottomMargin() const;
     // The running gesture's hint, bottom centre.
     void gestureHint(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
                      const FrameInputs &inputs, const Palette &palette);
@@ -664,6 +678,12 @@ private:
     // Joystick and zoom buttons of the last build (wheel zooms there).
     MapBgfxHudRect joystick_rect;
     MapBgfxHudRect zoom_rect;
+
+    QVector<MapCredit> credits;
+    // Of the last build: height of the credits, 0 if hidden, and how much of
+    // the width the controls beside them take.
+    double credits_height = 0.0;
+    double bottom_controls_width = 0.0;
 
     // Globe controls (slice 5): state, the slider tracks of the last build,
     // the compass drag and the queued continuous commands.

@@ -26,6 +26,8 @@ public:
     // Zoom range of one source (a provider id); false when it is unknown.
     virtual bool sourceZoomRange(const QString &source, int *minimum_zoom,
                                  int *maximum_zoom) const = 0;
+    // Address of one source's tiles, for its credits; empty if unknown.
+    virtual QString sourceUrl(const QString &source) const { Q_UNUSED(source); return QString(); }
     // Provider id of a built-in MapProvider (ArcGISSat .. OSMCyclo); empty
     // for Custom.
     virtual QString builtinProviderId(MapProvider provider) const = 0;

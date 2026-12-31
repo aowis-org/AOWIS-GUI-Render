@@ -55,6 +55,7 @@ public:
     QString firstEnabledProviderId() const override;
     bool sourceZoomRange(const QString &source, int *minimum_zoom,
                          int *maximum_zoom) const override;
+    QString sourceUrl(const QString &source) const override;
     QString builtinProviderId(MapProvider provider) const override;
     void refresh();
     void saveProviders(const QVector<MapProviderEntry> &entries);
