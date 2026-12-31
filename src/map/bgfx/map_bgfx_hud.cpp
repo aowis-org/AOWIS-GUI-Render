@@ -662,7 +662,7 @@ void MapBgfxHud::menuCard(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache, 
 void MapBgfxHud::personMenu(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache, const FrameInputs &inputs,
                             const Palette &palette)
 {
-    const std::array<std::pair<PersonChoice, QString>, 4> choices{{{PersonChoice::Stand, tr("Stand here")},
+    const std::array<std::pair<PersonChoice, QString>, 5> choices{{{PersonChoice::Stand, tr("Stand here")}, {PersonChoice::Place, tr("Place")},
         {PersonChoice::Roam, tr("Move freely")}, {PersonChoice::Follow, tr("Follow me")}, {PersonChoice::Remove, tr("Remove")}}};
     const double button_height = buttonHeight(cache) + 6.0;
     const QString name = personName(this->person_menu_name);
@@ -672,7 +672,7 @@ void MapBgfxHud::personMenu(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache
         button_width = std::max(button_width, buttonWidth(cache, choice.second) + 24.0);
     const double title_height = std::ceil(title_size.height()) + ControlsSpacingPx;
     const double width = button_width + 2.0 * FramePaddingPx;
-    const double height = title_height + 2.0 * FramePaddingPx + 4.0 * button_height + 3.0 * ControlsSpacingPx;
+    const double height = title_height + 2.0 * FramePaddingPx + double(choices.size()) * button_height + double(choices.size() - 1) * ControlsSpacingPx;
     const MapBgfxHudRect panel{std::floor(0.5 * (inputs.viewport.width() - width)),
                                std::max(MarginPx, std::floor(0.5 * (inputs.viewport.height() - height))), width, height};
     drawPanel(canvas, panel, palette);
@@ -698,6 +698,8 @@ QString MapBgfxHud::walkingTitle() const
     const WalkingKeys &keys = this->walking_keys;
     if (this->vehicle_menu_open && !this->driving_active && !this->boarding_stage)
         return tr("Vehicles");
+    if (this->placing)
+        return QStringList{tr("Left click: put down"), tr("Mouse wheel: turn"), tr("%1: cancel").arg(keyName(QStringLiteral("Esc")))}.join(HintSeparator);
     QString title;
     QStringList hints;
     if (this->boarding_stage)
@@ -748,6 +750,8 @@ QString MapBgfxHud::walkingHints() const
         return this->motorcycle_active ? tr("Dismount unavailable — stop and clear space on either side")
             : this->buggy_active ? tr("Exit unavailable — stop and clear space on either side")
             : tr("Exit unavailable — stop and clear space at the front or rear");
+    if (this->placing && this->placing_failed)
+        return tr("Could not be placed here");
     QStringList hints;
     if (this->vehicle_menu_open && !this->driving_active)
     {
@@ -812,7 +816,7 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
 
     // Crosshair (MapRenderHudWidget: :/icon/crosshair.png, 60x60 keep aspect).
     const bool interaction_shown = this->walking_active && this->interaction != Interaction::None && !this->interaction_image.isNull()
-        && !walkingMenuOpen() && !this->driving_active && !this->boarding_stage;
+        && !walkingMenuOpen() && !this->driving_active && !this->boarding_stage && !this->placing;
     if (interaction_shown)
     {
         QSizeF size = QSizeF(this->interaction_image.size());
@@ -825,7 +829,7 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
                        cache->image(QStringLiteral("interaction"), this->interaction_image, size), 0xffffffffu);
     }
     else if (!this->crosshair_image.isNull() && !walkingMenuOpen()
-        && !(this->walking_active && this->chase_camera))
+        && !(this->walking_active && this->chase_camera && !this->placing))
     {
         QSizeF size = QSizeF(this->crosshair_image.size());
         size.scale(CrosshairExtentPx, CrosshairExtentPx, Qt::KeepAspectRatio);

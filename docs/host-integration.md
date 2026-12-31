@@ -330,6 +330,9 @@ facing him, a click opens his menu (`openPersonMenu()`, `closePersonMenu()`, `Ac
   passenger seat (`mapGlobePassengerSeat()`); the others, and all of them with the motorbike, run along, stay
   behind and are back after getting off.
 - *Remove*.
+- *Place*: he goes to where the crosshair meets the ground (`placingPerson()`); the host passes the mouse wheel to
+  `turnPlacedPerson()` and a click or Esc to `finishPlacingPerson()`. Put down, he stands there; otherwise he is
+  back where he was.
 
 Vehicles and people stay when the walk ends, until the view is closed or "Remove all" in the menu
 (`Action::RemovePlaced` → `removeAllPlaced()`). Seen from above people stand still, up to 1500 m away, and

@@ -128,8 +128,8 @@ public:
     static constexpr double FollowNearestScale = 0.50 / FollowDistanceM;
     static constexpr double FollowFarthestScale = 60.0 / FollowDistanceM;
     static constexpr double ChaseFarthestScale = 12.0;
-    // Coming close it moves over to the player's right, up to this far, and
-    // is there as near as it can be without being in the figure.
+    // Coming close it moves over to the player's right by itself, up to this far,
+    // and is there as near as it can be without being in the figure.
     static constexpr double FollowAsideM = 0.42;
     static constexpr double FollowAsideFromM = 1.9;
     static constexpr double FollowAsideAtM = 0.7;
@@ -146,12 +146,9 @@ public:
     double followRequestedDistanceM() const { return FollowDistanceM * this->follow_scale; }
     double followDistanceM() const;
     GeoWgs84Ellipsoid::EcefPositionD followPivot() const;
-    // The same with this share of the way to the right.
-    GeoWgs84Ellipsoid::EcefPositionD followPivot(double aside_share) const;
-    // How much of that way is free. Back at once, out again smoothly if there
-    // are seconds. True if it changed.
-    bool setFollowAsideShare(double share, double seconds = 1.0e3);
-    // Direction from the camera to the pivot, a unit vector in ECEF.
+    // Direction from the camera to the pivot, a unit vector in ECEF. The camera
+    // looks past the pivot if it stands to its right or left; whatever the
+    // distance, it stays on this line.
     QVector3D followDirection() const;
     // In at once, out again smoothly. Never at a distance in `people`; the
     // player's own body reaches up to own_m. Then the camera may be somewhat
@@ -160,9 +157,10 @@ public:
     bool resolveFollowDistance(double permitted_m, double seconds,
                                const std::vector<MapGlobeCameraClearance::Range> &people = {}, double own_m = 0.0);
     void raiseFollowPivot(double steps);
-    // Moves the camera to the right (or left) of where it is by itself.
-    void shiftFollowPivot(double steps);
-    static constexpr double FollowShiftMostM = 1.5;
+    // Moves the camera to the right or left. From then on it stays at this angle
+    // from the line behind the player, near and far, until it is reset.
+    void shiftFollowCamera(double steps);
+    static constexpr double FollowSideMost = 1.0; // metres aside per metre behind
     // Held by the driver; has no effect on foot.
     void setHandbrake(bool pulled) { this->handbrake_pulled = pulled; }
     bool handbrake() const { return this->handbrake_pulled && this->driving_vehicle; }
@@ -216,14 +214,18 @@ private:
     bool outside_view = false;
     double follow_scale = 1.0;
     double follow_scale_wanted = 1.0;
-    double follow_aside_share = 1.0;
     double eyes_share = 0.0;
     double follow_distance_m = -1.0; // negative: no obstacle query yet
     double follow_beyond_m = 0.0;
     double follow_pivot_offset_m = 0.0;
     double follow_pivot_offset_wanted_m = 0.0;
-    double follow_shift_m = 0.0;
-    double follow_shift_wanted_m = 0.0;
+    // Metres aside per metre behind: by itself, and what the player added.
+    double followSideByItself() const;
+    double followSide() const { return this->follow_side_chosen ? this->follow_side : followSideByItself() + this->follow_side; }
+    bool follow_side_chosen = false;
+    double follow_side = 0.0;
+    double follow_side_wanted = 0.0;
+    bool follow_unhindered = false;
     bool handbrake_pulled = false;
     bool crouch_held = false;
     double crouch_share = 0.0;

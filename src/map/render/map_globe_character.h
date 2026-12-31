@@ -40,6 +40,8 @@ public:
     double crouchShare() const { return this->crouch_share; }
     void setPosture(const MapGlobePosture &now) { this->current_posture = now; }
     const MapGlobePosture &posture() const { return this->current_posture; }
+    // Held by somebody else: looks there at once.
+    void hold(double heading_deg);
     // Turns on the spot while standing, once it is worth it.
     void face(double heading_deg, double seconds);
     // Position in the step, 0 to 1; the right heel lands at 0.

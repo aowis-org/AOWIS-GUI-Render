@@ -299,7 +299,7 @@ public:
     void setPeople(const QVector<Person> &people) { this->people = people; }
     // Offers to remove everything.
     void setAnythingPlaced(bool placed) { this->anything_placed = placed; }
-    enum class PersonChoice { Stand, Roam, Follow, Remove };
+    enum class PersonChoice { Stand, Roam, Follow, Remove, Place };
     // The menu of a click on somebody; `now` is what he does already.
     void setPersonMenu(bool open, const QString &name = {}, PersonChoice now = PersonChoice::Stand);
     // Either of them: the pointer belongs to the menu.
@@ -385,6 +385,12 @@ public:
     // On foot, something is near that a click acts on: this picture instead of the
     // crosshair.
     void setInteractionImage(const QImage &image) { this->interaction_image = image; }
+    // Somebody is being put where the crosshair points.
+    void setPlacing(bool placing, bool failed = false)
+    {
+        this->placing = placing;
+        this->placing_failed = failed;
+    }
     enum class Interaction { None, Vehicle, Person };
     void setInteraction(Interaction what) { this->interaction = what; }
     // Keyboard pan keys held: the view's direction (x right, y down; each
@@ -731,6 +737,8 @@ private:
     Interaction interaction = Interaction::None;
     QVector<Person> people;
     bool anything_placed = false;
+    bool placing = false;
+    bool placing_failed = false;
     bool person_menu_open = false;
     QString person_menu_name;
     PersonChoice person_menu_now = PersonChoice::Stand;

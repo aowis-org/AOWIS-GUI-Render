@@ -1822,8 +1822,13 @@ void testWalkingHud()
     hud.build(&canvas, &cache, frameInputs(false), palette);
     req(cache.containsText(QStringLiteral("Stand here"), bold_font) || cache.containsText(QStringLiteral("Stand here"), font),
         "what a person can be told");
-    req(hud.walkingMenuOpen() && clickable(MapBgfxHud::Action::ChoosePerson) == std::set<int>({0, 1, 2, 3}), "four choices");
+    req(hud.walkingMenuOpen() && clickable(MapBgfxHud::Action::ChoosePerson) == std::set<int>({0, 1, 2, 3, 4}), "five choices");
     hud.setPersonMenu(false);
+    hud.setPlacing(true);
+    hud.build(&canvas, &cache, frameInputs(false), palette);
+    req(cache.containsText(QStringLiteral("Left click: put down \u00b7 Mouse wheel: turn \u00b7 Esc: cancel"), bold_font), "how to place somebody");
+    req(!mouseShown(0.5), "aims with the crosshair");
+    hud.setPlacing(false);
     hud.setInteraction(MapBgfxHud::Interaction::None);
     hud.setWalkingActive(false);
     hud.build(&canvas, &cache, frameInputs(false), palette);

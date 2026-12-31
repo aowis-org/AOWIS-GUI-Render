@@ -280,7 +280,10 @@ MapBgfxMapView::MapBgfxMapView(MapModel *model, MapBgfxMapViewHost *view_host,
         // A walk may end and restart before the next presented frame.
         const std::optional<MapGlobeEyePose> &pose = this->map_model->globeEyePose();
         if (!pose || !pose->ground_walk || this->map_model->viewMode() != MapViewMode::Globe)
+        {
+            finishPlacingPerson(false);
             this->terrain_physics.reset();
+        }
         const bool prime_terrain = this->globe_terrain_prime_pending
             && this->terrain_repository != nullptr && this->globe_ready
             && this->map_model->viewMode() == MapViewMode::Globe;
@@ -967,6 +970,10 @@ MapGlobeWalkingStep MapBgfxMapView::advanceWalkingPhysics(
                 right = forward = 0.0;
                 break;
             }
+    this->player_feet = walking.feetPosition();
+    if (walking.drivingVehicle() || walking.boardingVehicle())
+        finishPlacingPerson(false);
+    advancePlacing(seconds);
     const MapGlobeWalkingStep step = this->terrain_physics.advanceWalking(this->globe_surface->preparation(),
         walking, right, forward, seconds, running);
     this->hud.setChaseCamera(walking.chaseCamera() || walking.followCamera());
@@ -1153,6 +1160,19 @@ void MapBgfxMapView::advanceCompanionFigure(CompanionFigure &own, const MapGlobe
         figure.feet = companion.feet;
         figure.cloth.restart();
         figure.cloth_seconds = figure.up_mps = 0.0;
+    }
+    else if (companion.carried)
+    {
+        // Moved, but not on his own feet.
+        own.crouch = 0.0;
+        own.posture.advance(MapGlobeStance::Upright, seconds);
+        figure.feet = companion.feet;
+        if (this->placing && this->placing->id == companion.id)
+            figure.animator.hold(this->placing->heading);
+        figure.animator.advance(seconds, 0.0, 0.0, false);
+        figure.up_mps = 0.0;
+        figure.airborne = false;
+        figure.cloth_seconds += std::max(0.0, seconds);
     }
     else if (seconds > 0.0)
     {
@@ -1400,8 +1420,96 @@ void MapBgfxMapView::choosePerson(MapBgfxHud::PersonChoice choice)
         case MapBgfxHud::PersonChoice::Roam: this->terrain_physics.setCompanionBehaviour(id, Behaviour::Roam); break;
         case MapBgfxHud::PersonChoice::Follow: this->terrain_physics.setCompanionBehaviour(id, Behaviour::Follow); break;
         case MapBgfxHud::PersonChoice::Remove: this->terrain_physics.dismissCompanion(id); break;
+        case MapBgfxHud::PersonChoice::Place:
+            finishPlacingPerson(false);
+            for (const MapGlobeTerrainPhysics::Companion &one : this->terrain_physics.companions())
+                for (const std::unique_ptr<CompanionFigure> &own : this->companion_figures)
+                    if (one.id == id && own->id == id && this->terrain_physics.carryCompanion(id, one.feet))
+                    {
+                        const double heading = own->figure.animator.headingDeg();
+                        this->placing = Placing{id, one.feet, one.feet, heading, heading, heading};
+                        this->hud.setPlacing(true);
+                    }
+            break;
     }
     requestRedraw();
+}
+
+void MapBgfxMapView::turnPlacedPerson(double steps)
+{
+    constexpr double StepDeg = 15.0;
+    if (this->placing && std::isfinite(steps))
+        this->placing->heading_wanted += StepDeg * steps;
+}
+
+void MapBgfxMapView::advancePlacing(double seconds)
+{
+    if (!this->placing || !(seconds > 0.0))
+        return;
+    constexpr double FarthestM = 150.0;
+    Placing &now = *this->placing;
+    const QSizeF size = logicalSize();
+    GeoWgs84Ellipsoid::EcefPositionD hit;
+    const GeoWgs84Ellipsoid::EcefPositionD &eye = this->map_model->globeEyePose()->eye;
+    if (globeSurfacePointAtScreen(QPointF(0.5 * size.width(), 0.5 * size.height()), &hit)
+        && std::hypot(hit.x - eye.x, hit.y - eye.y, hit.z - eye.z) < FarthestM)
+    {
+        // Close behind the crosshair, calmer than the hand that moves it.
+        const double part = 1.0 - std::exp(-22.0 * seconds);
+        now.feet = {now.feet.x + part * (hit.x - now.feet.x), now.feet.y + part * (hit.y - now.feet.y), now.feet.z + part * (hit.z - now.feet.z)};
+    }
+    now.heading += (now.heading_wanted - now.heading) * (1.0 - std::exp(-9.0 * seconds));
+    if (!this->terrain_physics.carryCompanion(now.id, now.feet))
+    {
+        this->placing.reset();
+        this->hud.setPlacing(false);
+    }
+    requestRedraw();
+}
+
+bool MapBgfxMapView::finishPlacingPerson(bool confirmed)
+{
+    if (!this->placing)
+        return true;
+    const Placing now = *this->placing;
+    if (confirmed)
+    {
+        constexpr double RoomM = 0.75;
+        std::vector<GeoWgs84Ellipsoid::EcefPositionD> taken;
+        for (const MapGlobeTerrainPhysics::Companion &one : this->terrain_physics.companions())
+            if (one.id != now.id && one.place == MapGlobeTerrainPhysics::Companion::Place::OnFoot)
+                taken.push_back(one.feet);
+        taken.push_back(this->player_feet);
+        if (std::any_of(taken.begin(), taken.end(), [&now](const GeoWgs84Ellipsoid::EcefPositionD &other)
+            { return std::hypot(other.x - now.feet.x, other.y - now.feet.y, other.z - now.feet.z) < RoomM; }))
+        {
+            this->hud.setPlacing(true, true);
+            requestRedraw();
+            QTimer::singleShot(2500, this, [this]()
+            {
+                this->hud.setPlacing(this->placing.has_value());
+                requestRedraw();
+            });
+            return false;
+        }
+    }
+    else
+        this->terrain_physics.carryCompanion(now.id, now.from);
+    this->terrain_physics.releaseCompanion(now.id, confirmed);
+    for (const std::unique_ptr<CompanionFigure> &own : this->companion_figures)
+        if (own->id == now.id)
+        {
+            own->figure.animator.hold(confirmed ? now.heading_wanted : now.heading_from);
+            if (!confirmed)
+            {
+                own->figure.feet = now.from;
+                own->figure.cloth.restart();
+            }
+        }
+    this->placing.reset();
+    this->hud.setPlacing(false);
+    requestRedraw();
+    return true;
 }
 
 bool MapBgfxMapView::loadPlayerFigure()
@@ -4371,6 +4479,7 @@ void MapBgfxMapView::renderFrameAt(double elapsed_seconds)
     const std::optional<MapGlobeEyePose> &walking_pose = this->map_model->globeEyePose();
     if (!globe_shown || panoramaShown() || !walking_pose || !walking_pose->ground_walk)
     {
+        finishPlacingPerson(false);
         this->terrain_physics.reset();
         for (MapGlobeVehiclePlacement &vehicle : this->vehicles)
             vehicle.resetEntrances();
@@ -5802,7 +5911,7 @@ void MapBgfxMapView::updateInteraction(const MapGlobeWalking &walking)
     };
     const bool now = !this->vehicles.isEmpty() && near();
     // Somebody who is looked at comes before the vehicle he stands at.
-    const int person = this->terrain_physics.companionInReach(walking);
+    const int person = this->placing ? 0 : this->terrain_physics.companionInReach(walking);
     if (now == this->vehicle_in_reach && person == this->person_in_reach)
         return;
     this->vehicle_in_reach = now;
@@ -5938,6 +6047,7 @@ bool MapBgfxMapView::toggleSherpEntrancePreview(const MapGlobeWalking &walking)
 
 void MapBgfxMapView::removeAllPlaced()
 {
+    finishPlacingPerson(false);
     clearVehicles();
     this->terrain_physics.dismissCompanions();
     this->hud.setAnythingPlaced(false);

@@ -221,7 +221,7 @@ std::vector<MapGlobeCameraClearance::Range> peopleInTheWay(const MapGlobePhysics
     std::vector<MapGlobeCameraClearance::Range> result;
     for (const MapGlobeTerrainPhysics::Companion &one : companions)
     {
-        if (one.place != MapGlobeTerrainPhysics::Companion::Place::OnFoot)
+        if (one.place != MapGlobeTerrainPhysics::Companion::Place::OnFoot || one.carried)
             continue;
         const aowis::physics::Vector feet = frame.toLocal({one.feet.x, one.feet.y, one.feet.z});
         if (const std::optional<MapGlobeCameraClearance::Range> range = MapGlobeCameraClearance::range(
@@ -742,6 +742,27 @@ bool MapGlobeTerrainPhysics::setCompanionBehaviour(int id, Companion::Behaviour 
     return false;
 }
 
+bool MapGlobeTerrainPhysics::carryCompanion(int id, const GeoWgs84Ellipsoid::EcefPositionD &feet)
+{
+    for (Companion &own : this->player_companions)
+        if (own.id == id && own.place == Companion::Place::OnFoot && std::isfinite(feet.x) && std::isfinite(feet.y) && std::isfinite(feet.z))
+        {
+            own.carried = true;
+            own.feet = feet;
+            return true;
+        }
+    return false;
+}
+
+void MapGlobeTerrainPhysics::releaseCompanion(int id, bool stays)
+{
+    for (Companion &own : this->player_companions)
+        if (own.id == id)
+            own.carried = false;
+    if (stays)
+        setCompanionBehaviour(id, Companion::Behaviour::Stand);
+}
+
 bool MapGlobeTerrainPhysics::dismissCompanion(int id)
 {
     for (std::size_t i = 0; i < this->player_companions.size(); ++i)
@@ -923,6 +944,14 @@ void MapGlobeTerrainPhysics::steerCompanion(std::size_t index, const MapGlobeSur
     using aowis::physics::Vector;
     Companion &own = this->player_companions[index];
     CompanionMind &own_mind = this->companion_minds[index];
+    if (own.carried)
+    {
+        removeCompanionBody(own.id);
+        own.looks_at.reset();
+        own.airborne = own.crouched = false;
+        own.stance = MapGlobeStance::Upright;
+        return;
+    }
     if (own.behaviour != Companion::Behaviour::Follow)
     {
         steerResident(index, surface, walking, seconds);
@@ -1283,10 +1312,6 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advancePlayer(
         // Keep terrain and vehicles out of the line from the player's back
         // to the camera; the player's own capsule is not part of the query.
         constexpr double radius = 0.18;
-        const GeoWgs84Ellipsoid::EcefPositionD middle = walking.followPivot(0.0), beside = walking.followPivot(1.0);
-        const Vector from = this->impl->frame.toLocal({middle.x, middle.y, middle.z}), to = this->impl->frame.toLocal({beside.x, beside.y, beside.z});
-        moved = walking.setFollowAsideShare(std::hypot(to.x - from.x, to.y - from.y, to.z - from.z) > 0.01
-            ? this->impl->world.cameraCastFraction(from, to, radius) : 1.0, seconds) || moved;
         const GeoWgs84Ellipsoid::EcefPositionD pivot = walking.followPivot();
         const QVector3D direction = walking.followDirection();
         // It may have to stand back behind somebody.

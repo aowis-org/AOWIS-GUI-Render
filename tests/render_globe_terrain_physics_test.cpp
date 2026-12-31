@@ -724,6 +724,17 @@ int main()
     std::printf("left to himself: up to %.1f m from where he was left\n",farthest);
     CHECK(farthest>2.0 && farthest<MapGlobeStroller::RadiusM+2.0);
     CHECK(between(stood,physics.companions()[0].feet)<.6); // others may brush against him
+    {
+        // Carried he is where he is held, and nobody bumps into him. Then he stands there.
+        const GeoWgs84Ellipsoid::EcefPositionD was = physics.companions()[1].feet, there = beside(6.0*std::sin(ahead+1.57),6.0*std::cos(ahead+1.57));
+        CHECK(physics.carryCompanion(walker,there) && walk(60,0,false) && between(there,physics.companions()[1].feet)<1e-6);
+        physics.releaseCompanion(walker,true);
+        CHECK(walk(120,0,false) && between(there,physics.companions()[1].feet)<.15 && physics.companions()[1].behaviour==Behaviour::Stand
+            && between(there,physics.companions()[1].home)<1e-6);
+        CHECK(physics.carryCompanion(walker,was));
+        physics.releaseCompanion(walker,false);
+        CHECK(!physics.companions()[1].carried && !physics.carryCompanion(999,was) && physics.setCompanionBehaviour(walker,Behaviour::Roam) && walk(5,0,false));
+    }
     // He stops for who talks to him, and goes on afterwards.
     physics.attendCompanion(walker);
     CHECK(walk(30,0,false) && physics.companions()[1].looks_at);

@@ -217,6 +217,15 @@ void MapGlobeCharacterAnimator::face(double heading, double seconds)
         turn(heading, 115.0, 320.0, seconds);
 }
 
+void MapGlobeCharacterAnimator::hold(double heading)
+{
+    if (!std::isfinite(heading))
+        return;
+    this->heading_deg = std::remainder(heading, 360.0);
+    this->turn_dps = this->east_mps = this->north_mps = 0.0;
+    this->facing = false;
+}
+
 void MapGlobeCharacterAnimator::turn(double wanted_deg, double most_dps, double dps2, double seconds)
 {
     double off = std::remainder(wanted_deg - this->heading_deg, 360.0);

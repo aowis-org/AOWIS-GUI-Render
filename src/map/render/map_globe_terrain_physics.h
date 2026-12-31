@@ -117,6 +117,7 @@ public:
         int arrivals = 0;
         QString model; // the host's name for his figure
         Behaviour behaviour = Behaviour::Follow;
+        bool carried = false; // see carryCompanion()
         GeoWgs84Ellipsoid::EcefPositionD home; // where he was told to stay
         // What he turns to while standing; the player if he follows.
         std::optional<GeoWgs84Ellipsoid::EcefPositionD> looks_at;
@@ -128,6 +129,10 @@ public:
     // One more who stands here. His id, 0 if there are enough or without physics.
     int addCompanion(const QString &model, const GeoWgs84Ellipsoid::EcefPositionD &feet);
     bool setCompanionBehaviour(int id, Companion::Behaviour behaviour);
+    // Holds him at a place, without a body, until he is released: there to
+    // stand, or to do what he did before.
+    bool carryCompanion(int id, const GeoWgs84Ellipsoid::EcefPositionD &feet);
+    void releaseCompanion(int id, bool stays);
     bool dismissCompanion(int id);
     // Whom the player stands close to and looks at, 0 for nobody.
     int companionInReach(const MapGlobeWalking &walking) const;

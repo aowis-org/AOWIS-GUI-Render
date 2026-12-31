@@ -3,6 +3,7 @@
 #include "map/render/map_globe_vehicle_spawn.h"
 
 #include <functional>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <numbers>
@@ -279,15 +280,12 @@ int main()
     followed.advanceCamera(10.0);
     check(near(followed.followDistanceM(), 0.5, 1e-9), "nearest zoom");
     {
-        // Close it is to the right of the player, not in the figure.
+        // Close it is to the right of the player.
         const MapGlobeEyePose close = followed.eyePose();
-        const GeoWgs84Ellipsoid::EcefPositionD middle = followed.followPivot(0.0);
+        const GeoWgs84Ellipsoid::EcefPositionD middle = followed.followPivot();
         const QVector3D away(float(close.eye.x - middle.x), float(close.eye.y - middle.y), float(close.eye.z - middle.z));
         const double aside = double(QVector3D::dotProduct(away, close.orientation.rotatedVector(QVector3D(1, 0, 0))));
-        check(near(aside, MapGlobeWalking::FollowAsideM, 1e-3) && away.length() > 0.6f && away.length() < 0.7f, "beside the player");
-        followed.setFollowAsideShare(0.0);
-        check(near(separation(followed.followPivot(), middle), 0.0, 1e-9), "not into a wall beside him");
-        followed.setFollowAsideShare(1.0);
+        check(aside > 0.30 && near(away.length(), 0.5, 1e-3), "beside the player");
     }
     check(followed.playerFigureVisible(), "still seen from there");
     followed.zoomChaseCamera(-100.0);
@@ -370,21 +368,39 @@ int main()
         turned.resetChaseCamera();
     turned.advanceCamera(10.0);
         check(near(separation(turned.followPivot(), first), 0.0, 1e-9), "pivot reset");
-        // Sideways by the wheel, on top of what it does by itself.
-        turned.shiftFollowPivot(-6.0);
-        turned.advanceCamera(10.0);
-        const QVector3D right = turned.eyePose().orientation.rotatedVector(QVector3D(1, 0, 0));
-        const GeoWgs84Ellipsoid::EcefPositionD left = turned.followPivot();
-        check(near(double(QVector3D::dotProduct(QVector3D(float(left.x - first.x), float(left.y - first.y), float(left.z - first.z)), right)), -0.3, 1e-4),
-              "to the left");
-        turned.shiftFollowPivot(1000.0);
-        turned.advanceCamera(10.0);
-        check(near(separation(turned.followPivot(), first), MapGlobeWalking::FollowShiftMostM, 1e-6), "not any farther");
-        check(turned.setFollowAsideShare(0.2, 0.016) && near(separation(turned.followPivot(), first), 0.3, 1e-6), "a wall stops it at once");
-        check(turned.setFollowAsideShare(1.0, 0.016) && separation(turned.followPivot(), first) < 0.6, "and lets it out slowly");
-        turned.setFollowAsideShare(1.0);
+        // Sideways by the wheel. Then the distance only moves it on one straight
+        // line, in and out again the same way.
+        const std::function<std::array<double, 2>()> seat = [&turned]()
+        {
+            const MapGlobeEyePose pose = turned.eyePose();
+            const GeoWgs84Ellipsoid::EcefPositionD pivot = turned.followPivot();
+            const QVector3D away(float(pose.eye.x - pivot.x), float(pose.eye.y - pivot.y), float(pose.eye.z - pivot.z));
+            return std::array<double, 2>{double(QVector3D::dotProduct(away, pose.orientation.rotatedVector(QVector3D(1, 0, 0)))), double(away.length())};
+        };
+        for (const double steps : {-15.0, 40.0})
+        {
+            turned.shiftFollowCamera(steps);
+            turned.advanceCamera(10.0);
+            turned.resolveFollowDistance(100.0, 10.0);
+            const double angle = seat()[0] / seat()[1];
+            check(steps < 0.0 ? angle < -0.2 : angle > 0.2, "to the side asked for");
+            double least = 100.0, most = 0.0, off = 0.0;
+            for (int i = 0; i < 600; ++i)
+            {
+                if (i % 20 == 0)
+                    turned.zoomChaseCamera(i < 300 ? 1.0 : -1.0);
+                turned.advanceCamera(1.0 / 60.0);
+                turned.resolveFollowDistance(100.0, 1.0 / 60.0);
+                off = std::max(off, std::abs(seat()[0] / seat()[1] - angle));
+                least = std::min(least, seat()[1]);
+                most = std::max(most, seat()[1]);
+            }
+            check(least < 1.0 && most > 3.0 && off < 1e-3, "zooms along one line");
+        }
         turned.resetChaseCamera();
         turned.advanceCamera(10.0);
+        turned.resolveFollowDistance(100.0, 10.0);
+        check(near(seat()[0], 0.0, 1e-4), "straight behind again");
         // One click of the wheel is no jump, neither on foot nor in a vehicle.
         double jump = 0.0, last = turned.followRequestedDistanceM();
         turned.zoomChaseCamera(-1.0);

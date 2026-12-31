@@ -269,6 +269,12 @@ public:
     void closePersonMenu();
     // MapBgfxHud::Action::ChoosePerson, of the open menu.
     void choosePerson(MapBgfxHud::PersonChoice choice);
+    // PersonChoice::Place: he stands where the crosshair points at the ground,
+    // until the host finishes it. Not confirmed, he is back where he was.
+    bool placingPerson() const { return this->placing.has_value(); }
+    void turnPlacedPerson(double steps);
+    // False if he cannot stand there; then it goes on.
+    bool finishPlacingPerson(bool confirmed);
     // MapBgfxHud::Action::RemovePlaced: all vehicles and people.
     void removeAllPlaced();
     // A figure of the host's (a GLB as in docs/host-integration.md) for the
@@ -709,6 +715,18 @@ private:
     bool vehicle_in_reach = false;
     int person_in_reach = 0; // MapGlobeTerrainPhysics::Companion::id
     int person_menu_id = 0;
+    struct Placing
+    {
+        int id = 0;
+        GeoWgs84Ellipsoid::EcefPositionD from;
+        GeoWgs84Ellipsoid::EcefPositionD feet;
+        double heading_from = 0.0;
+        double heading = 0.0;
+        double heading_wanted = 0.0;
+    };
+    std::optional<Placing> placing;
+    GeoWgs84Ellipsoid::EcefPositionD player_feet;
+    void advancePlacing(double seconds);
     void updateInteraction(const MapGlobeWalking &walking);
     void showInteractionFailed();
     std::function<WalkingKey(const QKeyEvent &)> walking_key_resolver;

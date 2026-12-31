@@ -82,18 +82,25 @@ void MapGlobeWalking::raiseFollowPivot(double steps)
             FollowPivotLowestM - FollowPivotHeightM, FollowPivotHighestM - FollowPivotHeightM);
 }
 
-void MapGlobeWalking::shiftFollowPivot(double steps)
+void MapGlobeWalking::shiftFollowCamera(double steps)
 {
-    if (followCamera() && std::isfinite(steps))
-        this->follow_shift_wanted_m = std::clamp(this->follow_shift_wanted_m + 0.05 * steps, -FollowShiftMostM, FollowShiftMostM);
+    if (!followCamera() || !std::isfinite(steps))
+        return;
+    if (!this->follow_side_chosen)
+    {
+        this->follow_side = this->follow_side_wanted = followSide();
+        this->follow_side_chosen = true;
+    }
+    // About 5 cm to 10 cm at usual distances.
+    const double step = std::clamp(0.06 / followRequestedDistanceM(), 0.02, 0.06);
+    this->follow_side_wanted = std::clamp(this->follow_side_wanted + step * steps, -FollowSideMost, FollowSideMost);
 }
 
-bool MapGlobeWalking::setFollowAsideShare(double share, double seconds)
+double MapGlobeWalking::followSideByItself() const
 {
-    const double free = std::clamp(share, 0.0, 1.0), before = this->follow_aside_share;
-    this->follow_aside_share = free <= before || free - before < 0.002 ? free
-        : before + (free - before) * (1.0 - std::exp(-7.0 * std::max(0.0, seconds)));
-    return this->follow_aside_share != before;
+    const double distance = followRequestedDistanceM();
+    const double close = std::clamp((FollowAsideFromM - distance) / (FollowAsideFromM - FollowAsideAtM), 0.0, 1.0);
+    return FollowAsideM * close * close * (3.0 - 2.0 * close) / distance;
 }
 
 bool MapGlobeWalking::advanceCamera(double seconds)
@@ -123,7 +130,7 @@ bool MapGlobeWalking::advanceCamera(double seconds)
     if (!this->chase_reset_active)
         zoom(this->chase_distance_scale, this->chase_distance_wanted);
     glide(this->follow_pivot_offset_m, this->follow_pivot_offset_wanted_m, 0.0005);
-    glide(this->follow_shift_m, this->follow_shift_wanted_m, 0.0005);
+    glide(this->follow_side, this->follow_side_wanted, 0.0002);
     return changed;
 }
 
@@ -240,7 +247,10 @@ void MapGlobeWalking::resetChaseCamera()
     {
         this->follow_scale_wanted = 1.0;
         this->follow_pivot_offset_wanted_m = 0.0;
-        this->follow_shift_wanted_m = 0.0;
+        // From where it is back to where it goes by itself.
+        this->follow_side = followSide() - followSideByItself();
+        this->follow_side_wanted = 0.0;
+        this->follow_side_chosen = false;
     }
     if (this->driving_vehicle && !this->cockpit_camera)
     {
@@ -369,28 +379,12 @@ double MapGlobeWalking::followDistanceM() const
 
 GeoWgs84Ellipsoid::EcefPositionD MapGlobeWalking::followPivot() const
 {
-    return followPivot(this->follow_aside_share);
-}
-
-GeoWgs84Ellipsoid::EcefPositionD MapGlobeWalking::followPivot(double aside_share) const
-{
-    GeoWgs84Ellipsoid::EcefPositionD pivot = GeoWgs84Ellipsoid::geodeticToEcefD(this->longitude_deg, this->latitude_deg,
-                                            this->ground_height_m + pivotHeightM());
-    const double close = std::clamp((FollowAsideFromM - followRequestedDistanceM()) / (FollowAsideFromM - FollowAsideAtM), 0.0, 1.0);
-    const double aside = aside_share * (FollowAsideM * close * close * (3.0 - 2.0 * close) + this->follow_shift_m);
-    if (aside != 0.0)
-    {
-        const QVector3D right = lookPose(this->elevation_deg - FollowTiltDeg).orientation.rotatedVector(QVector3D(1, 0, 0));
-        pivot.x += aside * double(right.x());
-        pivot.y += aside * double(right.y());
-        pivot.z += aside * double(right.z());
-    }
-    return pivot;
+    return GeoWgs84Ellipsoid::geodeticToEcefD(this->longitude_deg, this->latitude_deg, this->ground_height_m + pivotHeightM());
 }
 
 QVector3D MapGlobeWalking::followDirection() const
 {
-    return lookPose(this->elevation_deg - FollowTiltDeg).orientation.rotatedVector(QVector3D(0, 0, -1));
+    return lookPose(this->elevation_deg - FollowTiltDeg).orientation.rotatedVector(QVector3D(-float(followSide()), 0, -1)).normalized();
 }
 
 bool MapGlobeWalking::resolveFollowDistance(double permitted_m, double seconds,
@@ -435,7 +429,7 @@ bool MapGlobeWalking::resolveFollowDistance(double permitted_m, double seconds,
                 target = range.from;
     }
 
-    if (stored < 0.0 || target <= previous)
+    if (stored < 0.0 || target <= previous || (this->follow_unhindered && target >= requested - 1.0e-9))
         this->follow_distance_m = target;
     else
     {
@@ -451,6 +445,7 @@ bool MapGlobeWalking::resolveFollowDistance(double permitted_m, double seconds,
         this->follow_distance_m = distance;
     }
     this->follow_beyond_m = std::max(0.0, this->follow_distance_m - requested);
+    this->follow_unhindered = std::abs(this->follow_distance_m - requested) < 1.0e-6;
     return stored < 0.0 || std::abs(this->follow_distance_m - stored) > 1e-6;
 }
 
