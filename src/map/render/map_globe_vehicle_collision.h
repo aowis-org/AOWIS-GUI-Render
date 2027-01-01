@@ -25,6 +25,7 @@ struct MapGlobeVehiclePlacement
     MapGlobeEntranceMotion entrance{};
     MapGlobeEntranceMotion rear_entrance{MapGlobeEntranceSide::Rear};
     MapGlobeVehicleKind kind = MapGlobeVehicleKind::Sherp;
+    bool fallen = false; // a motorbike that lies on the ground
     MapGlobeEntranceMotion &entranceMotion(bool rear)
     {
         return rear ? this->rear_entrance : this->entrance;

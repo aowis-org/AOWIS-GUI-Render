@@ -364,6 +364,14 @@ everything is put on the terrain as it is drawn there. While walking those who d
 45 m from the player and drawn up to 400 m. People are solid to each other and to the player; whoever stands is
 not pushed aside. Without physics there are no other people.
 
+Whoever falls off the motorbike, or is hit on foot by a vehicle at 4 m/s or more, is a ragdoll until he lies
+still (`World::addRagdoll()`, `MapGlobeTerrainPhysics::fallen()`): sixteen parts with the limits of real joints,
+made from the pose in which he was drawn last (`MapGlobeCharacterRagdoll`). The player stays down until a movement
+key is pressed anew, or may get up after 6 s if he keeps sliding; the others get up by themselves. He rolls onto his
+belly where there is room to stand and gets up over hands and knees. Meanwhile `MapGlobeWalking::falling()` holds
+and the camera follows his hips from outside in the direction it had, also if the player otherwise looks through
+his own eyes. Hosts have nothing to do for this.
+
 `MapGlobeCharacterFace` moves the face on top of any pose: blinks, glances, a look at the
 camera when it is in front of the figure and near, with the head turning along, small changes of expression,
 breath when running. It turns joints below `head` which are not turned at rest: `eye`,
@@ -542,6 +550,14 @@ rear wheel only. A stopped bike can be mounted with a click
 from either side. Dismount reserves a clear standing position on either side;
 there is no SHERP door animation. Both chassis and tire proxy shapes block
 the walking capsule.
+
+It falls over when it is hit hard (a sudden change of speed of about 4 m/s, more
+for a landing), leans beyond 56 degrees, or is pushed over its stand while
+parked (28 degrees). Then the balancing and the engine are off and it tumbles
+as a solid of frame, wheels, handlebar and luggage (`World::crashVehicle()`).
+A click beside a lying bike puts it back on its wheels
+(`World::raiseVehicle()`), the next one mounts it. `MapGlobeVehiclePlacement::fallen`
+keeps the state while it is not simulated.
 
 C selects the existing terrain-aware chase camera or a model-specific rider
 eye. In chase view the player's figure rides the bike (see "The player's figure"). Wheel spin, front steering/fork travel

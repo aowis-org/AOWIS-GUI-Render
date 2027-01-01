@@ -37,10 +37,12 @@ endif()
 add_library(aowis-render-physics STATIC
     "${CMAKE_CURRENT_SOURCE_DIR}/src/physics/physics_world.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/physics/cloth.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/physics/ragdoll_filter.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/physics/skid_steer_controller.cpp")
 # Jolt is built without RTTI. Classes derived from its polymorphic classes must
 # match, or the linker misses the type information of their base classes.
 set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/src/physics/skid_steer_controller.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/physics/ragdoll_filter.cpp"
     PROPERTIES COMPILE_OPTIONS "$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-fno-rtti>")
 target_include_directories(aowis-render-physics PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_compile_features(aowis-render-physics PUBLIC cxx_std_20)

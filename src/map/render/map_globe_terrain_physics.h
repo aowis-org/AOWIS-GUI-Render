@@ -2,12 +2,15 @@
 #define MAP_GLOBE_TERRAIN_PHYSICS_H
 
 #include "map/render/map_globe_walking.h"
+#include "map/render/map_globe_character_ragdoll.h"
 #include "map/render/map_globe_companion.h"
 #include "map/render/map_globe_stroller.h"
 #include "map/render/map_globe_chase_diagnostics.h"
 #include "map/render/map_globe_vehicle_boarding.h"
 
 #include <cstddef>
+#include <functional>
+#include <map>
 #include <memory>
 #include <variant>
 
@@ -141,6 +144,28 @@ public:
     // stand, or to do what he did before.
     bool carryCompanion(int id, const GeoWgs84Ellipsoid::EcefPositionD &feet);
     void releaseCompanion(int id, bool stays);
+    // Somebody who was thrown off the motorbike or hit by a vehicle. He falls
+    // about, lies there, and gets up: the player when a movement key is pressed
+    // after he has come to rest, the others by themselves.
+    struct Fallen
+    {
+        std::vector<aowis::physics::BodyState> parts; // MapGlobeCharacterRagdoll::Part, ECEF
+        GeoWgs84Ellipsoid::EcefPositionD feet;        // on the ground below him
+        double heading_deg = 0.0;                     // his way up begins lying flat, this way
+        QVector3D ground_normal;
+        double rising = -1.0; // 0 to 1 from where he lies to flat on his belly, negative before
+        bool may_rise = false;
+    };
+    static constexpr int Player = 0; // otherwise Companion::id
+    const Fallen *fallen(int person) const;
+    // How somebody is drawn right now, to fall on from there: his parts with
+    // poses in ECEF. Without them he falls as if he had been standing.
+    void setFigureParts(std::function<MapGlobeCharacterRagdoll::Parts(int person)> source) { this->figure_parts = std::move(source); }
+    // A motorbike lies here that the player could pick up.
+    bool lyingMotorbikeInReach(const MapGlobeWalking &walking, std::span<const MapGlobeVehiclePlacement> placements) const
+    {
+        return nearestLyingMotorbike(walking, placements) != 0;
+    }
     // No vehicle where somebody would stand.
     bool personFits(const GeoWgs84Ellipsoid::EcefPositionD &feet) const;
     bool dismissCompanion(int id);
@@ -196,6 +221,30 @@ private:
     std::optional<Reachable> nearestSideEntry(const MapGlobeWalking &walking, const MapGlobeVehicleBounds &bounds,
         std::span<const MapGlobeVehiclePlacement> placements, MapGlobeVehicleKind kind) const;
     void cancelBoarding(MapGlobeWalking &walking, bool interrupted);
+    struct Fall
+    {
+        Fallen shown;
+        std::uint64_t ragdoll = 0; // of the physics world, 0 once he gets up
+        double seconds = 0.0;
+        double still_seconds = 0.0;
+        bool released = false; // no movement key since he may get up
+        aowis::physics::Vector middle; // of the hips, ECEF, followed calmly
+        double low_m = 0.0;            // the lowest part of him below that
+    };
+    std::map<int, Fall> falls;
+    std::function<MapGlobeCharacterRagdoll::Parts(int)> figure_parts;
+    bool beginFall(int person, const aowis::physics::Vector &feet_ecef, double heading_deg,
+                   const aowis::physics::Vector &velocity, std::uint64_t through);
+    // True once he lies flat and is as anybody on his belly.
+    bool advanceFall(Fall &fall, const MapGlobeSurfacePreparation &surface, bool rise, double seconds);
+    void readFall(Fall &fall, double seconds);
+    void fallFromVehicle(MapGlobeWalking &walking);
+    void knockOver(MapGlobeWalking &walking);
+    MapGlobeWalkingStep advancePlayerFall(const MapGlobeSurfacePreparation &surface, MapGlobeWalking &walking, bool keys, double seconds);
+    bool advanceCompanionFall(std::size_t index, const MapGlobeSurfacePreparation &surface, double seconds);
+    bool followPlayer(MapGlobeWalking &walking, const aowis::physics::Vector &feet, double seconds);
+    std::uint64_t nearestLyingMotorbike(const MapGlobeWalking &walking, std::span<const MapGlobeVehiclePlacement> placements) const;
+    bool pickUpMotorbike(const MapGlobeSurfacePreparation &surface, std::uint64_t id, const MapGlobeVehicleBounds &bounds);
     MapGlobeWalkingStep advancePlayer(const MapGlobeSurfacePreparation &surface, MapGlobeWalking &walking,
                                       double right, double forward, double seconds, bool running);
     // Before and after the physics step that moves them and the player.

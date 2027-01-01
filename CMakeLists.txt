@@ -380,6 +380,8 @@ if(AOWIS_RENDER_BUILD_GLOBE_MODELS)
         src/map/render/map_globe_character_seat.cpp
         src/map/render/map_globe_figure_contact.h
         src/map/render/map_globe_figure_contact.cpp
+        src/map/render/map_globe_character_ragdoll.h
+        src/map/render/map_globe_character_ragdoll.cpp
         src/map/render/map_caps_lock.h
         src/map/render/map_parallel.h
         src/map/render/map_globe_character_eyes.h
@@ -813,6 +815,14 @@ if(AOWIS_RENDER_BUILD_GLOBE_TERRAIN)
         set_tests_properties(aowis-render-globe-terrain PROPERTIES
             LABELS "aowis;integration" ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
         if(AOWIS_RENDER_BUILD_PHYSICS)
+            add_executable(aowis-render-globe-crash-tests tests/render_globe_crash_test.cpp)
+            target_link_libraries(aowis-render-globe-crash-tests PRIVATE AOWIS::RenderGlobeTerrain)
+            add_test(NAME aowis-render-globe-crash COMMAND aowis-render-globe-crash-tests)
+            set_tests_properties(aowis-render-globe-crash PROPERTIES LABELS "aowis;physics;integration" TIMEOUT 60)
+            add_executable(aowis-render-globe-fall-tests tests/render_globe_fall_test.cpp)
+            target_link_libraries(aowis-render-globe-fall-tests PRIVATE AOWIS::RenderGlobeTerrain)
+            add_test(NAME aowis-render-globe-fall COMMAND aowis-render-globe-fall-tests)
+            set_tests_properties(aowis-render-globe-fall PROPERTIES LABELS "aowis;physics;integration" TIMEOUT 120)
             add_executable(aowis-render-globe-terrain-physics-tests tests/render_globe_terrain_physics_test.cpp)
             target_link_libraries(aowis-render-globe-terrain-physics-tests PRIVATE AOWIS::RenderGlobeTerrain)
             add_test(NAME aowis-render-globe-terrain-physics COMMAND aowis-render-globe-terrain-physics-tests)

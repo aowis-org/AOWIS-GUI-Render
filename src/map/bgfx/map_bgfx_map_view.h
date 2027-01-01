@@ -34,6 +34,7 @@
 #include "map/render/map_globe_character_cloth.h"
 #include "map/render/map_globe_character_face.h"
 #include "map/render/map_globe_character_eyes.h"
+#include "map/render/map_globe_character_ragdoll.h"
 #include "map/render/map_globe_figure_contact.h"
 #include "map/render/map_globe_character_seat.h"
 #include "map/render/map_network_render_symbology.h"
@@ -721,8 +722,10 @@ private:
     MapGlobeTerrainPhysics terrain_physics;
     bool vehicle_camera_toggle_pending = false;
     bool vehicle_in_reach = false;
+    bool lying_vehicle_in_reach = false;
     int person_in_reach = 0; // MapGlobeTerrainPhysics::Companion::id
     int person_menu_id = 0;
+    struct PlayerFigure;
     struct Placing
     {
         int id = 0;
@@ -742,6 +745,11 @@ private:
     std::optional<Placing> placing;
     GeoWgs84Ellipsoid::EcefPositionD player_feet;
     void advancePlacing(const MapGlobeWalking &walking, double seconds);
+    // For whoever falls: his parts as he was drawn last (MapGlobeTerrainPhysics::setFigureParts()).
+    MapGlobeCharacterRagdoll::Parts figureParts(int person);
+    // False if he does not lie about.
+    bool showFallenFigure(PlayerFigure &figure, int person, double seconds);
+    std::vector<QMatrix4x4> fallenPose(const PlayerFigure &figure) const;
     // Where the middle of the view meets the hips of somebody who stands on the
     // ground, seen from the player, east and north [m].
     QVector2D placingTarget(const MapGlobeWalking &walking, const GeoWgs84Ellipsoid::LocalFrame &frame) const;
@@ -808,6 +816,7 @@ private:
         MapGlobeVehicleBounds rest;
         MapGlobeCharacterCloth cloth;
         std::shared_ptr<const MapGlobeFigureSurface> surface;
+        std::shared_ptr<const MapGlobeCharacterRagdoll> ragdoll;
         MapBgfxGlobeVehicleGpu::PreparedPointer prepared; // null if it is unusable
     };
     // The player as seen from behind, on foot or in the seat of a vehicle.
@@ -826,6 +835,9 @@ private:
         double up_mps = 0.0;
         QVector3D carried_mps; // wind for hair and clothes of whoever is carried
         std::shared_ptr<const MapGlobeFigureSurface> surface;
+        std::shared_ptr<const MapGlobeCharacterRagdoll> ragdoll;
+        std::optional<MapGlobeTerrainPhysics::Fallen> fallen; // as he is shown, until he lies on his belly
+        std::vector<QMatrix4x4> fall_start; // the pose in which that began
         bool airborne = false;
         bool seated = false; // as shown last
         double rest_seconds = 0.0; // since the vehicle stopped

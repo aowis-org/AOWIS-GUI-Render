@@ -72,6 +72,8 @@ double MapGlobeWalking::eyeDropM() const
 
 double MapGlobeWalking::pivotHeightM() const
 {
+    if (this->fall_pivot_m)
+        return *this->fall_pivot_m;
     return std::max(FollowPivotLowestM, FollowPivotHeightM + this->follow_pivot_offset_m - 0.8 * eyeDropM());
 }
 
@@ -140,6 +142,13 @@ bool MapGlobeWalking::advanceCamera(double seconds)
         zoom(this->chase_distance_scale, this->chase_distance_wanted);
     glide(this->follow_pivot_offset_m, this->follow_pivot_offset_wanted_m, 0.0005);
     glide(this->follow_side, this->follow_side_wanted, 0.0002);
+    if (this->camera_lag)
+    {
+        *this->camera_lag *= float(std::exp(-6.0 * seconds));
+        if (this->camera_lag->length() < 0.002f)
+            this->camera_lag.reset();
+        changed = true;
+    }
     return changed;
 }
 
@@ -319,6 +328,77 @@ bool MapGlobeWalking::setFeetPosition(const GeoWgs84Ellipsoid::EcefPositionD &fe
     return true;
 }
 
+namespace
+{
+// Following from slightly above also when looking at the horizon.
+constexpr double FollowTiltDeg = 9.0;
+constexpr double FollowMinimumHeightM = 0.25;
+}
+
+namespace
+{
+QVector3D cameraMoved(const GeoWgs84Ellipsoid::EcefPositionD &from, const GeoWgs84Ellipsoid::EcefPositionD &to)
+{
+    return QVector3D(float(to.x - from.x), float(to.y - from.y), float(to.z - from.z));
+}
+}
+
+void MapGlobeWalking::beginFall(const GeoWgs84Ellipsoid::EcefPositionD &feet, double pivot_m)
+{
+    const bool outside = chaseCamera() || followCamera();
+    const bool driving = this->driving_vehicle;
+    const GeoWgs84Ellipsoid::EcefPositionD before = eyePose().eye;
+    const double elevation = this->elevation_deg;
+    this->driving_vehicle = false;
+    this->boarding_pose.reset();
+    this->figure_eyes.reset();
+    this->jump_requested = false;
+    this->wanted_stance = this->taken_stance = MapGlobeStance::Upright;
+    this->fall_shown = true;
+    setFeetPosition(feet);
+    this->fall_pivot_m = pivot_m;
+    this->camera_lag.reset();
+    if (driving)
+    {
+        this->crouch_share = 0.0;
+        this->current_posture = {};
+        this->follow_distance_m = -1.0;
+        clearChaseTransition();
+        if (outside)
+        {
+            // As the vehicle was seen; from there to the distance on foot.
+            this->elevation_deg = std::clamp(elevation + FollowTiltDeg, -MaxElevationDeg, MaxElevationDeg);
+            const double away = double(cameraMoved(followPivot(), before).length());
+            this->follow_scale = std::clamp(away / FollowDistanceM, FollowNearestScale, FollowFarthestScale);
+        }
+    }
+    if (outside)
+        this->camera_lag = cameraMoved(eyePose().eye, before);
+}
+
+void MapGlobeWalking::endFall()
+{
+    if (!this->fall_pivot_m)
+        return;
+    const GeoWgs84Ellipsoid::EcefPositionD before = eyePose().eye;
+    this->fall_pivot_m.reset();
+    this->crouch_share = 0.0;
+    this->taken_stance = MapGlobeStance::Prone;
+    this->current_posture.settle(MapGlobeStance::Prone);
+    this->camera_lag.reset();
+    this->camera_lag = cameraMoved(eyePose().eye, before);
+}
+
+bool MapGlobeWalking::endFallView()
+{
+    if (!this->fall_shown || this->fall_pivot_m)
+        return false;
+    this->fall_shown = false;
+    if (!this->outside_view)
+        this->follow_distance_m = -1.0;
+    return true;
+}
+
 bool MapGlobeWalking::setBoardingCamera(const GeoWgs84Ellipsoid::EcefPositionD &eye,
     double heading_deg, double elevation_deg)
 {
@@ -361,13 +441,6 @@ bool MapGlobeWalking::setDrivingCamera(const GeoWgs84Ellipsoid::EcefPositionD &e
     this->current_posture = {};
     this->boarding_pose.reset();
     return changed;
-}
-
-namespace
-{
-// Following from slightly above also when looking at the horizon.
-constexpr double FollowTiltDeg = 9.0;
-constexpr double FollowMinimumHeightM = 0.25;
 }
 
 double MapGlobeWalking::followDistanceM() const
@@ -439,7 +512,10 @@ bool MapGlobeWalking::resolveFollowDistance(double permitted_m, double seconds,
                 target = range.from;
     }
 
-    if (stored < 0.0 || target <= previous || (this->follow_unhindered && target >= requested - 1.0e-9))
+    if (this->fall_shown && stored >= 0.0 && target < previous)
+        // He may be thrown past anything: no cuts.
+        this->follow_distance_m = previous + (target - previous) * (1.0 - std::exp(-7.0 * std::max(0.0, seconds)));
+    else if (stored < 0.0 || target <= previous || (this->follow_unhindered && target >= requested - 1.0e-9))
         this->follow_distance_m = target;
     else
     {
@@ -493,6 +569,9 @@ MapGlobeEyePose MapGlobeWalking::eyePose() const
                     head.y + behind * (pose.eye.y - head.y) + aside * double(right.y()),
                     head.z + behind * (pose.eye.z - head.z) + aside * double(right.z())};
     }
+    if (this->camera_lag)
+        pose.eye = {pose.eye.x + double(this->camera_lag->x()), pose.eye.y + double(this->camera_lag->y()),
+                    pose.eye.z + double(this->camera_lag->z())};
     pose.behind_player_m = behind * distance * std::cos(qDegreesToRadians(this->elevation_deg - FollowTiltDeg));
     return pose;
 }

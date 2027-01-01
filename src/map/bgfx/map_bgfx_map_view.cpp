@@ -215,6 +215,7 @@ MapBgfxMapView::MapBgfxMapView(MapModel *model, MapBgfxMapViewHost *view_host,
     this->globe_surface = std::make_unique<MapBgfxGlobeSurface>(this->map_model);
     // Rays and the visible terrain LOD come from the meshes the globe draws.
     this->terrain_navigation.setSurfacePreparation(&this->globe_surface->preparation());
+    this->terrain_physics.setFigureParts([this](int person) { return figureParts(person); });
     // --- Globe network (slice 3) --------------------------------------------
     // X-Ray classifies the network against the DEM the globe shows; the
     // network follows the shared vertical transform (exaggeration, ground
@@ -996,12 +997,14 @@ MapGlobeWalkingStep MapBgfxMapView::advanceWalkingPhysics(
                 break;
             }
     this->player_feet = walking.feetPosition();
-    if (walking.drivingVehicle() || walking.boardingVehicle())
+    if (walking.drivingVehicle() || walking.boardingVehicle() || walking.falling())
         finishPlacingPerson(false);
     advancePlacing(walking, seconds);
     const MapGlobeWalkingStep step = this->terrain_physics.advanceWalking(this->globe_surface->preparation(),
         walking, right, forward, seconds, running);
     this->hud.setChaseCamera(walking.chaseCamera() || walking.followCamera());
+    const MapGlobeTerrainPhysics::Fallen *const fallen = this->terrain_physics.fallen(MapGlobeTerrainPhysics::Player);
+    this->hud.setFallen(fallen != nullptr, fallen != nullptr && fallen->may_rise);
     advancePlayerFigure(walking, seconds);
     advanceCompanionFigures(walking, seconds);
     updateInteraction(walking);
@@ -1051,6 +1054,8 @@ void MapBgfxMapView::PlayerFigure::clear()
     this->gpu.clear();
     this->cloth.clear();
     this->surface.reset();
+    this->ragdoll.reset();
+    this->fallen.reset();
     this->face.clear();
     this->asset = {};
     if (this->load)
@@ -1106,6 +1111,7 @@ void MapBgfxMapView::advancePlayerFigure(const MapGlobeWalking &walking, double 
     if (!figure.visible)
     {
         figure.feet.reset();
+        figure.fallen.reset();
         if (!this->terrain_physics.seatedFigureVisible() && this->own_view != OwnView::Seated)
             figure.seated = false;
         else if (seconds > 0.0)
@@ -1113,6 +1119,8 @@ void MapBgfxMapView::advancePlayerFigure(const MapGlobeWalking &walking, double 
         return;
     }
     figure.seated = false;
+    if (showFallenFigure(figure, MapGlobeTerrainPhysics::Player, seconds))
+        return;
     if (!figure.feet)
     {
         figure.animator.reset(walking.headingDeg());
@@ -1138,6 +1146,125 @@ QVector3D fromTo(const GeoWgs84Ellipsoid::EcefPositionD &from, const GeoWgs84Ell
 {
     return QVector3D(float(to.x - from.x), float(to.y - from.y), float(to.z - from.z));
 }
+}
+
+MapGlobeCharacterRagdoll::Parts MapBgfxMapView::figureParts(int person)
+{
+    PlayerFigure *figure = person == MapGlobeTerrainPhysics::Player ? &this->player_figure : nullptr;
+    for (const std::unique_ptr<CompanionFigure> &own : this->companion_figures)
+        if (own->id == person)
+            figure = &own->figure;
+    if (!figure || !figure->ready || !figure->ragdoll || !figure->ragdoll->ready())
+        return {};
+    std::optional<VehiclePose> place;
+    std::vector<QMatrix4x4> skin;
+    if (figure == &this->player_figure && this->terrain_physics.drivingVehicle())
+    {
+        MapGlobeSeat seat;
+        place = occupiedVehiclePose(&seat);
+        skin = mapGlobeSeatedPose(figure->asset, seat, float(figure->bounds.maximum.y));
+    }
+    else if (figure->visible && figure->feet)
+    {
+        place = VehiclePose{*figure->feet, figureBasis(*figure)};
+        skin = figure->animator.skinMatrices(figure->asset);
+    }
+    if (!place)
+        return {};
+    MapGlobeCharacterRagdoll::Parts parts = figure->ragdoll->parts(skin);
+    const QVector3D right = place->basis.column(0).toVector3D(), ahead = place->basis.column(1).toVector3D(), up = place->basis.column(2).toVector3D();
+    const std::function<QVector3D(const aowis::physics::Vector &)> turned = [&](const aowis::physics::Vector &v)
+    {
+        return right * float(v.x) + up * float(v.y) - ahead * float(v.z);
+    };
+    for (aowis::physics::RagdollPart &part : parts)
+    {
+        const QVector3D at = turned(part.pose.center);
+        part.pose.center = {place->origin.x + double(at.x()), place->origin.y + double(at.y()), place->origin.z + double(at.z())};
+        for (aowis::physics::Vector *const axis : {&part.pose.axisX, &part.pose.axisY, &part.pose.axisZ})
+        {
+            const QVector3D now = turned(*axis);
+            *axis = {double(now.x()), double(now.y()), double(now.z())};
+        }
+    }
+    figure->fall_start = std::move(skin);
+    return parts;
+}
+
+bool MapBgfxMapView::showFallenFigure(PlayerFigure &figure, int person, double seconds)
+{
+    const MapGlobeTerrainPhysics::Fallen *const fallen = this->terrain_physics.fallen(person);
+    if (!fallen || fallen->parts.empty() || (figure.ready && (!figure.ragdoll || !figure.ragdoll->ready())))
+    {
+        figure.fallen.reset();
+        figure.fall_start.clear();
+        return false;
+    }
+    double longitude = 0.0, latitude = 0.0;
+    if (!GeoWgs84Ellipsoid::ecefToGeodetic(fallen->feet, &longitude, &latitude))
+        return false;
+    const GeoWgs84Ellipsoid::LocalFrame frame = GeoWgs84Ellipsoid::localFrameAtGeodetic(longitude, latitude, 0.0);
+    if (!figure.feet || !figure.fallen)
+    {
+        figure.cloth.sit(false);
+        figure.cloth.restart();
+        figure.cloth_seconds = figure.up_mps = 0.0;
+        figure.animator.reset(fallen->heading_deg);
+    }
+    else if (seconds > 0.0)
+    {
+        constexpr double MostMps = 4.0;
+        const QVector3D moved = fromTo(*figure.feet, fallen->feet) / float(seconds);
+        figure.carried_mps = mapGlobeCarriedWind(figure.carried_mps, {QVector3D::dotProduct(moved, frame.east),
+            QVector3D::dotProduct(moved, frame.north), QVector3D::dotProduct(moved, frame.up)}, MostMps, seconds);
+    }
+    figure.fallen = *fallen;
+    figure.feet = fallen->feet;
+    figure.airborne = false;
+    figure.up_mps = 0.0;
+    figure.cloth_seconds += std::max(0.0, seconds);
+    MapGlobePosture posture;
+    if (fallen->rising >= 0.0)
+    {
+        posture.settle(MapGlobeStance::Prone);
+        figure.ground_normal = fallen->ground_normal;
+    }
+    figure.animator.setLook(std::nullopt);
+    figure.animator.setCrouch(0.0);
+    figure.animator.setPosture(posture);
+    figure.animator.hold(fallen->heading_deg);
+    figure.animator.advance(seconds, 0.0, 0.0, false);
+    requestRedraw();
+    return true;
+}
+
+std::vector<QMatrix4x4> MapBgfxMapView::fallenPose(const PlayerFigure &figure) const
+{
+    const QMatrix4x4 basis = figureBasis(figure);
+    const QVector3D right = basis.column(0).toVector3D(), ahead = basis.column(1).toVector3D(), up = basis.column(2).toVector3D();
+    const std::function<aowis::physics::Vector(const QVector3D &)> turned = [&](const QVector3D &v)
+    {
+        return aowis::physics::Vector{double(QVector3D::dotProduct(v, right)), double(QVector3D::dotProduct(v, up)), -double(QVector3D::dotProduct(v, ahead))};
+    };
+    std::vector<aowis::physics::BodyState> parts = figure.fallen->parts;
+    for (aowis::physics::BodyState &part : parts)
+    {
+        part.center = turned(fromTo(*figure.feet, {part.center.x, part.center.y, part.center.z}));
+        for (aowis::physics::Vector *const axis : {&part.axisX, &part.axisY, &part.axisZ})
+            *axis = turned(QVector3D(float(axis->x), float(axis->y), float(axis->z)));
+    }
+    std::vector<QMatrix4x4> lying = figure.ragdoll->skin(parts, figure.fall_start);
+    if (!(figure.fallen->rising >= 0.0))
+        return lying;
+    const double t = figure.fallen->rising, share = t * t * (3.0 - 2.0 * t);
+    std::vector<QMatrix4x4> pose = figure.ragdoll->blend(lying, figure.animator.skinMatrices(figure.asset), share);
+    // Who rolls over props himself up on what would be below the ground.
+    const float missing = std::max(0.0f, 0.03f - figure.ragdoll->lowest(pose)) * float(std::min(1.0, 8.0 * share));
+    QMatrix4x4 raised;
+    raised.translate(0.0f, missing, 0.0f);
+    for (QMatrix4x4 &m : pose)
+        m = raised * m;
+    return pose;
 }
 
 void MapBgfxMapView::advanceCompanionFigures(const MapGlobeWalking &walking, double seconds)
@@ -1174,6 +1301,7 @@ void MapBgfxMapView::advanceCompanionFigure(CompanionFigure &own, const MapGlobe
     if (!figure.visible)
     {
         figure.feet.reset();
+        figure.fallen.reset();
         if (companion.place != Companion::Place::Riding)
             figure.seated = false;
         else if (seconds > 0.0)
@@ -1181,6 +1309,13 @@ void MapBgfxMapView::advanceCompanionFigure(CompanionFigure &own, const MapGlobe
         return;
     }
     figure.seated = false;
+    if (showFallenFigure(figure, companion.id, seconds))
+    {
+        // From there he gets up.
+        own.crouch = 0.0;
+        own.posture.settle(MapGlobeStance::Prone);
+        return;
+    }
     double longitude = 0.0;
     double latitude = 0.0;
     if (!GeoWgs84Ellipsoid::ecefToGeodetic(companion.feet, &longitude, &latitude))
@@ -1276,6 +1411,9 @@ bool MapBgfxMapView::readFigure(FigureLoad &load, const QByteArray &glb, QString
     const std::shared_ptr<MapGlobeFigureSurface> surface = std::make_shared<MapGlobeFigureSurface>();
     surface->build(load.asset);
     load.surface = surface;
+    const std::shared_ptr<MapGlobeCharacterRagdoll> ragdoll = std::make_shared<MapGlobeCharacterRagdoll>();
+    ragdoll->bind(load.asset);
+    load.ragdoll = ragdoll;
     load.prepared = MapBgfxGlobeVehicleGpu::prepareFigure(load.asset, part(0.35, 0.80));
     if (!load.prepared)
         error = QStringLiteral("Cannot prepare the figure");
@@ -1321,6 +1459,7 @@ void MapBgfxMapView::finishFigureLoad(PlayerFigure &figure)
     figure.asset = std::move(load.asset);
     figure.cloth = std::move(load.cloth);
     figure.surface = std::move(load.surface);
+    figure.ragdoll = std::move(load.ragdoll);
     figure.cloth.restart();
     figure.cloth_seconds = 0.0;
     figure.animator.useStridesOf(figure.asset);
@@ -1432,6 +1571,7 @@ bool MapBgfxMapView::loadCompanionFigure(CompanionFigure &own)
             figure.animator.useStridesOf(figure.asset);
             figure.cloth.build(figure.asset);
             figure.surface = from->surface;
+            figure.ragdoll = from->ragdoll;
             figure.face.bind(figure.asset, ++this->faces_bound);
             figure.ready = figure.gpu.uploadLike(from->gpu);
         }
@@ -2085,12 +2225,20 @@ void MapBgfxMapView::appendFiguresOnFoot(std::vector<MapBgfxGlobeVehicleDrawPose
     for (const std::unique_ptr<CompanionFigure> &companion : this->companion_figures)
         if (companion->figure.visible && loadCompanionFigure(*companion))
             add(companion->figure);
-    const std::function<void(Step &)> move = [](Step &step)
+    const std::function<void(Step &)> move = [this](Step &step)
     {
         PlayerFigure &figure = *step.figure;
         figure.cloth.sit(false);
         figure.cloth.lie(figure.animator.posture().low());
-        step.matrices = figure.animator.skinMatrices(figure.asset);
+        if (figure.fallen && figure.ragdoll && figure.ragdoll->ready())
+        {
+            step.matrices = fallenPose(figure);
+            // Long clothing lies around the legs as soon as the hips are down.
+            const double hips = double(figure.ragdoll->pelvis(step.matrices).y());
+            figure.cloth.lie(std::clamp((0.75 - hips) / 0.45, 0.0, 1.0));
+        }
+        else
+            step.matrices = figure.animator.skinMatrices(figure.asset);
         if (step.own_look)
             figure.eyes.look(step.matrices, *step.own_look);
         else
@@ -2183,7 +2331,7 @@ void MapBgfxMapView::appendPlayerFigure(PlayerFigure &figure, const std::vector<
     const QVector3D enu = mapBgfxHillshadeLightEnu();
     const QVector3D light = frame.east * enu.x() + frame.north * enu.y() + frame.up * enu.z();
     poses.push_back({*figure.feet, basis, light, frame.up, nullptr, {}, &figure.gpu,
-                     figure.animator.posture().low() > 0.0 ? &figure.low_bounds : &figure.bounds});
+                     figure.fallen || figure.animator.posture().low() > 0.0 ? &figure.low_bounds : &figure.bounds});
 }
 
 bool MapBgfxMapView::cachedTerrainElevationAtCoordinate(const CoordinateWGS84 &coordinate,
@@ -6406,12 +6554,14 @@ void MapBgfxMapView::updateInteraction(const MapGlobeWalking &walking)
     const bool now = !this->vehicles.isEmpty() && near();
     // Somebody who is looked at comes before the vehicle he stands at.
     const int person = this->placing ? 0 : this->terrain_physics.companionInReach(walking);
-    if (now == this->vehicle_in_reach && person == this->person_in_reach)
+    const bool lying = now && this->terrain_physics.lyingMotorbikeInReach(walking, placements);
+    if (now == this->vehicle_in_reach && lying == this->lying_vehicle_in_reach && person == this->person_in_reach)
         return;
     this->vehicle_in_reach = now;
+    this->lying_vehicle_in_reach = lying;
     this->person_in_reach = person;
     this->hud.setInteraction(person != 0 ? MapBgfxHud::Interaction::Person
-                                 : now ? MapBgfxHud::Interaction::Vehicle : MapBgfxHud::Interaction::None);
+                                 : lying ? MapBgfxHud::Interaction::LyingVehicle : now ? MapBgfxHud::Interaction::Vehicle : MapBgfxHud::Interaction::None);
     requestRedraw();
 }
 

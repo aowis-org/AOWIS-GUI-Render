@@ -4,6 +4,7 @@
 #include "motorbike_rider.h"
 #include "buggy_driver.h"
 #include "jolt_runtime.h"
+#include "ragdoll_filter.h"
 #include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Core/JobSystemSingleThreaded.h>
 #include <Jolt/Physics/PhysicsSystem.h>
@@ -20,6 +21,7 @@
 #include <Jolt/Physics/Body/BodyFilter.h>
 #include <Jolt/Physics/Collision/Shape/OffsetCenterOfMassShape.h>
 #include <Jolt/Physics/Body/BodyLock.h>
+#include <Jolt/Physics/Body/BodyLockMulti.h>
 #include <Jolt/Physics/Vehicle/VehicleConstraint.h>
 #include <Jolt/Physics/Vehicle/MotorcycleController.h>
 #include <Jolt/Physics/Vehicle/WheeledVehicleController.h>
@@ -27,6 +29,8 @@
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
+#include <Jolt/Physics/Collision/CollideShape.h>
+#include <Jolt/Physics/Constraints/SwingTwistConstraint.h>
 #include <Jolt/Physics/Character/CharacterVirtual.h>
 #include <algorithm>
 #include <cfloat>
@@ -41,23 +45,36 @@
 namespace aowis::physics {
 namespace {
 constexpr JPH::ObjectLayer CharacterObstacleLayer = 2;
+constexpr JPH::ObjectLayer RagdollLayer = 3;
+// Of no body: for queries by wheels and cameras, which nobody on the ground is
+// in the way of.
+constexpr JPH::ObjectLayer SolidQueryLayer = 4;
+bool layersMeet(JPH::ObjectLayer a, JPH::ObjectLayer b) {
+    if (a == CharacterObstacleLayer || b == CharacterObstacleLayer) return false;
+    if ((a == SolidQueryLayer && b == RagdollLayer) || (a == RagdollLayer && b == SolidQueryLayer)) return false;
+    return a != 0 || b != 0;
+}
+// What stops somebody on his feet.
+class WalkingFilter final : public JPH::ObjectLayerFilter {
+public:
+    bool ShouldCollide(JPH::ObjectLayer layer) const override { return layer != RagdollLayer; }
+};
 class Layers final : public JPH::BroadPhaseLayerInterface {
 public:
-    JPH::uint GetNumBroadPhaseLayers() const override { return 3; }
+    JPH::uint GetNumBroadPhaseLayers() const override { return 4; }
     JPH::BroadPhaseLayer GetBroadPhaseLayer(JPH::ObjectLayer layer) const override { return JPH::BroadPhaseLayer(static_cast<JPH::uint8>(layer)); }
 #if defined(JPH_EXTERNAL_PROFILE) || defined(JPH_PROFILE_ENABLED)
     const char *GetBroadPhaseLayerName(JPH::BroadPhaseLayer layer) const override { return layer == JPH::BroadPhaseLayer(0) ? "Static" :
-        (layer == JPH::BroadPhaseLayer(1) ? "Dynamic" : "Character only"); }
+        (layer == JPH::BroadPhaseLayer(1) ? "Dynamic" : layer == JPH::BroadPhaseLayer(2) ? "Character only" : "Ragdolls"); }
 #endif
 };
 class Broad final : public JPH::ObjectVsBroadPhaseLayerFilter {
 public:
-    bool ShouldCollide(JPH::ObjectLayer a, JPH::BroadPhaseLayer b) const override { return a != CharacterObstacleLayer && b != JPH::BroadPhaseLayer(CharacterObstacleLayer)
-            && (a != 0 || b != JPH::BroadPhaseLayer(0)); }
+    bool ShouldCollide(JPH::ObjectLayer a, JPH::BroadPhaseLayer b) const override { return layersMeet(a, b.GetValue()); }
 };
 class Pair final : public JPH::ObjectLayerPairFilter {
 public:
-    bool ShouldCollide(JPH::ObjectLayer a, JPH::ObjectLayer b) const override { return a != CharacterObstacleLayer && b != CharacterObstacleLayer && (a != 0 || b != 0); }
+    bool ShouldCollide(JPH::ObjectLayer a, JPH::ObjectLayer b) const override { return layersMeet(a, b); }
 };
 bool valid(Vector v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z) && std::abs(v.x) < 1e6 && std::abs(v.y) < 1e6 && std::abs(v.z) < 1e6; }
 }
@@ -74,6 +91,17 @@ struct World::Impl {
     std::unordered_map<Body, JPH::BodyID> bodies;
     // Constraints refer to their chassis bodies and are also registered
     // step listeners; detach both before removing/destroying a body.
+    struct CharacterRecord {
+        JPH::Ref<JPH::CharacterVirtual> body;
+        Vector previousFeet; // before the last step
+        Vector desiredVelocity;
+        Vector actualVelocity;
+        double radius = 0;
+        double height = 0;
+        bool jumpPending = false;
+        bool contactsDirty = false;
+        std::set<Character> close; // see awayFromClose()
+    };
     struct VehicleRecord {
         JPH::Ref<JPH::VehicleConstraint> constraint;
         VehicleDriverInput requested;
@@ -91,6 +119,19 @@ struct World::Impl {
         std::array<WheelCollisionShape, 4> wheels;
         std::array<JPH::BodyID, 4> wheelProxies{};
         JPH::BodyID fenderProxy;
+        // Motorcycle: on its wheels, or lying with all its solid parts.
+        JPH::RefConst<JPH::Shape> ridden, fallen;
+        bool crashed = false;
+        JPH::Vec3 shock = JPH::Vec3::sZero(); // sudden changes of speed of the last moment
+        JPH::Vec3 before = JPH::Vec3::sZero(); // the speed it had then
+        VehicleCrash crash;
+        std::array<float, 2> spin{};
+        struct Raise {
+            JPH::RVec3 from, to;
+            JPH::Quat turnFrom, turnTo;
+            double elapsed = 0, seconds = 1;
+        };
+        std::optional<Raise> raise;
     };
     std::unordered_map<Body, VehicleRecord> vehicles;
     bool vehicleContactsDirty = false;
@@ -131,8 +172,10 @@ struct World::Impl {
     void detachVehicle(Body handle) {
         const std::unordered_map<Body, VehicleRecord>::iterator it = this->vehicles.find(handle);
         if (it == this->vehicles.end()) return;
-        this->system.RemoveStepListener(it->second.constraint.GetPtr());
-        this->system.RemoveConstraint(it->second.constraint.GetPtr());
+        if (!it->second.crashed) {
+            this->system.RemoveStepListener(it->second.constraint.GetPtr());
+            this->system.RemoveConstraint(it->second.constraint.GetPtr());
+        }
         JPH::BodyInterface &interface = this->system.GetBodyInterface();
         for (const JPH::BodyID &proxy : it->second.wheelProxies) {
             if (proxy.IsInvalid()) continue;
@@ -213,7 +256,9 @@ struct World::Impl {
         const double cornering = std::clamp(motion.forwardMps * motion.yawRightRadPerSec, -12.0, 12.0);
         const double toppling = mass * height * (MotorbikeGravity * std::sin(motion.leanRad) -
             cornering * std::cos(motion.leanRad)) / (inertia + mass * height * height);
-        const double accel = std::clamp(controls.leanAccel - toppling, -40.0, 40.0);
+        // A stand is not as strong as somebody who balances.
+        const double strongest = vehicle.rider.parked() ? 16.0 : 40.0;
+        const double accel = std::clamp(controls.leanAccel - toppling, -strongest, strongest);
         JPH::Vec3 force = right * static_cast<float>(mass * height * accel);
         if (controls.pushing) {
             // Feet on the ground: firm enough for a moderate slope.
@@ -331,11 +376,169 @@ struct World::Impl {
     static constexpr float ParkedGrip = 1.0f; // holds on 45 degrees
     void advanceVehicleDrivers(double seconds) {
         for (std::pair<const Body, VehicleRecord> &entry : this->vehicles) {
+            if (entry.second.crashed) continue;
             advanceVehicleDriver(entry.first, entry.second, seconds);
             holdParkedVehicle(entry.first, entry.second, seconds);
         }
     }
+    // --- Falling over ---------------------------------------------------
+    static constexpr float CrashMps = 4.0f;
+    // A landing may be harder: the springs and the rider's legs take it.
+    static constexpr float CrashUpShare = 0.45f;
+    static constexpr float CrashUpright = 0.56f;  // cosine of 56 degrees
+    static constexpr float ParkedLean = 0.49f;    // 28 degrees: over the stand
+    void crash(Body handle, VehicleRecord &vehicle, JPH::Vec3 before) {
+        if (!vehicle.motorcycle || vehicle.crashed) return;
+        const JPH::BodyID id = this->bodies.at(handle);
+        JPH::BodyInterface &interface = this->system.GetBodyInterface();
+        for (JPH::uint i = 0; i < 2; ++i)
+            vehicle.spin[i] = vehicle.constraint->GetWheel(i)->GetAngularVelocity();
+        this->system.RemoveStepListener(vehicle.constraint.GetPtr());
+        this->system.RemoveConstraint(vehicle.constraint.GetPtr());
+        vehicle.crashed = true;
+        vehicle.requested = {};
+        vehicle.rider.park();
+        vehicle.standsAt.reset();
+        vehicle.raise.reset();
+        interface.SetShape(id, vehicle.fallen, false, JPH::EActivation::Activate);
+        interface.SetFriction(id, 0.6f);
+        const JPH::Vec3 after = interface.GetLinearVelocity(id);
+        vehicle.crash = {{before.GetX(), before.GetY(), before.GetZ()}, {after.GetX(), after.GetY(), after.GetZ()}, false};
+    }
+    void watchMotorbikes(const std::vector<std::pair<Body, JPH::Vec3>> &velocities, float seconds) {
+        const JPH::BodyInterface &interface = this->system.GetBodyInterface();
+        for (const std::pair<Body, JPH::Vec3> &entry : velocities) {
+            VehicleRecord &vehicle = this->vehicles.at(entry.first);
+            const JPH::BodyID id = this->bodies.at(entry.first);
+            const JPH::Vec3 up = interface.GetRotation(id) * JPH::Vec3::sAxisY();
+            const float lean = std::atan2(-(interface.GetRotation(id) * JPH::Vec3::sAxisX()).GetY(), up.GetY());
+            const JPH::Vec3 change = interface.GetLinearVelocity(id) - entry.second - this->system.GetGravity() * seconds;
+            if (vehicle.shock.LengthSq() < 0.25f) vehicle.before = entry.second;
+            vehicle.shock = 0.6f * vehicle.shock + (interface.IsActive(id) ? change : JPH::Vec3::sZero());
+            const float upwards = vehicle.shock.Dot(up);
+            const float hit = std::hypot((vehicle.shock - upwards * up).Length(), CrashUpShare * upwards);
+            if (hit > CrashMps) crash(entry.first, vehicle, vehicle.before);
+            else if (up.GetY() < CrashUpright || (vehicle.rider.parked() && std::abs(lean) > ParkedLean)) crash(entry.first, vehicle, entry.second);
+        }
+    }
+    void advanceCrashed(Body handle, VehicleRecord &vehicle, double seconds) {
+        for (JPH::uint i = 0; i < 2; ++i) {
+            vehicle.spin[i] *= static_cast<float>(std::exp(-0.7 * seconds));
+            if (std::abs(vehicle.spin[i]) < 0.1f) vehicle.spin[i] = 0.0f;
+            JPH::Wheel &wheel = *vehicle.constraint->GetWheel(i);
+            wheel.SetAngularVelocity(vehicle.spin[i]);
+            wheel.SetRotationAngle(std::fmod(wheel.GetRotationAngle() + vehicle.spin[i] * static_cast<float>(seconds), 6.2831853f));
+        }
+        if (!vehicle.raise) return;
+        VehicleRecord::Raise &raise = *vehicle.raise;
+        raise.elapsed = std::min(raise.seconds, raise.elapsed + seconds);
+        const float t = static_cast<float>(raise.elapsed / raise.seconds);
+        const float share = t * t * (3.0f - 2.0f * t);
+        JPH::BodyInterface &interface = this->system.GetBodyInterface();
+        const JPH::BodyID id = this->bodies.at(handle);
+        interface.SetPositionAndRotation(id, raise.from + JPH::Vec3(raise.to - raise.from) * share,
+            raise.turnFrom.SLERP(raise.turnTo, share).Normalized(), JPH::EActivation::Activate);
+        interface.SetLinearAndAngularVelocity(id, JPH::Vec3::sZero(), JPH::Vec3::sZero());
+        if (raise.elapsed < raise.seconds) return;
+        interface.SetShape(id, vehicle.ridden, false, JPH::EActivation::Activate);
+        interface.SetFriction(id, 0.8f);
+        vehicle.raise.reset();
+        vehicle.crashed = false;
+        vehicle.crash = {};
+        vehicle.shock = JPH::Vec3::sZero();
+        this->system.AddConstraint(vehicle.constraint.GetPtr());
+        this->system.AddStepListener(vehicle.constraint.GetPtr());
+        parkVehicle(handle, vehicle);
+    }
+
+    // --- People hit by vehicles -----------------------------------------
+    static constexpr float HitMps = 4.0f;
+    std::vector<CharacterHit> hits;
+    void findHits(float seconds) {
+        const JPH::BodyInterface &interface = this->system.GetBodyInterface();
+        for (const std::pair<const Body, VehicleRecord> &entry : this->vehicles) {
+            const JPH::BodyID hull = this->bodies.at(entry.first);
+            const JPH::Vec3 velocity = interface.GetLinearVelocity(hull);
+            if (velocity.Length() < HitMps) continue;
+            std::vector<JPH::BodyID> solid{hull};
+            for (std::size_t i = 0; i < entry.second.wheelCount(); ++i) solid.push_back(entry.second.wheelProxies[i]);
+            if (!entry.second.fenderProxy.IsInvalid()) solid.push_back(entry.second.fenderProxy);
+            for (const std::pair<const Character, CharacterRecord> &who : this->characters) {
+                const JPH::CharacterVirtual &body = *who.second.body;
+                if (JPH::Vec3(body.GetPosition() - interface.GetPosition(hull)).Length() > 6.0f) continue;
+                if (std::any_of(this->hits.begin(), this->hits.end(), [&who](const CharacterHit &hit) { return hit.character == who.first; }))
+                    continue;
+                const JPH::Vec3 middle(0.0f, 0.5f * static_cast<float>(who.second.height), 0.0f);
+                const JPH::RVec3 at = body.GetPosition() + middle;
+                JPH::CollideShapeSettings settings;
+                // Where it is going to be in the next step.
+                settings.mMaxSeparationDistance = velocity.Length() * seconds;
+                for (const JPH::BodyID &part : solid) {
+                    JPH::ClosestHitCollisionCollector<JPH::CollideShapeCollector> collector;
+                    interface.GetTransformedShape(part).CollideShape(body.GetShape(), JPH::Vec3::sReplicate(1.0f),
+                        JPH::RMat44::sTranslation(body.GetPosition()).PreTranslated(body.GetShape()->GetCenterOfMass()),
+                        settings, at, collector);
+                    if (!collector.HadHit()) continue;
+                    const JPH::Vec3 speed = interface.GetPointVelocity(hull, at);
+                    // Towards him, whichever side of the vehicle it is.
+                    JPH::Vec3 towards(JPH::Vec3(at - interface.GetPosition(hull)));
+                    towards.SetY(0.0f);
+                    const JPH::Vec3 axis = collector.mHit.mPenetrationAxis;
+                    JPH::Vec3 normal(axis.GetX(), 0.0f, axis.GetZ());
+                    normal = normal.NormalizedOr(towards.NormalizedOr(JPH::Vec3::sAxisX()));
+                    if (normal.Dot(towards) < 0.0f) normal = -normal;
+                    if (speed.Dot(normal) < HitMps) continue;
+                    const JPH::Vec3 own = body.GetLinearVelocity();
+                    this->hits.push_back({who.first, entry.first, {own.GetX(), own.GetY(), own.GetZ()},
+                                          {speed.GetX(), speed.GetY(), speed.GetZ()}});
+                    break;
+                }
+            }
+        }
+    }
+
+    // --- Ragdolls -------------------------------------------------------
+    struct RagdollRecord {
+        JPH::Ref<RagdollFilter> filter;
+        std::vector<JPH::BodyID> parts;
+        std::vector<JPH::Ref<JPH::Constraint>> joints;
+        std::vector<std::pair<JPH::RVec3, JPH::Quat>> previous; // before the last step
+        Body through = 0;
+        double inside = 0; // seconds spent in it
+    };
+    std::map<Ragdoll, RagdollRecord> ragdolls;
+    void removeRagdoll(RagdollRecord &record) {
+        JPH::BodyInterface &interface = this->system.GetBodyInterface();
+        for (const JPH::Ref<JPH::Constraint> &joint : record.joints) this->system.RemoveConstraint(joint);
+        for (const JPH::BodyID &part : record.parts) {
+            interface.RemoveBody(part);
+            interface.DestroyBody(part);
+        }
+    }
+    void leaveVehicle(RagdollRecord &record, double seconds) {
+        constexpr double LongestS = 1.5;
+        if (record.through == 0) return;
+        const JPH::BodyInterface &interface = this->system.GetBodyInterface();
+        const std::unordered_map<Body, JPH::BodyID>::const_iterator vehicle = this->bodies.find(record.through);
+        record.inside += seconds;
+        if (vehicle != this->bodies.end() && record.inside < LongestS) {
+            const JPH::TransformedShape hull = interface.GetTransformedShape(vehicle->second);
+            for (const JPH::BodyID &part : record.parts) {
+                const JPH::TransformedShape own = interface.GetTransformedShape(part);
+                JPH::AnyHitCollisionCollector<JPH::CollideShapeCollector> collector;
+                hull.CollideShape(own.mShape, JPH::Vec3::sReplicate(1.0f), own.GetCenterOfMassTransform(), {}, own.mShapePositionCOM, collector);
+                if (collector.HadHit()) return;
+            }
+        }
+        record.through = 0;
+        record.filter->setThrough(JPH::CollisionGroup::cInvalidGroup);
+        // Forget that they did not collide before.
+        JPH::BodyInterface &changing = this->system.GetBodyInterface();
+        for (const JPH::BodyID &part : record.parts) changing.InvalidateContactCache(part);
+    }
+
     void parkVehicle(Body handle, VehicleRecord &vehicle) {
+        if (vehicle.crashed) return;
         vehicle.handbrakeOn = true;
         if (vehicle.motorcycle)
         {
@@ -362,19 +565,9 @@ struct World::Impl {
         controller.setAllowSleep(true);
         if (!wasParked) this->system.GetBodyInterface().ActivateBody(this->bodies.at(handle));
     }
-    struct CharacterRecord {
-        JPH::Ref<JPH::CharacterVirtual> body;
-        Vector previousFeet; // before the last step
-        Vector desiredVelocity;
-        Vector actualVelocity;
-        double radius = 0;
-        double height = 0;
-        bool jumpPending = false;
-        bool contactsDirty = false;
-        std::set<Character> close; // see awayFromClose()
-    };
     std::map<Character, CharacterRecord> characters;
     JPH::CharacterVsCharacterCollisionSimple betweenCharacters;
+    WalkingFilter walkingFilter;
     JPH::CharacterVsCharacterCollisionSimple apartCharacters; // from the one who moves
     void dirtyCharacterContacts() {
         for (std::pair<const Character, CharacterRecord> &entry : this->characters) entry.second.contactsDirty = true;
@@ -387,7 +580,7 @@ struct World::Impl {
     }
     void refreshCharacterContacts(CharacterRecord &record) {
         record.body->RefreshContacts(JPH::BroadPhaseLayerFilter(),
-                                         JPH::ObjectLayerFilter(),
+                                         this->walkingFilter,
                                          JPH::BodyFilter(), JPH::ShapeFilter(), this->allocator);
         record.contactsDirty = false;
     }
@@ -441,7 +634,7 @@ struct World::Impl {
         const JPH::CharacterVirtual::ExtendedUpdateSettings settings;
         record.body->ExtendedUpdate(seconds, gravity, settings,
                                         JPH::BroadPhaseLayerFilter(),
-                                        JPH::ObjectLayerFilter(),
+                                        this->walkingFilter,
                                         JPH::BodyFilter(), JPH::ShapeFilter(), this->allocator);
         const JPH::RVec3 currentPosition = record.body->GetPosition();
         record.actualVelocity = {(currentPosition.GetX() - previous.GetX()) / seconds,
@@ -453,6 +646,8 @@ struct World::Impl {
         this->betweenCharacters.mCharacters.clear();
         this->apartCharacters.mCharacters.clear();
         this->characters.clear();
+        for (std::pair<const Ragdoll, RagdollRecord> &entry : this->ragdolls) removeRagdoll(entry.second);
+        this->ragdolls.clear();
         while (!this->vehicles.empty()) detachVehicle(this->vehicles.begin()->first);
         JPH::BodyInterface &interface = this->system.GetBodyInterface();
         for (const std::pair<const Body, JPH::BodyID> &entry : this->bodies) { interface.RemoveBody(entry.second); interface.DestroyBody(entry.second); }
@@ -557,6 +752,32 @@ static JPH::SpringSettings buggySpring(const VehicleCollisionShape &shape, std::
         static_cast<float>(2.0 * DampingRatio * std::sqrt(stiffness * carried)));
 }
 
+// What a motorbike lies on: a narrow frame, its wheels and all that stands out.
+// The same mass centre as on its wheels.
+static JPH::RefConst<JPH::Shape> fallenMotorbike(const VehicleCollisionShape &shape, JPH::Vec3 massCentre) {
+    JPH::StaticCompoundShapeSettings compound;
+    const std::function<void(Vector, Vector, double)> addBox = [&compound](Vector center, Vector half, double pitch) {
+        const JPH::Vec3 extent(static_cast<float>(half.x), static_cast<float>(half.y), static_cast<float>(half.z));
+        compound.AddShape(JPH::Vec3(static_cast<float>(center.x), static_cast<float>(center.y), static_cast<float>(center.z)),
+            JPH::Quat::sRotation(JPH::Vec3::sAxisX(), static_cast<float>(pitch)),
+            new JPH::BoxShape(extent, std::min({0.03f, 0.5f * extent.GetX(), 0.5f * extent.GetY(), 0.5f * extent.GetZ()})));
+    };
+    Vector frame = shape.chassisHalfExtent;
+    frame.x *= 0.65;
+    addBox(shape.chassisCenter, frame, 0);
+    for (const VehicleCharacterBox &part : shape.characterBoxes) addBox(part.center, part.halfExtent, part.pitchRadians);
+    for (std::size_t i = 0; i < 2; ++i) {
+        const WheelCollisionShape &wheel = shape.wheels[i];
+        const float width = static_cast<float>(wheel.halfWidth), radius = static_cast<float>(wheel.radius);
+        compound.AddShape(JPH::Vec3(static_cast<float>(wheel.center.x), static_cast<float>(wheel.center.y), static_cast<float>(wheel.center.z)),
+            JPH::Quat::sRotation(JPH::Vec3::sAxisZ(), -1.57079632679f), new JPH::CylinderShape(width, radius, std::min(0.03f, 0.4f * width)));
+    }
+    const JPH::ShapeSettings::ShapeResult parts = compound.Create();
+    if (parts.HasError()) return nullptr;
+    const JPH::ShapeSettings::ShapeResult result = JPH::OffsetCenterOfMassShapeSettings(massCentre - parts.Get()->GetCenterOfMass(), parts.Get()).Create();
+    return result.HasError() ? nullptr : result.Get();
+}
+
 World::Body World::addDynamicVehicleBody(const VehicleCollisionShape &shape, const BodyState &initial,
     double massKg, const VehicleWheelStates *previousWheels) {
     if (previousWheels)
@@ -642,9 +863,6 @@ World::Body World::addDynamicVehicleBody(const VehicleCollisionShape &shape, con
         controller->mDifferentials[0].mLeftRightSplit = 0.0f;
         controller->mDifferentials[0].mDifferentialRatio = 3.2f;
         settings.mController = controller.GetPtr();
-        // MotorbikeRider keeps the bike upright, also at rest. This is only
-        // a last limit against falling flat.
-        settings.mMaxPitchRollAngle = 1.02f;
     }
     else if (shape.buggy)
     {
@@ -752,8 +970,8 @@ World::Body World::addDynamicVehicleBody(const VehicleCollisionShape &shape, con
     // Motorcycle tires are round across their width and roll over to the side
     // while leaning; a square edge would push the bike upright again.
     constraint->SetVehicleCollisionTester(shape.motorcycle
-        ? new JPH::VehicleCollisionTesterCastCylinder(1, 1.0f)
-        : new JPH::VehicleCollisionTesterCastCylinder(1));
+        ? new JPH::VehicleCollisionTesterCastCylinder(SolidQueryLayer, 1.0f)
+        : new JPH::VehicleCollisionTesterCastCylinder(SolidQueryLayer));
     constraint->SetNumStepsBetweenCollisionTestActive(1);
     constraint->SetNumStepsBetweenCollisionTestInactive(1);
     // The rigid chassis still owns the only simulated mass. Separate
@@ -788,6 +1006,15 @@ World::Body World::addDynamicVehicleBody(const VehicleCollisionShape &shape, con
     }
     record.wheels = shape.wheels;
     JPH::BodyInterface &interface = this->impl->system.GetBodyInterface();
+    interface.SetCollisionGroup(this->impl->bodies.at(handle), JPH::CollisionGroup(nullptr, static_cast<JPH::CollisionGroup::GroupID>(handle), 0));
+    if (shape.motorcycle) {
+        record.ridden = interface.GetShape(this->impl->bodies.at(handle));
+        record.fallen = fallenMotorbike(shape, record.ridden->GetCenterOfMass());
+        if (!record.fallen) {
+            remove(handle);
+            return 0;
+        }
+    }
     const std::function<JPH::BodyID(const JPH::Shape *)> addProxy = [&](const JPH::Shape *proxyShape) {
         const JPH::BodyCreationSettings proxy(proxyShape,
             JPH::RVec3(initial.center.x, initial.center.y, initial.center.z),
@@ -923,6 +1150,38 @@ void World::parkVehicles() {
         this->impl->parkVehicle(entry.first, entry.second);
 }
 
+bool World::crashVehicle(Body body) {
+    const std::unordered_map<Body, Impl::VehicleRecord>::iterator it = this->impl->vehicles.find(body);
+    if (it == this->impl->vehicles.end() || !it->second.motorcycle) return false;
+    this->impl->crash(body, it->second, this->impl->system.GetBodyInterface().GetLinearVelocity(this->impl->bodies.at(body)));
+    return true;
+}
+
+bool World::vehicleCrash(Body body, VehicleCrash &result) const {
+    const std::unordered_map<Body, Impl::VehicleRecord>::const_iterator it = this->impl->vehicles.find(body);
+    if (it == this->impl->vehicles.end() || !it->second.crashed) return false;
+    result = it->second.crash;
+    result.raising = it->second.raise.has_value();
+    return true;
+}
+
+bool World::raiseVehicle(Body body, const BodyState &upright, double seconds) {
+    const std::unordered_map<Body, Impl::VehicleRecord>::iterator it = this->impl->vehicles.find(body);
+    if (it == this->impl->vehicles.end() || !it->second.crashed || it->second.raise || !(seconds > 0.0) || !(seconds < 10.0)
+        || !valid(upright.center) || !valid(upright.axisX) || !valid(upright.axisY) || !valid(upright.axisZ)) return false;
+    JPH::Mat44 rotation = JPH::Mat44::sIdentity();
+    rotation.SetAxisX(Impl::vector(upright.axisX));
+    rotation.SetAxisY(Impl::vector(upright.axisY));
+    rotation.SetAxisZ(Impl::vector(upright.axisZ));
+    Impl::VehicleRecord::Raise raise;
+    this->impl->system.GetBodyInterface().GetPositionAndRotation(this->impl->bodies.at(body), raise.from, raise.turnFrom);
+    raise.to = JPH::RVec3(upright.center.x, upright.center.y, upright.center.z);
+    raise.turnTo = rotation.GetQuaternion().Normalized();
+    raise.seconds = seconds;
+    it->second.raise = raise;
+    return true;
+}
+
 World::Body World::addTerrainMesh(Vector origin, const std::vector<Vector> &vertices,
                                   const std::vector<std::uint32_t> &indices) {
     if (!valid(origin) || vertices.size() < 3 || indices.empty() || indices.size() % 3 != 0 ||
@@ -995,8 +1254,8 @@ double World::cameraCastFraction(Vector start, Vector end, double radius, Body i
     };
     const Filter filter(it == this->impl->bodies.end() ? JPH::BodyID() : it->second, terrain);
     this->impl->system.GetNarrowPhaseQuery().CastShape(cast, settings, origin, collector,
-        this->impl->system.GetDefaultBroadPhaseLayerFilter(1),
-        this->impl->system.GetDefaultLayerFilter(1), filter);
+        this->impl->system.GetDefaultBroadPhaseLayerFilter(SolidQueryLayer),
+        this->impl->system.GetDefaultLayerFilter(SolidQueryLayer), filter);
     return collector.HadHit() ? std::clamp(static_cast<double>(collector.mHit.mFraction), 0.0, 1.0) : 1.0;
 }
 
@@ -1046,6 +1305,22 @@ World::Character World::addCharacter(Vector feet, double radius_m, double height
     this->impl->refreshCharacterContacts(record);
     return handle;
 }
+bool World::standingRoom(Vector feet, double radius_m, double height_m) const {
+    if (!valid(feet) || !(radius_m > 0.05) || !(height_m > 2.0 * radius_m)) return false;
+    const JPH::RefConst<JPH::Shape> shape = uprightCapsule(radius_m, height_m);
+    if (!shape) return false;
+    class Solid final : public JPH::BodyFilter {
+    public:
+        bool ShouldCollideLocked(const JPH::Body &body) const override { return body.GetUserData() != TerrainUserData; }
+    };
+    const Solid solid;
+    const JPH::RVec3 at(feet.x, feet.y, feet.z);
+    JPH::AnyHitCollisionCollector<JPH::CollideShapeCollector> collector;
+    this->impl->system.GetNarrowPhaseQuery().CollideShape(shape, JPH::Vec3::sReplicate(1.0f),
+        JPH::RMat44::sTranslation(at).PreTranslated(shape->GetCenterOfMass()), {}, at, collector,
+        JPH::BroadPhaseLayerFilter(), this->impl->walkingFilter, solid);
+    return !collector.HadHit();
+}
 bool World::removeCharacter(Character character) {
     const std::map<Character, Impl::CharacterRecord>::iterator it = this->impl->characters.find(character);
     if (it == this->impl->characters.end()) return false;
@@ -1072,7 +1347,7 @@ bool World::setCharacterHeight(Character character, double height_m) {
     if (!shape) return false;
     // Shrinking always fits; growing only where nothing is overhead.
     const float penetration = height_m < record.height ? FLT_MAX : 0.05f;
-    if (!record.body->SetShape(shape, penetration, JPH::BroadPhaseLayerFilter(), JPH::ObjectLayerFilter(),
+    if (!record.body->SetShape(shape, penetration, JPH::BroadPhaseLayerFilter(), this->impl->walkingFilter,
                                JPH::BodyFilter(), JPH::ShapeFilter(), this->impl->allocator)) return false;
     record.height = height_m;
     return true;
@@ -1105,6 +1380,158 @@ bool World::characterState(Character character, CharacterState &result) const {
         ? Vector{normal.GetX(), normal.GetY(), normal.GetZ()} : Vector{0, 1, 0};
     return true;
 }
+std::vector<CharacterHit> World::takeCharacterHits() {
+    return std::exchange(this->impl->hits, {});
+}
+namespace {
+// Nearest distance between two lines from a to b and from c to d.
+float lineDistance(JPH::Vec3 a, JPH::Vec3 b, JPH::Vec3 c, JPH::Vec3 d) {
+    float nearest = FLT_MAX;
+    constexpr int Parts = 8;
+    for (int i = 0; i <= Parts; ++i) {
+        const JPH::Vec3 p = a + (b - a) * (static_cast<float>(i) / Parts);
+        const JPH::Vec3 along = d - c;
+        const float length = along.LengthSq();
+        const float t = length > 1e-8f ? std::clamp((p - c).Dot(along) / length, 0.0f, 1.0f) : 0.0f;
+        nearest = std::min(nearest, (c + along * t - p).Length());
+    }
+    return nearest;
+}
+}
+World::Ragdoll World::addRagdoll(std::span<const RagdollPart> parts, Body through) {
+    if (parts.empty() || parts.size() > 32 || this->impl->ragdolls.size() >= 16) return 0;
+    JPH::Vec3 (*const vec3)(Vector) = Impl::vector;
+    for (std::size_t i = 0; i < parts.size(); ++i) {
+        const RagdollPart &part = parts[i];
+        const BodyState &pose = part.pose;
+        if (!valid(pose.center) || !valid(pose.axisX) || !valid(pose.axisY) || !valid(pose.axisZ) || !valid(pose.linearVelocity)
+            || !valid(pose.angularVelocity) || !valid(part.from) || !valid(part.to) || !valid(part.bone) || !valid(part.middle)
+            || !valid(part.hinge) || !(part.radius > 0.01) || !(part.radius < 1.0) || !(part.massKg > 0.1) || !(part.massKg < 500.0)
+            || (i == 0 ? part.parent != -1 : part.parent < 0 || part.parent >= static_cast<int>(i))
+            || vec3(pose.axisX).Cross(vec3(pose.axisY)).Dot(vec3(pose.axisZ)) < 0.99f
+            || vec3(part.bone).Length() < 0.5f || vec3(part.middle).Length() < 0.5f || vec3(part.hinge).Length() < 0.5f) return 0;
+    }
+    const Ragdoll handle = this->impl->next++;
+    Impl::RagdollRecord record;
+    record.filter = new RagdollFilter(static_cast<JPH::CollisionGroup::GroupID>(handle), parts.size());
+    record.through = through;
+    if (through != 0) record.filter->setThrough(static_cast<JPH::CollisionGroup::GroupID>(through));
+    std::vector<JPH::Quat> turned;
+    std::vector<std::pair<JPH::Vec3, JPH::Vec3>> lines;
+    JPH::BodyInterface &interface = this->impl->system.GetBodyInterface();
+    for (std::size_t i = 0; i < parts.size(); ++i) {
+        const RagdollPart &part = parts[i];
+        JPH::Mat44 rotation = JPH::Mat44::sIdentity();
+        rotation.SetAxisX(vec3(part.pose.axisX));
+        rotation.SetAxisY(vec3(part.pose.axisY));
+        rotation.SetAxisZ(vec3(part.pose.axisZ));
+        turned.push_back(rotation.GetQuaternion().Normalized());
+        const JPH::Vec3 from = vec3(part.from), to = vec3(part.to);
+        const float half = 0.5f * (to - from).Length(), radius = static_cast<float>(part.radius);
+        JPH::RefConst<JPH::Shape> round;
+        if (half > 0.002f) round = new JPH::CapsuleShape(half, radius);
+        else round = new JPH::SphereShape(radius);
+        const JPH::ShapeSettings::ShapeResult shape = JPH::RotatedTranslatedShapeSettings(0.5f * (from + to),
+            JPH::Quat::sFromTo(JPH::Vec3::sAxisY(), (to - from).NormalizedOr(JPH::Vec3::sAxisY())), round).Create();
+        const JPH::RVec3 place(part.pose.center.x, part.pose.center.y, part.pose.center.z);
+        JPH::BodyID id;
+        if (!shape.HasError()) {
+            JPH::BodyCreationSettings settings(shape.Get(), place, turned.back(), JPH::EMotionType::Dynamic, RagdollLayer);
+            settings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
+            settings.mMassPropertiesOverride.mMass = static_cast<float>(part.massKg);
+            // Thin limbs in long chains would tremble.
+            settings.mInertiaMultiplier = 2.5f;
+            settings.mCollisionGroup = JPH::CollisionGroup(record.filter, static_cast<JPH::CollisionGroup::GroupID>(handle), static_cast<JPH::uint32>(i));
+            settings.mLinearVelocity = vec3(part.pose.linearVelocity);
+            settings.mAngularVelocity = vec3(part.pose.angularVelocity);
+            settings.mFriction = 0.75f;
+            settings.mRestitution = 0.05f;
+            settings.mLinearDamping = 0.05f;
+            settings.mAngularDamping = 0.6f;
+            settings.mMotionQuality = JPH::EMotionQuality::LinearCast;
+            settings.mMaxLinearVelocity = 45.0f;
+            settings.mMaxAngularVelocity = 25.0f;
+            settings.mNumVelocityStepsOverride = 16;
+            settings.mNumPositionStepsOverride = 6;
+            id = interface.CreateAndAddBody(settings, JPH::EActivation::Activate);
+        }
+        if (id.IsInvalid()) {
+            this->impl->removeRagdoll(record);
+            return 0;
+        }
+        record.parts.push_back(id);
+        record.previous.emplace_back(place, turned.back());
+        const JPH::Vec3 away(place - JPH::RVec3(parts[0].pose.center.x, parts[0].pose.center.y, parts[0].pose.center.z));
+        lines.emplace_back(away + turned.back() * from, away + turned.back() * to);
+        for (std::size_t other = 0; other < i; ++other)
+            if (part.parent == static_cast<int>(other) || lineDistance(lines[i].first, lines[i].second, lines[other].first, lines[other].second)
+                    < radius + static_cast<float>(parts[other].radius) + 0.02f)
+                record.filter->setTouching(i, other);
+        if (i == 0) continue;
+        JPH::SwingTwistConstraintSettings joint;
+        const JPH::Vec3 bone = vec3(part.bone).Normalized(), middle = vec3(part.middle).Normalized();
+        const JPH::Vec3 hinge = (vec3(part.hinge) - bone * bone.Dot(vec3(part.hinge))).NormalizedOr(bone.GetNormalizedPerpendicular());
+        const JPH::Quat parent = turned[static_cast<std::size_t>(part.parent)];
+        joint.mPosition1 = joint.mPosition2 = place;
+        joint.mTwistAxis1 = parent * middle;
+        joint.mPlaneAxis1 = parent * (JPH::Quat::sFromTo(bone, middle) * hinge);
+        joint.mTwistAxis2 = turned.back() * bone;
+        joint.mPlaneAxis2 = turned.back() * hinge;
+        joint.mPlaneHalfConeAngle = static_cast<float>(part.bend);
+        joint.mNormalHalfConeAngle = static_cast<float>(part.aside);
+        joint.mTwistMinAngle = -static_cast<float>(part.twist);
+        joint.mTwistMaxAngle = static_cast<float>(part.twist);
+        joint.mMaxFrictionTorque = static_cast<float>(part.stiffness);
+        const JPH::BodyID pair[2] = {record.parts[static_cast<std::size_t>(part.parent)], id};
+        JPH::Ref<JPH::Constraint> constraint;
+        {
+            const JPH::BodyLockMultiWrite lock(this->impl->system.GetBodyLockInterface(), pair, 2);
+            if (lock.GetBody(0) != nullptr && lock.GetBody(1) != nullptr)
+                constraint = joint.Create(*lock.GetBody(0), *lock.GetBody(1));
+        }
+        if (constraint == nullptr) {
+            this->impl->removeRagdoll(record);
+            return 0;
+        }
+        this->impl->system.AddConstraint(constraint);
+        record.joints.push_back(constraint);
+    }
+    this->impl->ragdolls.emplace(handle, std::move(record));
+    return handle;
+}
+bool World::removeRagdoll(Ragdoll ragdoll) {
+    const std::map<Ragdoll, Impl::RagdollRecord>::iterator it = this->impl->ragdolls.find(ragdoll);
+    if (it == this->impl->ragdolls.end()) return false;
+    this->impl->removeRagdoll(it->second);
+    this->impl->ragdolls.erase(it);
+    return true;
+}
+bool World::ragdollState(Ragdoll ragdoll, std::vector<BodyState> &parts) const {
+    const std::map<Ragdoll, Impl::RagdollRecord>::const_iterator it = this->impl->ragdolls.find(ragdoll);
+    if (it == this->impl->ragdolls.end()) return false;
+    const float share = static_cast<float>(std::clamp(this->impl->accumulator / StepSeconds, 0.0, 1.0));
+    const JPH::BodyInterface &interface = this->impl->system.GetBodyInterface();
+    Vector (*const vector)(JPH::Vec3) = [](JPH::Vec3 value) { return Vector{value.GetX(), value.GetY(), value.GetZ()}; };
+    parts.clear();
+    for (std::size_t i = 0; i < it->second.parts.size(); ++i) {
+        JPH::RVec3 place;
+        JPH::Quat turn;
+        interface.GetPositionAndRotation(it->second.parts[i], place, turn);
+        const std::pair<JPH::RVec3, JPH::Quat> &before = it->second.previous[i];
+        const JPH::RVec3 shown = before.first + JPH::Vec3(place - before.first) * share;
+        const JPH::Quat turned = before.second.SLERP(turn, share).Normalized();
+        BodyState state;
+        state.center = {shown.GetX(), shown.GetY(), shown.GetZ()};
+        state.axisX = vector(turned * JPH::Vec3::sAxisX());
+        state.axisY = vector(turned * JPH::Vec3::sAxisY());
+        state.axisZ = vector(turned * JPH::Vec3::sAxisZ());
+        state.linearVelocity = vector(interface.GetLinearVelocity(it->second.parts[i]));
+        state.angularVelocity = vector(interface.GetAngularVelocity(it->second.parts[i]));
+        if (!valid(state.center) || !valid(state.linearVelocity)) return false;
+        parts.push_back(state);
+    }
+    return true;
+}
 bool World::advance(double seconds) {
     if (!std::isfinite(seconds) || seconds < 0) return false;
     constexpr double step = StepSeconds;
@@ -1113,9 +1540,22 @@ bool World::advance(double seconds) {
         this->impl->accumulator = std::max(0.0, this->impl->accumulator - step);
         this->impl->wakeVehiclesAfterGeometryChange();
         this->impl->advanceVehicleDrivers(step);
+        std::vector<std::pair<Body, JPH::Vec3>> ridden;
+        for (std::pair<const Body, Impl::VehicleRecord> &entry : this->impl->vehicles)
+            if (entry.second.crashed) this->impl->advanceCrashed(entry.first, entry.second, step);
+            else if (entry.second.motorcycle)
+                ridden.emplace_back(entry.first, this->impl->system.GetBodyInterface().GetLinearVelocity(this->impl->bodies.at(entry.first)));
+        for (std::pair<const Ragdoll, Impl::RagdollRecord> &entry : this->impl->ragdolls) {
+            this->impl->leaveVehicle(entry.second, step);
+            for (std::size_t part = 0; part < entry.second.parts.size(); ++part)
+                this->impl->system.GetBodyInterface().GetPositionAndRotation(entry.second.parts[part], entry.second.previous[part].first,
+                                                                             entry.second.previous[part].second);
+        }
+        this->impl->findHits(static_cast<float>(step));
         for (std::pair<const Character, Impl::CharacterRecord> &entry : this->impl->characters)
             this->impl->advanceCharacter(entry.second, static_cast<float>(step));
         if (this->impl->system.Update(static_cast<float>(step), 1, &this->impl->allocator, &this->impl->jobs) != JPH::EPhysicsUpdateError::None) return false;
+        this->impl->watchMotorbikes(ridden, static_cast<float>(step));
         for (std::pair<const Body, Impl::VehicleRecord> &entry : this->impl->vehicles)
             this->impl->syncVehicleProxies(entry.first, entry.second);
     }

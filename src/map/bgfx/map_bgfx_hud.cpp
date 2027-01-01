@@ -702,7 +702,13 @@ QString MapBgfxHud::walkingTitle() const
         return QStringList{tr("Left click: put down"), tr("Mouse wheel: turn"), tr("%1: cancel").arg(keyName(QStringLiteral("Esc")))}.join(HintSeparator);
     QString title;
     QStringList hints;
-    if (this->boarding_stage)
+    if (this->fallen)
+    {
+        title = tr("Fallen over");
+        if (this->may_rise)
+            hints.append(tr("Any movement key: get up"));
+    }
+    else if (this->boarding_stage)
     {
         title = MapGlobeBoarding::isExitStage(*this->boarding_stage) ? tr("Exiting SHERP") : tr("Boarding SHERP");
         hints.append(tr("Left click: cancel"));
@@ -721,7 +727,8 @@ QString MapBgfxHud::walkingTitle() const
         {
             addHint(hints, tr("%1: vehicles and people"), keyName(keys.menu));
             if (this->interaction != Interaction::None)
-                hints.append(this->interaction == Interaction::Person ? tr("Left click: talk") : tr("Left click: get in"));
+                hints.append(this->interaction == Interaction::Person ? tr("Left click: talk")
+                             : this->interaction == Interaction::LyingVehicle ? tr("Left click: pick up") : tr("Left click: get in"));
         }
     }
     addHint(hints, tr("%1: return to map"), keyName(keys.leave));

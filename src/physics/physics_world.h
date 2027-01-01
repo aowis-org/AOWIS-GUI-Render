@@ -3,6 +3,7 @@
 #include <array>
 #include <memory>
 #include <cstdint>
+#include <span>
 #include <vector>
 
 namespace aowis::physics {
@@ -80,6 +81,28 @@ struct VehicleDriveState {
     double leftMps = 0;
     double rightMps = 0;
 };
+// How a motorbike fell over.
+struct VehicleCrash {
+    Vector velocityBefore; // of the bike, m/s
+    Vector velocityAfter;
+    bool raising = false;  // being put back on its wheels
+};
+// A part of somebody who falls without any control. Everything about its form
+// is in the axes of the body at rest (X/right, Y/up, Z/backwards), measured
+// from the joint that it hangs on.
+struct RagdollPart {
+    int parent = -1;       // an earlier part; the first one has none
+    BodyState pose;        // center: the joint; the axes turn it out of the rest pose
+    Vector from, to;       // ends of a capsule
+    double radius = 0.05;
+    double massKg = 1.0;
+    Vector bone{0, 1, 0};   // it turns about this direction by up to twist,
+    Vector middle{0, 1, 0}; // which points there, seen from the parent, in the middle of its range
+    Vector hinge{1, 0, 0};  // across the bone; about it by up to bend, about the third direction up to aside
+    double bend = 0.5, aside = 0.5, twist = 0.5; // radians
+    double stiffness = 2.0;                      // friction of the joint, Nm
+};
+struct CharacterHit;
 enum class CharacterGroundState { OnGround, OnSteepGround, NotSupported, InAir };
 struct CharacterState {
     Vector feet;
@@ -98,6 +121,7 @@ class World final {
 public:
     using Body = std::uint64_t;
     using Character = std::uint64_t;
+    using Ragdoll = std::uint64_t;
     World();
     ~World();
     World(const World &) = delete;
@@ -130,6 +154,13 @@ public:
     bool parkVehicle(Body body);
     // The same for every vehicle at once (on an input/coverage/session interruption).
     void parkVehicles();
+    // A motorbike falls over when it is hit hard or leans too far. Then nothing
+    // holds it up any more until it is put back on its wheels. Other vehicles
+    // never do that.
+    bool crashVehicle(Body body);
+    bool vehicleCrash(Body body, VehicleCrash &result) const;
+    // Lifts it to this pose within some seconds; there it stands, parked.
+    bool raiseVehicle(Body body, const BodyState &upright, double seconds);
     // Static triangle mesh, local metres relative to origin; winding faces the collidable side.
     Body addTerrainMesh(Vector origin, const std::vector<Vector> &vertices,
                         const std::vector<std::uint32_t> &indices);
@@ -139,6 +170,9 @@ public:
     // One means clear; zero means blocked or invalid input.
     // Without terrain only boxes and vehicles count.
     double cameraCastFraction(Vector start, Vector end, double radius, Body ignored = 0, bool terrain = true) const;
+    // Room for somebody who stands here: no vehicle with its wheels and no box.
+    // The ground does not count.
+    bool standingRoom(Vector feet, double radius_m, double height_m) const;
     // Virtual walking characters, at most 16. They are solid to each other.
     // Feet are the bottom of the upright capsule (not its center or the camera);
     // height is total height. Returns 0 on invalid dimensions or position.
@@ -153,10 +187,27 @@ public:
     // Queue one grounded jump for the next fixed step.
     bool requestCharacterJump(Character character);
     bool characterState(Character character, CharacterState &result) const;
+    // Who was hit by a moving vehicle since the last call. They keep their place
+    // until the caller does something about it.
+    std::vector<CharacterHit> takeCharacterHits();
+    // Somebody who falls: the first part is the one all others hang on. Moves
+    // with the given velocities, through `through` as long as he is still inside
+    // of it. Walking characters, wheels and cameras do not notice him. Returns 0
+    // for invalid parts.
+    Ragdoll addRagdoll(std::span<const RagdollPart> parts, Body through = 0);
+    bool removeRagdoll(Ragdoll ragdoll);
+    // One per part, as RagdollPart::pose, evenly between the last two steps.
+    bool ragdollState(Ragdoll ragdoll, std::vector<BodyState> &parts) const;
     // Advances at 60 Hz, with at most eight steps per call. Excess time is dropped.
     bool advance(double seconds);
 private:
     struct Impl;
     std::unique_ptr<Impl> impl;
+};
+struct CharacterHit {
+    World::Character character = 0;
+    World::Body vehicle = 0;
+    Vector characterVelocity;
+    Vector vehicleVelocity; // where it hit
 };
 }

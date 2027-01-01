@@ -1,0 +1,208 @@
+#include "geo/geo_wgs84_ellipsoid.h"
+#include "map/core/map_model.h"
+#include "map/render/map_globe_surface_preparation.h"
+#include "map/render/map_globe_terrain_body_cache.h"
+#include "map/render/map_globe_terrain_physics.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+
+// A whole ride that ends at an obstacle, and somebody who is run over, as the
+// map view plays it.
+namespace
+{
+int failures = 0;
+void check(bool ok, const char *what)
+{
+    if (ok)
+        return;
+    std::fprintf(stderr, "FAIL: %s\n", what);
+    ++failures;
+}
+
+constexpr double Frame = 1.0 / 60.0;
+constexpr double Lon = 8.6821, Lat = 50.1109;
+const MapGlobeVehicleBounds SherpBounds{{-1.2, 0, -1.7}, {1.2, 2.3, 1.7}};
+const MapGlobeVehicleBounds BikeBounds{{-.45, 0, -1.15}, {.45, 1.51, 1.15}};
+
+aowis::physics::VehicleCollisionShape bikeShape()
+{
+    aowis::physics::VehicleCollisionShape bike;
+    bike.motorcycle = true;
+    bike.chassisCenter = {0, .025, .053};
+    bike.chassisHalfExtent = {.30, .37, .62};
+    bike.wheels[0] = {{0, -.391, -.792}, .363, .09};
+    bike.wheels[1] = {{0, -.407, .808}, .347, .125};
+    bike.characterBoxes = {{{0, .465, -.35}, {.45, .09, .13}, 0}, {{0, .605, -.53}, {.20, .15, .09}, 0}};
+    return bike;
+}
+
+double away(const GeoWgs84Ellipsoid::EcefPositionD &a, const GeoWgs84Ellipsoid::EcefPositionD &b)
+{
+    return std::hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+}
+
+struct Session
+{
+    MapModel model;
+    MapGlobeSurfacePreparation surface{&this->model};
+    MapGlobeTerrainPhysics physics;
+    std::vector<MapGlobeVehiclePlacement> vehicles;
+    aowis::physics::VehicleCollisionShape bike = bikeShape();
+    MapGlobeWalking walking;
+    // Of the camera in one frame [m, degrees].
+    double farthest_jump = 0.0, farthest_turn = 0.0;
+
+    explicit Session(double heading) : walking(Lon, Lat, 0.05, heading)
+    {
+        const QSize viewport(1280, 720);
+        this->model.setCenter(Lon, Lat);
+        this->model.setViewMode(MapViewMode::Globe, viewport);
+        this->model.setViewGlobeDistanceM(5000.0);
+        this->model.setGlobeEyePose(this->walking.eyePose());
+        this->surface.setRenderOriginEcef(this->walking.feetPosition());
+        this->surface.prepareVisibleWindow(viewport);
+    }
+    void place(std::uint64_t id, MapGlobeVehicleKind kind, double east, double north, double heading)
+    {
+        double lon = 0, lat = 0;
+        GeoWgs84Ellipsoid::offsetGeodetic(Lon, Lat, east, north, &lon, &lat);
+        MapGlobeVehiclePlacement vehicle{id, lon, lat, 0, heading};
+        vehicle.kind = kind;
+        this->vehicles.push_back(vehicle);
+    }
+    MapGlobeWalkingStep frame(double right, double forward, bool running = false)
+    {
+        const MapGlobeEyePose eye = this->walking.eyePose();
+        for (int i = 0; i < 64 && this->physics.sync(this->surface, eye); ++i)
+            continue;
+        this->physics.syncVehicleColliders(this->surface, this->vehicles, SherpBounds, eye, nullptr, BikeBounds, &this->bike);
+        this->walking.advanceCamera(Frame);
+        const MapGlobeWalkingStep step = this->physics.advanceWalking(this->surface, this->walking, right, forward, Frame, running);
+        this->physics.captureVehicleStates(this->vehicles);
+        const MapGlobeEyePose now = this->walking.eyePose();
+        this->farthest_jump = std::max(this->farthest_jump, away(eye.eye, now.eye));
+        const QVector3D before = eye.orientation.rotatedVector(QVector3D(0, 0, -1)), after = now.orientation.rotatedVector(QVector3D(0, 0, -1));
+        this->farthest_turn = std::max(this->farthest_turn, std::acos(std::min(1.0, double(QVector3D::dotProduct(before, after)))) * 57.2957795);
+        return step;
+    }
+    void run(double seconds, double right = 0, double forward = 0)
+    {
+        for (int i = 0; i < int(std::lround(seconds / Frame)); ++i)
+            frame(right, forward);
+    }
+    const MapGlobeTerrainPhysics::Fallen *fallen() const { return this->physics.fallen(MapGlobeTerrainPhysics::Player); }
+    bool mount() { return this->physics.toggleMotorbikeDriving(this->surface, this->walking, BikeBounds, this->vehicles); }
+};
+
+void ride(bool outside)
+{
+    Session session(0.0);
+    session.place(1, MapGlobeVehicleKind::Motorbike, 1.2, 0.2, 0.0);
+    session.place(2, MapGlobeVehicleKind::Sherp, 1.2, 45.0, 90.0);
+    session.walking.setOutsideView(outside);
+    session.run(2.5);
+    check(session.mount() && session.walking.drivingVehicle(), "on the motorbike");
+    session.run(0.5);
+    for (int i = 0; i < 900 && !session.fallen(); ++i)
+    {
+        session.farthest_jump = session.farthest_turn = 0.0;
+        session.frame(0, 1);
+    }
+    check(session.fallen() != nullptr, "the ride ends at the obstacle");
+    check(!session.walking.drivingVehicle() && !session.physics.drivingVehicle() && session.walking.falling(), "thrown off");
+    check(session.walking.followCamera(), "seen from outside");
+    if (outside)
+        check(session.farthest_jump < 0.7 && session.farthest_turn < 1.0, "the camera stays where it was");
+    const double heading = session.walking.headingDeg();
+    session.farthest_jump = session.farthest_turn = 0.0;
+    // The key is still held.
+    session.run(6.5, 0, 1);
+    std::printf("fall: camera %.2f m and %.2f degrees per frame at most\n", session.farthest_jump, session.farthest_turn);
+    check(session.farthest_jump < 0.7 && session.farthest_turn < 1.0, "a calm camera");
+    check(session.walking.headingDeg() == heading, "that keeps its direction");
+    check(session.fallen() && session.fallen()->may_rise && session.fallen()->rising < 0.0, "a key held since before does not count");
+    session.run(3.0);
+    check(session.fallen() && session.fallen()->rising < 0.0, "stays down without a key");
+    session.farthest_jump = session.farthest_turn = 0.0;
+    session.frame(0, 1);
+    check(session.fallen() && session.fallen()->rising >= 0.0, "a movement key gets him up");
+    session.run(1.2);
+    check(!session.fallen() && !session.walking.falling() && session.walking.posture().low() > 0.0, "first flat, then on his knees");
+    for (int i = 0; i < 300 && session.walking.posture().low() > 0.02; ++i)
+        session.frame(0, 0);
+    std::printf("getting up: camera %.2f m and %.2f degrees per frame at most\n", session.farthest_jump, session.farthest_turn);
+    if (outside)
+        check(session.farthest_jump < 0.2 && session.farthest_turn < 1.0, "calm on the way up as well");
+    session.run(0.2);
+    check(session.walking.posture().low() < 0.01 && session.walking.followCamera() == outside, "stands, seen as before");
+    check(std::abs(session.walking.groundHeightM()) < 0.15, "on the ground");
+
+    // The bike.
+    check(session.vehicles[0].fallen, "the motorbike lies there");
+    const GeoWgs84Ellipsoid::EcefPositionD at{session.vehicles[0].physical_state->center.x, session.vehicles[0].physical_state->center.y,
+                                              session.vehicles[0].physical_state->center.z};
+    for (int i = 0; i < 1500 && !session.physics.lyingMotorbikeInReach(session.walking, session.vehicles); ++i)
+    {
+        const GeoWgs84Ellipsoid::LocalFrame frame = GeoWgs84Ellipsoid::localFrameAtGeodetic(session.walking.longitudeDeg(), session.walking.latitudeDeg(), 0);
+        const GeoWgs84Ellipsoid::EcefPositionD feet = session.walking.feetPosition();
+        const QVector3D way(float(at.x - feet.x), float(at.y - feet.y), float(at.z - feet.z));
+        const double wanted = std::atan2(QVector3D::dotProduct(way, frame.east), QVector3D::dotProduct(way, frame.north)) * 57.2957795;
+        session.walking.look(std::remainder(wanted - session.walking.headingDeg(), 360.0), 0);
+        session.frame(0, 1);
+    }
+    check(session.physics.vehicleInReach(session.walking, BikeBounds, session.vehicles, MapGlobeVehicleKind::Motorbike), "in reach");
+    check(session.mount() && !session.walking.drivingVehicle(), "the first click picks it up");
+    session.run(0.3);
+    check(!session.physics.vehicleInReach(session.walking, BikeBounds, session.vehicles, MapGlobeVehicleKind::Motorbike), "not while it is on its way");
+    session.run(2.5);
+    check(!session.vehicles[0].fallen, "it stands");
+    check(session.mount() && session.walking.drivingVehicle(), "the second one gets on");
+}
+
+void runOver()
+{
+    Session session(90.0);
+    session.place(1, MapGlobeVehicleKind::Sherp, 0.0, -14.0, 0.0);
+    session.walking.setOutsideView(true);
+    session.run(1.0);
+    const GeoWgs84Ellipsoid::EcefPositionD beside = [&]
+    {
+        double lon = 0, lat = 0;
+        GeoWgs84Ellipsoid::offsetGeodetic(Lon, Lat, 1.0, 1.0, &lon, &lat);
+        return GeoWgs84Ellipsoid::geodeticToEcefD(lon, lat, 0);
+    }();
+    const int other = session.physics.addCompanion({}, beside);
+    session.run(1.5);
+    bool hit = false;
+    for (int i = 0; i < 600 && !(session.fallen() && session.physics.fallen(other)); ++i)
+    {
+        session.physics.setVehicleDriveInput(1, {1, 0, true});
+        session.frame(0, 0);
+        hit = hit || session.fallen();
+    }
+    check(hit, "run over");
+    session.run(5.0);
+    check(session.fallen() && session.fallen()->may_rise, "lies there");
+    check(away(session.walking.feetPosition(), GeoWgs84Ellipsoid::geodeticToEcefD(Lon, Lat, 0)) > 0.5, "some way off");
+    check(session.physics.companionInReach(session.walking) == 0, "nobody to talk to");
+    session.frame(1, 0);
+    session.run(3.5);
+    check(!session.fallen() && session.walking.posture().low() < 0.01, "and gets up");
+    session.run(4.0);
+    check(session.physics.fallen(other) == nullptr, "the other one by himself");
+    const std::vector<MapGlobeTerrainPhysics::Companion> &all = session.physics.companions();
+    check(all.size() == 1 && all[0].place == MapGlobeTerrainPhysics::Companion::Place::OnFoot, "and is still there");
+}
+}
+
+int main()
+{
+    ride(true);
+    ride(false);
+    runOver();
+    if (failures == 0)
+        std::puts("falls: ok");
+    return failures == 0 ? 0 : 1;
+}

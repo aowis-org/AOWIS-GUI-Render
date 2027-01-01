@@ -118,7 +118,22 @@ public:
         this->outside_view = !this->outside_view;
         this->follow_distance_m = -1.0;
     }
-    bool followCamera() const { return this->outside_view && !this->driving_vehicle && !this->boarding_pose; }
+    bool followCamera() const
+    {
+        return (this->outside_view || this->fall_shown) && !this->driving_vehicle && !this->boarding_pose;
+    }
+    // Thrown off a vehicle or knocked over: always seen from outside, until he
+    // stands again. The camera stays where it is at first, keeps its direction and
+    // looks at a point this far above the feet.
+    void beginFall(const GeoWgs84Ellipsoid::EcefPositionD &feet, double pivot_m);
+    void setFallPivotM(double pivot_m) { if (this->fall_pivot_m) this->fall_pivot_m = pivot_m; }
+    bool falling() const { return this->fall_pivot_m.has_value(); }
+    // Lies flat on the ground now and gets up from there.
+    void endFall();
+    // From the beginning until he stands.
+    bool fallView() const { return this->fall_shown; }
+    // Back to the camera that the player chose.
+    bool endFallView();
     // Always, however close the camera is: it then passes the figure at
     // the shoulder instead of going through it.
     bool playerFigureVisible() const { return followCamera(); }
@@ -220,6 +235,10 @@ private:
     double elevation_deg = 0.0;
     bool jump_requested = false;
     bool outside_view = false;
+    bool fall_shown = false;
+    std::optional<double> fall_pivot_m;
+    // From where the camera should be to where it still is; fades away.
+    std::optional<QVector3D> camera_lag;
     double follow_scale = 1.0;
     double follow_scale_wanted = 1.0;
     double eyes_share = 0.0;

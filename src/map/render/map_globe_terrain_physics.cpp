@@ -33,6 +33,8 @@ constexpr double PhysicsFrameRadiusM = 2000.0;
 // room for streaming and for motion during the next bounded physics tick.
 constexpr double VehicleSimulationRadiusM = MapGlobeWalkCoverage::RadiusM - 50.0;
 constexpr double VehicleClearanceM = 0.15;
+// What the camera looks at while somebody falls and lies.
+constexpr double FallPivotAboveHipsM = 0.35;
 constexpr double VehicleMassKg = 1500.0; // Provisional suspended-body mass, not a vehicle specification.
 
 bool liftNewVehicleAboveTerrain(const MapGlobeSurfacePreparation &surface,
@@ -566,7 +568,12 @@ bool MapGlobeTerrainPhysics::sync(const MapGlobeSurfacePreparation &surface, con
     {
         const aowis::physics::Vector local = this->impl->frame.toLocal(ecef);
         if (std::hypot(local.x, local.y, local.z) > PhysicsFrameRadiusM)
+        {
             this->impl.reset();
+            // Whoever is falling lies where he is.
+            for (std::pair<const int, Fall> &own : this->falls)
+                own.second.ragdoll = 0;
+        }
     }
     if (surface.windowDirty())
     {
@@ -746,7 +753,7 @@ bool MapGlobeTerrainPhysics::setCompanionBehaviour(int id, Companion::Behaviour 
 bool MapGlobeTerrainPhysics::carryCompanion(int id, const GeoWgs84Ellipsoid::EcefPositionD &feet)
 {
     for (Companion &own : this->player_companions)
-        if (own.id == id && own.place == Companion::Place::OnFoot && std::isfinite(feet.x) && std::isfinite(feet.y) && std::isfinite(feet.z))
+        if (own.id == id && own.place == Companion::Place::OnFoot && !this->falls.contains(id) && std::isfinite(feet.x) && std::isfinite(feet.y) && std::isfinite(feet.z))
         {
             own.carried = true;
             own.feet = feet;
@@ -771,8 +778,7 @@ bool MapGlobeTerrainPhysics::personFits(const GeoWgs84Ellipsoid::EcefPositionD &
     if (!this->impl)
         return true;
     const aowis::physics::Vector at = this->impl->frame.toLocal({feet.x, feet.y, feet.z});
-    return this->impl->world.cameraCastFraction({at.x, at.y + RadiusM, at.z}, {at.x, at.y + MapGlobeWalking::StandingHeightM - RadiusM, at.z},
-                                                RadiusM, 0, false) >= 0.999;
+    return this->impl->world.standingRoom(at, RadiusM, MapGlobeWalking::StandingHeightM);
 #else
     (void)feet;
     return true;
@@ -796,7 +802,7 @@ int MapGlobeTerrainPhysics::companionInReach(const MapGlobeWalking &walking) con
 {
     constexpr double ReachM = 2.4;
     constexpr double AsideDeg = 38.0;
-    if (drivingVehicle() || walking.drivingVehicle() || walking.boardingVehicle())
+    if (drivingVehicle() || walking.drivingVehicle() || walking.boardingVehicle() || walking.falling())
         return 0;
     const GeoWgs84Ellipsoid::EcefPositionD player = walking.feetPosition();
     const GeoWgs84Ellipsoid::LocalFrame frame = GeoWgs84Ellipsoid::localFrameAtGeodetic(
@@ -805,7 +811,7 @@ int MapGlobeTerrainPhysics::companionInReach(const MapGlobeWalking &walking) con
     double best = AsideDeg;
     for (const Companion &one : this->player_companions)
     {
-        if (one.place != Companion::Place::OnFoot)
+        if (one.place != Companion::Place::OnFoot || this->falls.contains(one.id))
             continue;
         const QVector3D away(float(one.feet.x - player.x), float(one.feet.y - player.y), float(one.feet.z - player.z));
         const double east = double(QVector3D::dotProduct(away, frame.east)), north = double(QVector3D::dotProduct(away, frame.north));
@@ -835,6 +841,12 @@ void MapGlobeTerrainPhysics::dismissCompanions()
 void MapGlobeTerrainPhysics::removeCompanionBody(int id)
 {
 #ifdef AOWIS_RENDER_HAS_PHYSICS
+    if (const std::map<int, Fall>::iterator fall = this->falls.find(id); fall != this->falls.end())
+    {
+        if (this->impl && fall->second.ragdoll != 0)
+            this->impl->world.removeRagdoll(fall->second.ragdoll);
+        this->falls.erase(fall);
+    }
     if (!this->impl)
         return;
     const std::map<int, aowis::physics::World::Character>::iterator body = this->impl->companions.find(id);
@@ -960,6 +972,8 @@ void MapGlobeTerrainPhysics::steerCompanion(std::size_t index, const MapGlobeSur
     using aowis::physics::Vector;
     Companion &own = this->player_companions[index];
     CompanionMind &own_mind = this->companion_minds[index];
+    if (advanceCompanionFall(index, surface, seconds))
+        return;
     if (own.carried)
     {
         removeCompanionBody(own.id);
@@ -1145,6 +1159,532 @@ void MapGlobeTerrainPhysics::followCompanions()
 #endif
 }
 
+bool MapGlobeTerrainPhysics::followPlayer(MapGlobeWalking &walking, const aowis::physics::Vector &feet, double seconds)
+{
+#ifdef AOWIS_RENDER_HAS_PHYSICS
+    using aowis::physics::Vector;
+    if (!walking.followCamera())
+        return false;
+    // Keep terrain and vehicles out of the line from the player's back
+    // to the camera; the player's own capsule is not part of the query.
+    constexpr double radius = 0.18;
+    const GeoWgs84Ellipsoid::EcefPositionD pivot = walking.followPivot();
+    const QVector3D direction = walking.followDirection();
+    // It may have to stand back behind somebody.
+    const double distance = walking.followRequestedDistanceM() + 2.0;
+    const Vector start = this->impl->frame.toLocal({pivot.x, pivot.y, pivot.z});
+    const Vector end = this->impl->frame.toLocal({pivot.x - distance * direction.x(), pivot.y - distance * direction.y(),
+                                                  pivot.z - distance * direction.z()});
+    double permitted = distance * this->impl->world.cameraCastFraction(start, end, radius);
+    if (walking.fallView())
+    {
+        // Who lies against a vehicle has something in front of his nose, which
+        // does not mean that there is anything between him and the camera.
+        constexpr double NearestM = 1.7;
+        const double beyond = NearestM / distance;
+        if (permitted < NearestM)
+            permitted = NearestM + (distance - NearestM) * this->impl->world.cameraCastFraction(
+                {std::lerp(start.x, end.x, beyond), std::lerp(start.y, end.y, beyond), std::lerp(start.z, end.z, beyond)}, end, radius);
+    }
+    const MapGlobeCameraClearance::Point origin{start.x, start.y, start.z};
+    const MapGlobeCameraClearance::Point backwards{(end.x - start.x) / distance, (end.y - start.y) / distance,
+                                                   (end.z - start.z) / distance};
+    const std::optional<MapGlobeCameraClearance::Range> own = MapGlobeCameraClearance::range(origin, backwards,
+        MapGlobeCameraClearance::body({feet.x, feet.y, feet.z},
+            walking.falling() || walking.posture().low() > 0.5 ? MapGlobeStance::AllFours : MapGlobeStance::Upright, walking.crouchShare() > 0.5));
+    return walking.resolveFollowDistance(permitted, seconds,
+        peopleInTheWay(this->impl->frame, this->player_companions, origin, backwards),
+        own && own->from < 0.0 ? own->to : 0.0);
+#else
+    (void)walking;
+    (void)feet;
+    (void)seconds;
+    return false;
+#endif
+}
+
+const MapGlobeTerrainPhysics::Fallen *MapGlobeTerrainPhysics::fallen(int person) const
+{
+    const std::map<int, Fall>::const_iterator own = this->falls.find(person);
+    return own == this->falls.end() ? nullptr : &own->second.shown;
+}
+
+#ifdef AOWIS_RENDER_HAS_PHYSICS
+namespace
+{
+// The drawn ground at a place, ECEF.
+std::optional<aowis::physics::Vector> groundAt(const MapGlobeSurfacePreparation &surface, const aowis::physics::Vector &ecef)
+{
+    CoordinateWGS84 place;
+    double height = 0.0;
+    if (!GeoWgs84Ellipsoid::ecefToGeodetic(GeoWgs84Ellipsoid::EcefPositionD{ecef.x, ecef.y, ecef.z}, &place.longitude_deg, &place.latitude_deg))
+        return std::nullopt;
+    constexpr double ray_start = 9000.0 * MapModel::MaxView3dVerticalExaggeration + 1000.0;
+    const MapGlobeSurfacePreparation::DrawnSurfaceHeight kind = surface.drawnSurfaceHeightAt(place, ray_start, &height);
+    if (kind == MapGlobeSurfacePreparation::DrawnSurfaceHeight::Unknown || !std::isfinite(height))
+        return std::nullopt;
+    if (kind == MapGlobeSurfacePreparation::DrawnSurfaceHeight::Flat)
+        height = 0.0;
+    const GeoWgs84Ellipsoid::EcefPositionD result = GeoWgs84Ellipsoid::geodeticToEcefD(place.longitude_deg, place.latitude_deg, height);
+    return aowis::physics::Vector{result.x, result.y, result.z};
+}
+
+aowis::physics::Vector vectorOf(const QVector3D &v)
+{
+    return {double(v.x()), double(v.y()), double(v.z())};
+}
+
+GeoWgs84Ellipsoid::LocalFrame frameAt(const aowis::physics::Vector &ecef)
+{
+    double longitude = 0.0, latitude = 0.0;
+    GeoWgs84Ellipsoid::ecefToGeodetic(GeoWgs84Ellipsoid::EcefPositionD{ecef.x, ecef.y, ecef.z}, &longitude, &latitude);
+    return GeoWgs84Ellipsoid::localFrameAtGeodetic(longitude, latitude, 0.0);
+}
+
+double speedOf(const aowis::physics::Vector &v)
+{
+    return std::hypot(v.x, v.y, v.z);
+}
+}
+#endif
+
+bool MapGlobeTerrainPhysics::beginFall(int person, const aowis::physics::Vector &feet_ecef, double heading_deg,
+                                       const aowis::physics::Vector &velocity, std::uint64_t through)
+{
+#ifdef AOWIS_RENDER_HAS_PHYSICS
+    using namespace MapGlobeBoarding;
+    using aowis::physics::BodyState;
+    using aowis::physics::RagdollPart;
+    if (!this->impl || this->falls.contains(person))
+        return false;
+    const MapGlobePhysicsFrame &world = this->impl->frame;
+    MapGlobeCharacterRagdoll::Parts parts = this->figure_parts ? this->figure_parts(person) : MapGlobeCharacterRagdoll::Parts();
+    if (!parts.empty())
+        for (RagdollPart &part : parts)
+        {
+            BodyState &pose = part.pose;
+            pose.center = world.toLocal(pose.center);
+            for (Vector *const axis : {&pose.axisX, &pose.axisY, &pose.axisZ})
+                *axis = world.projectDirection(*axis);
+        }
+    else
+    {
+        parts = MapGlobeCharacterRagdoll::standing();
+        const GeoWgs84Ellipsoid::LocalFrame frame = frameAt(feet_ecef);
+        const float heading = float(heading_deg * std::numbers::pi / 180.0);
+        const Vector right = world.projectDirection(vectorOf(frame.east * std::cos(heading) - frame.north * std::sin(heading)));
+        const Vector back = world.projectDirection(vectorOf(-frame.east * std::sin(heading) - frame.north * std::cos(heading)));
+        const Vector up = world.projectDirection(vectorOf(frame.up));
+        const Vector feet = world.toLocal(feet_ecef);
+        const std::function<Vector(const Vector &)> turned = [&](const Vector &v)
+        {
+            return Vector{v.x * right.x + v.y * up.x + v.z * back.x, v.x * right.y + v.y * up.y + v.z * back.y, v.x * right.z + v.y * up.z + v.z * back.z};
+        };
+        for (RagdollPart &part : parts)
+        {
+            const Vector at = turned(part.pose.center);
+            part.pose.center = {feet.x + at.x, feet.y + at.y, feet.z + at.z};
+            part.pose.axisX = turned(part.pose.axisX);
+            part.pose.axisY = turned(part.pose.axisY);
+            part.pose.axisZ = turned(part.pose.axisZ);
+        }
+    }
+    const double share = std::min(1.0, 40.0 / std::max(1.0, speedOf(velocity)));
+    for (RagdollPart &part : parts)
+    {
+        part.pose.linearVelocity = {share * velocity.x, share * velocity.y, share * velocity.z};
+        part.pose.angularVelocity = {};
+    }
+    Fall fall;
+    fall.ragdoll = this->impl->world.addRagdoll(parts, through);
+    if (fall.ragdoll == 0)
+        return false;
+    fall.shown.heading_deg = heading_deg;
+    readFall(fall, 0.0);
+    this->falls.insert_or_assign(person, std::move(fall));
+    return true;
+#else
+    (void)person;
+    (void)feet_ecef;
+    (void)heading_deg;
+    (void)velocity;
+    (void)through;
+    return false;
+#endif
+}
+
+// Where he is now. The point that the camera goes by lags behind a little, more
+// so upwards: a body that is thrown about does not shake the view.
+void MapGlobeTerrainPhysics::readFall(Fall &fall, double seconds)
+{
+#ifdef AOWIS_RENDER_HAS_PHYSICS
+    using namespace MapGlobeBoarding;
+    using aowis::physics::BodyState;
+    std::vector<BodyState> parts;
+    if (fall.ragdoll == 0 || !this->impl || !this->impl->world.ragdollState(fall.ragdoll, parts))
+        return;
+    const MapGlobePhysicsFrame &world = this->impl->frame;
+    double fastest = 0.0, lowest = parts.front().center.y;
+    for (BodyState &part : parts)
+    {
+        fastest = std::max(fastest, speedOf(part.linearVelocity));
+        lowest = std::min(lowest, part.center.y);
+        part.center = world.toEcef(part.center);
+        for (Vector *const axis : {&part.axisX, &part.axisY, &part.axisZ, &part.linearVelocity, &part.angularVelocity})
+            *axis = world.toEcefDirection(*axis);
+    }
+    const Vector hips = world.toLocal(parts.front().center);
+    const double below = hips.y - lowest + 0.05;
+    if (seconds <= 0.0 && fall.shown.parts.empty())
+    {
+        fall.middle = parts.front().center;
+        fall.low_m = below;
+    }
+    else
+    {
+        const Vector shown = world.toLocal(fall.middle);
+        const double across = 1.0 - std::exp(-14.0 * seconds), upwards = 1.0 - std::exp(-8.0 * seconds);
+        fall.middle = world.toEcef({shown.x + across * (hips.x - shown.x), shown.y + upwards * (hips.y - shown.y),
+                                    shown.z + across * (hips.z - shown.z)});
+        fall.low_m += (below - fall.low_m) * upwards;
+    }
+    const Vector middle = world.toLocal(fall.middle);
+    const Vector feet = world.toEcef({middle.x, middle.y - fall.low_m, middle.z});
+    fall.shown.feet = {feet.x, feet.y, feet.z};
+    fall.shown.parts = std::move(parts);
+    fall.still_seconds = fastest < 0.35 ? fall.still_seconds + seconds : 0.0;
+#else
+    (void)fall;
+    (void)seconds;
+#endif
+}
+
+bool MapGlobeTerrainPhysics::advanceFall(Fall &fall, const MapGlobeSurfacePreparation &surface, bool rise, double seconds)
+{
+#ifdef AOWIS_RENDER_HAS_PHYSICS
+    using namespace MapGlobeBoarding;
+    constexpr double StillS = 0.35;
+    constexpr double LongestS = 6.0; // down a mountain
+    constexpr double RollOverS = 0.9;
+    fall.seconds += seconds;
+    Fallen &shown = fall.shown;
+    if (shown.rising >= 0.0)
+    {
+        shown.rising = std::min(1.0, shown.rising + seconds / RollOverS);
+        return shown.rising >= 1.0;
+    }
+    shown.may_rise = fall.still_seconds >= StillS || fall.seconds >= LongestS;
+    const Vector hips = shown.parts.front().center;
+    const std::optional<Vector> ground = groundAt(surface, hips);
+    if (!ground)
+        return false;
+    const MapGlobePhysicsFrame &world = this->impl->frame;
+    // The world was built anew around him, or he got through the ground.
+    const bool lost = fall.ragdoll == 0 || world.toLocal(hips).y < world.toLocal(*ground).y - 1.0;
+    if (!lost && (!rise || !shown.may_rise))
+        return false;
+    // Flat on his belly, his head where it is now.
+    const GeoWgs84Ellipsoid::LocalFrame frame = frameAt(hips);
+    const Vector along = subtract(shown.parts[MapGlobeCharacterRagdoll::Head].center, hips);
+    const double east = dot(along, vectorOf(frame.east)), north = dot(along, vectorOf(frame.north));
+    if (std::hypot(east, north) > 0.15)
+        shown.heading_deg = std::atan2(east, north) * 180.0 / std::numbers::pi;
+    // As near as he can stand up.
+    Vector place = *ground;
+    const std::function<bool(const Vector &)> room = [&](const Vector &at)
+    {
+        const Vector feet = world.toLocal(at);
+        return this->impl->world.standingRoom({feet.x, feet.y + 0.05, feet.z}, 0.37, MapGlobeWalking::StandingHeightM);
+    };
+    if (!room(place))
+        for (double away = 0.25; away < 3.1; away += 0.25)
+        {
+            bool found = false;
+            for (int direction = 0; direction < 16 && !found; ++direction)
+            {
+                const double angle = direction * std::numbers::pi / 8.0;
+                const Vector e = vectorOf(frame.east * float(away * std::sin(angle))), n = vectorOf(frame.north * float(away * std::cos(angle)));
+                const std::optional<Vector> there = groundAt(surface, {hips.x + e.x + n.x, hips.y + e.y + n.y, hips.z + e.z + n.z});
+                if ((found = there && room(*there)))
+                    place = *there;
+            }
+            if (found)
+                break;
+        }
+    shown.feet = {place.x, place.y, place.z};
+    shown.ground_normal = frame.up;
+    const double reach = 0.5;
+    const Vector side = vectorOf(frame.east), ahead = vectorOf(frame.north);
+    const std::optional<Vector> eastern = groundAt(surface, {hips.x + reach * side.x, hips.y + reach * side.y, hips.z + reach * side.z});
+    const std::optional<Vector> northern = groundAt(surface, {hips.x + reach * ahead.x, hips.y + reach * ahead.y, hips.z + reach * ahead.z});
+    if (eastern && northern)
+    {
+        const Vector a = subtract(*eastern, *ground), b = subtract(*northern, *ground);
+        const QVector3D normal = QVector3D::crossProduct(QVector3D(float(a.x), float(a.y), float(a.z)), QVector3D(float(b.x), float(b.y), float(b.z)));
+        if (normal.lengthSquared() > 1.0e-8f)
+            shown.ground_normal = normal.normalized();
+    }
+    if (fall.ragdoll != 0)
+        this->impl->world.removeRagdoll(fall.ragdoll);
+    fall.ragdoll = 0;
+    shown.rising = 0.0;
+    shown.may_rise = false;
+    return false;
+#else
+    (void)fall;
+    (void)surface;
+    (void)rise;
+    (void)seconds;
+    return true;
+#endif
+}
+
+void MapGlobeTerrainPhysics::fallFromVehicle(MapGlobeWalking &walking)
+{
+#ifdef AOWIS_RENDER_HAS_PHYSICS
+    using namespace MapGlobeBoarding;
+    const std::uint64_t bike = this->impl->vehicle_bodies.at(this->occupied_vehicle_id);
+    aowis::physics::VehicleCrash crash;
+    aowis::physics::BodyState body;
+    if (!this->impl->world.vehicleCrash(bike, crash) || !this->impl->world.bodyState(bike, body))
+        return;
+    // He goes on as he was going; the bike takes him along only a little.
+    constexpr double TakenAlong = 0.3;
+    const Vector change = subtract(crash.velocityAfter, crash.velocityBefore);
+    const Vector velocity{crash.velocityBefore.x + TakenAlong * change.x,
+                          crash.velocityBefore.y + TakenAlong * change.y + std::min(1.5, 0.12 * speedOf(change)),
+                          crash.velocityBefore.z + TakenAlong * change.z};
+    const Vector feet = this->impl->frame.toEcef({body.center.x, body.center.y - 0.4, body.center.z});
+    const Vector ahead = this->impl->frame.toEcefDirection({-body.axisZ.x, -body.axisZ.y, -body.axisZ.z});
+    const GeoWgs84Ellipsoid::LocalFrame frame = frameAt(feet);
+    const double heading = std::atan2(dot(ahead, vectorOf(frame.east)), dot(ahead, vectorOf(frame.north))) * 180.0 / std::numbers::pi;
+    if (!beginFall(Player, feet, heading, velocity, bike))
+        return;
+    this->occupied_vehicle_id = 0;
+    this->occupied_bounds = {};
+    this->occupied_kind = MapGlobeVehicleKind::Sherp;
+    this->figure_visible = false;
+    this->leaving_seconds = 0.0;
+    this->ready_to_leave = false;
+    this->walking_started = true;
+    this->chase_diagnostics = {};
+    const Fall &fall = this->falls.at(Player);
+    walking.beginFall(fall.shown.feet, fall.low_m + FallPivotAboveHipsM);
+#else
+    (void)walking;
+#endif
+}
+
+void MapGlobeTerrainPhysics::knockOver(MapGlobeWalking &walking)
+{
+#ifdef AOWIS_RENDER_HAS_PHYSICS
+    using namespace MapGlobeBoarding;
+    // The vehicle pushes on by itself from there.
+    constexpr double TakenAlong = 0.55;
+    for (const aowis::physics::CharacterHit &hit : this->impl->world.takeCharacterHits())
+    {
+        const Vector velocity{hit.characterVelocity.x + TakenAlong * (hit.vehicleVelocity.x - hit.characterVelocity.x),
+                              hit.characterVelocity.y + std::min(2.5, 0.14 * speedOf(hit.vehicleVelocity)),
+                              hit.characterVelocity.z + TakenAlong * (hit.vehicleVelocity.z - hit.characterVelocity.z)};
+        aowis::physics::CharacterState state;
+        if (!this->impl->world.characterState(hit.character, state))
+            continue;
+        const Vector feet = this->impl->frame.toEcef(state.shownFeet);
+        if (hit.character == this->impl->character)
+        {
+            if (this->boarding || walking.boardingVehicle() || walking.drivingVehicle()
+                || !beginFall(Player, feet, walking.headingDeg(), velocity, 0))
+                continue;
+            this->impl->world.removeCharacter(this->impl->character);
+            this->impl->character = 0;
+            const Fall &fall = this->falls.at(Player);
+            walking.beginFall(fall.shown.feet, fall.low_m + FallPivotAboveHipsM);
+            continue;
+        }
+        for (const Companion &own : this->player_companions)
+        {
+            const std::map<int, aowis::physics::World::Character>::const_iterator body = this->impl->companions.find(own.id);
+            if (body == this->impl->companions.end() || body->second != hit.character)
+                continue;
+            if (beginFall(own.id, feet, 0.0, velocity, 0))
+            {
+                this->impl->world.removeCharacter(body->second);
+                this->impl->companions.erase(body);
+            }
+            break;
+        }
+    }
+#else
+    (void)walking;
+#endif
+}
+
+MapGlobeWalkingStep MapGlobeTerrainPhysics::advancePlayerFall(const MapGlobeSurfacePreparation &surface, MapGlobeWalking &walking,
+                                                              bool keys, double seconds)
+{
+#ifdef AOWIS_RENDER_HAS_PHYSICS
+    using namespace MapGlobeBoarding;
+    using Step = MapGlobeWalkingStep;
+    Fall &fall = this->falls.at(Player);
+    walking.takeJumpRequest();
+    parkVehicles();
+    if (!this->impl->world.advance(seconds))
+        return Step::Waiting;
+    readFall(fall, seconds);
+    // A key that is still held from before does not count.
+    if (!fall.shown.may_rise)
+        fall.released = false;
+    else if (!keys)
+        fall.released = true;
+    const bool done = advanceFall(fall, surface, keys && fall.released, seconds);
+    const Fallen &shown = fall.shown;
+    const MapGlobePhysicsFrame &world = this->impl->frame;
+    Vector feet = world.toLocal({shown.feet.x, shown.feet.y, shown.feet.z});
+    double pivot = fall.low_m + FallPivotAboveHipsM;
+    if (shown.rising >= 0.0)
+    {
+        // From where the camera looks now to where it looks for somebody flat on the ground.
+        const double share = shown.rising * shown.rising * (3.0 - 2.0 * shown.rising);
+        const Vector middle = world.toLocal(fall.middle);
+        const Vector from{middle.x, middle.y - fall.low_m, middle.z};
+        feet = {std::lerp(from.x, feet.x, share), std::lerp(from.y, feet.y, share), std::lerp(from.z, feet.z, share)};
+        pivot = std::lerp(pivot, MapGlobeWalking::FollowPivotHeightM - 0.8 * MapGlobeWalking::ProneEyeDropM, share);
+    }
+    const Vector ecef = world.toEcef(feet);
+    walking.setFeetPosition({ecef.x, ecef.y, ecef.z});
+    walking.setFallPivotM(pivot);
+    followPlayer(walking, feet, seconds);
+    knockOver(walking);
+    if (!done)
+        return Step::Moved;
+    const Vector stand = world.toLocal({shown.feet.x, shown.feet.y, shown.feet.z});
+    this->impl->character = this->impl->world.addCharacter({stand.x, stand.y + 0.05, stand.z}, 0.35, MapGlobeWalking::ProneHeightM);
+    this->impl->check_spawn_height = this->impl->character == 0;
+    this->player_airborne = false;
+    this->player_ground_normal = shown.ground_normal;
+    walking.setFeetPosition(shown.feet);
+    walking.endFall();
+    this->falls.erase(Player);
+    return Step::Moved;
+#else
+    (void)surface;
+    (void)walking;
+    (void)keys;
+    (void)seconds;
+    return MapGlobeWalkingStep::Unavailable;
+#endif
+}
+
+// True while there is nothing else he could do.
+bool MapGlobeTerrainPhysics::advanceCompanionFall(std::size_t index, const MapGlobeSurfacePreparation &surface, double seconds)
+{
+    Companion &own = this->player_companions[index];
+    const std::map<int, Fall>::iterator found = this->falls.find(own.id);
+    if (found == this->falls.end())
+        return false;
+    constexpr double RestsS = 1.6;
+    Fall &fall = found->second;
+    readFall(fall, seconds);
+    own.airborne = own.crouched = false;
+    own.stance = MapGlobeStance::Upright;
+    own.looks_at.reset();
+    const bool done = advanceFall(fall, surface, fall.still_seconds > RestsS || fall.seconds > 9.0, seconds);
+    own.feet = fall.shown.feet;
+    if (!done)
+        return true;
+    own.ground_normal = fall.shown.ground_normal;
+    own.home = own.feet;
+    this->companion_minds[index].mind.reset();
+    this->falls.erase(found);
+    return false;
+}
+
+std::uint64_t MapGlobeTerrainPhysics::nearestLyingMotorbike(const MapGlobeWalking &walking,
+                                                            std::span<const MapGlobeVehiclePlacement> placements) const
+{
+#ifdef AOWIS_RENDER_HAS_PHYSICS
+    using namespace MapGlobeBoarding;
+    aowis::physics::CharacterState character;
+    if (!this->impl || !this->coverage_ready || this->boarding || drivingVehicle() || walking.drivingVehicle()
+        || this->impl->character == 0 || !this->impl->world.characterState(this->impl->character, character)
+        || character.ground == aowis::physics::CharacterGroundState::InAir || walking.posture().low() > 0.5)
+        return 0;
+    std::uint64_t result = 0;
+    double nearest = 2.1;
+    for (const MapGlobeVehiclePlacement &placement : placements)
+    {
+        const std::unordered_map<std::uint64_t, aowis::physics::World::Body>::const_iterator body = this->impl->vehicle_bodies.find(placement.id);
+        aowis::physics::VehicleCrash crash;
+        aowis::physics::BodyState state;
+        if (placement.kind != MapGlobeVehicleKind::Motorbike || body == this->impl->vehicle_bodies.end() || body->second == 0
+            || !this->impl->world.vehicleCrash(body->second, crash) || crash.raising
+            || !this->impl->world.bodyState(body->second, state) || speedOf(state.linearVelocity) > 0.5)
+            continue;
+        const double distance = std::hypot(state.center.x - character.feet.x, state.center.z - character.feet.z);
+        if (distance < nearest && std::abs(state.center.y - character.feet.y) < 1.5)
+        {
+            nearest = distance;
+            result = placement.id;
+        }
+    }
+    return result;
+#else
+    (void)walking;
+    (void)placements;
+    return 0;
+#endif
+}
+
+// Both wheels on the ground below where it lies, the way it points.
+bool MapGlobeTerrainPhysics::pickUpMotorbike(const MapGlobeSurfacePreparation &surface, std::uint64_t id, const MapGlobeVehicleBounds &bounds)
+{
+#ifdef AOWIS_RENDER_HAS_PHYSICS
+    using namespace MapGlobeBoarding;
+    constexpr double WheelsM = 0.8; // from the middle
+    constexpr double TakesS = 0.9;
+    const std::optional<Vector> extent = mapGlobeVehicleHalfExtent(bounds);
+    const aowis::physics::World::Body body = this->impl->vehicle_bodies.at(id);
+    aowis::physics::BodyState state;
+    if (!extent || !this->impl->world.bodyState(body, state))
+        return false;
+    Vector ahead{-state.axisZ.x, 0.0, -state.axisZ.z};
+    double level = std::hypot(ahead.x, ahead.z);
+    if (level < 0.2)
+    {
+        // It stands on its nose or tail.
+        ahead = {state.axisY.x, 0.0, state.axisY.z};
+        level = std::max(1.0e-6, std::hypot(ahead.x, ahead.z));
+    }
+    ahead = {ahead.x / level, 0.0, ahead.z / level};
+    const MapGlobePhysicsFrame &world = this->impl->frame;
+    const std::function<std::optional<Vector>(double)> wheel = [&](double way) -> std::optional<Vector>
+    {
+        const std::optional<Vector> ground = groundAt(surface, world.toEcef({state.center.x + way * ahead.x, state.center.y, state.center.z + way * ahead.z}));
+        return ground ? std::optional(world.toLocal(*ground)) : std::nullopt;
+    };
+    const std::optional<Vector> front = wheel(WheelsM), rear = wheel(-WheelsM);
+    if (!front || !rear)
+        return false;
+    const Vector along = subtract(*front, *rear);
+    const double length = speedOf(along);
+    const Vector back{-along.x / length, -along.y / length, -along.z / length};
+    const Vector right{-ahead.z, 0.0, ahead.x};
+    const Vector up{back.y * right.z - back.z * right.y, back.z * right.x - back.x * right.z, back.x * right.y - back.y * right.x};
+    const double high = extent->y + 0.03;
+    aowis::physics::BodyState upright;
+    upright.axisX = right;
+    upright.axisY = up;
+    upright.axisZ = back;
+    upright.center = {0.5 * (front->x + rear->x) + high * up.x, 0.5 * (front->y + rear->y) + high * up.y, 0.5 * (front->z + rear->z) + high * up.z};
+    return this->impl->world.raiseVehicle(body, upright, TakesS);
+#else
+    (void)surface;
+    (void)id;
+    (void)bounds;
+    return false;
+#endif
+}
+
 MapGlobeWalkingStep MapGlobeTerrainPhysics::advancePlayer(
     const MapGlobeSurfacePreparation &surface, MapGlobeWalking &walking,
     double right, double forward, double seconds, bool running)
@@ -1218,6 +1758,14 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advancePlayer(
             parkVehicles();
             return waiting();
         }
+        knockOver(walking);
+        aowis::physics::VehicleCrash crash;
+        if (this->impl->world.vehicleCrash(it->second,crash))
+        {
+            fallFromVehicle(walking);
+            if (this->occupied_vehicle_id == 0)
+                return Step::Moved;
+        }
         aowis::physics::BodyState body;
         if (!this->impl->world.bodyState(it->second,body))
         {
@@ -1238,6 +1786,8 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advancePlayer(
             this->figure_visible = !walking.cockpitCamera() && this->chase_diagnostics.mode != MapGlobeChaseMode::SeatFallback;
         return camera_moved || resetting ? Step::Moved : Step::Unchanged;
     }
+    if (this->falls.contains(Player))
+        return advancePlayerFall(surface, walking, std::hypot(right, forward) > 0.3, seconds);
     // A vanished vehicle/disabled render must not respawn the character
     // at a floating chase-camera location. Escape still leaves walk mode.
     if (walking.drivingVehicle())
@@ -1331,29 +1881,12 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advancePlayer(
     const Vector normal = this->impl->frame.toEcefDirection(state.groundNormal);
     this->player_ground_normal = QVector3D(float(normal.x), float(normal.y), float(normal.z));
     bool moved = walking.setFeetPosition({ecef.x, ecef.y, ecef.z}) || crouching;
-    if (walking.followCamera())
-    {
-        // Keep terrain and vehicles out of the line from the player's back
-        // to the camera; the player's own capsule is not part of the query.
-        constexpr double radius = 0.18;
-        const GeoWgs84Ellipsoid::EcefPositionD pivot = walking.followPivot();
-        const QVector3D direction = walking.followDirection();
-        // It may have to stand back behind somebody.
-        const double distance = walking.followRequestedDistanceM() + 2.0;
-        const Vector start = this->impl->frame.toLocal({pivot.x, pivot.y, pivot.z});
-        const Vector end = this->impl->frame.toLocal({pivot.x - distance * direction.x(), pivot.y - distance * direction.y(),
-                                                      pivot.z - distance * direction.z()});
-        const double fraction = this->impl->world.cameraCastFraction(start, end, radius);
-        const MapGlobeCameraClearance::Point origin{start.x, start.y, start.z};
-        const MapGlobeCameraClearance::Point backwards{(end.x - start.x) / distance, (end.y - start.y) / distance,
-                                                       (end.z - start.z) / distance};
-        const std::optional<MapGlobeCameraClearance::Range> own = MapGlobeCameraClearance::range(origin, backwards,
-            MapGlobeCameraClearance::body({state.shownFeet.x, state.shownFeet.y, state.shownFeet.z},
-                walking.posture().low() > 0.5 ? MapGlobeStance::AllFours : MapGlobeStance::Upright, walking.crouchShare() > 0.5));
-        moved = walking.resolveFollowDistance(distance * fraction, seconds,
-            peopleInTheWay(this->impl->frame, this->player_companions, origin, backwards),
-            own && own->from < 0.0 ? own->to : 0.0) || moved;
-    }
+    moved = followPlayer(walking, state.shownFeet, seconds) || moved;
+    knockOver(walking);
+    if (walking.falling())
+        return Step::Moved;
+    if (walking.posture().low() < 0.02)
+        moved = walking.endFallView() || moved;
     return moved ? Step::Moved : Step::Unchanged;
 #else
     (void)surface;
@@ -1453,6 +1986,8 @@ void MapGlobeTerrainPhysics::syncVehicleColliders(
         // Nobody in it: it must not roll away from where it was put.
         if (vehicle.id != this->occupied_vehicle_id)
             this->impl->world.parkVehicle(body);
+        if (vehicle.fallen)
+            this->impl->world.crashVehicle(body);
         if (body == 0)
             qWarning() << (buggy ? "Buggy dynamic body creation failed" : bike ? "Motorcycle dynamic body creation failed" : "SHERP dynamic body creation failed");
     }
@@ -1501,6 +2036,8 @@ bool MapGlobeTerrainPhysics::captureVehicleStates(std::span<MapGlobeVehiclePlace
         if (!vehicle.physical_state || poseChanged(*vehicle.physical_state, ecef))
             changed = true;
         vehicle.physical_state = ecef;
+        aowis::physics::VehicleCrash crash;
+        vehicle.fallen = this->impl->world.vehicleCrash(it->second, crash);
         aowis::physics::VehicleWheelStates wheels;
         if (this->impl->world.vehicleWheelStates(it->second, wheels))
         {
@@ -1567,6 +2104,8 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advanceBoarding(MapGlobeWalking &wal
         || !this->impl->world.bodyState(it->second,body) || !stable(body)
         || !stayedNear(session.initial_ecef,mapGlobeVehicleBodyToEcef(this->impl->frame,body)))
         return abort();
+    // Who is getting in is not run over.
+    this->impl->world.takeCharacterHits();
     const Vector feet = this->impl->frame.toEcef(character.feet);
     session.elapsed = std::min(session.duration(),session.elapsed+std::min(seconds,.10));
     std::optional<MapGlobeWalking> landing;
@@ -1713,7 +2252,8 @@ std::optional<MapGlobeTerrainPhysics::Reachable> MapGlobeTerrainPhysics::nearest
         const std::unordered_map<std::uint64_t, aowis::physics::World::Body>::const_iterator it = this->impl->vehicle_bodies.find(placement.id);
         BodyState body;
         if (it == this->impl->vehicle_bodies.end() || it->second == 0
-            || !this->impl->world.bodyState(it->second,body) || !standing(body) || !slow(body))
+            || !this->impl->world.bodyState(it->second,body) || !standing(body) || !slow(body)
+            || placement.fallen)
             continue;
         const Vector localFeet = toModel(body,bounds,character.feet);
         if (!(buggy ? mapGlobeBuggyApproach(localFeet) : mapGlobeMotorbikeApproach(localFeet))) continue;
@@ -1743,7 +2283,8 @@ bool MapGlobeTerrainPhysics::vehicleInReach(const MapGlobeWalking &walking, cons
         return false;
     return kind == MapGlobeVehicleKind::Sherp
         ? nearestSherp(walking,bounds,placements,entranceAvailable,rearEntranceAvailable).has_value()
-        : nearestSideEntry(walking,bounds,placements,kind).has_value();
+        : nearestSideEntry(walking,bounds,placements,kind).has_value()
+            || (kind == MapGlobeVehicleKind::Motorbike && nearestLyingMotorbike(walking,placements) != 0);
 }
 
 bool MapGlobeTerrainPhysics::toggleDriving(const MapGlobeSurfacePreparation &surface,
@@ -1916,6 +2457,9 @@ bool MapGlobeTerrainPhysics::toggleSideEntryDriving(const MapGlobeSurfacePrepara
     if (this->occupied_vehicle_id == 0)
     {
         const std::optional<Reachable> found = nearestSideEntry(walking,bounds,placements,kind);
+        if (!found && kind == MapGlobeVehicleKind::Motorbike)
+            if (const std::uint64_t lying = nearestLyingMotorbike(walking,placements))
+                return pickUpMotorbike(surface,lying,bounds);
         BodyState selectedBody;
         if (!found || !this->impl->world.bodyState(this->impl->vehicle_bodies.at(found->id),selectedBody))
             return false;
@@ -2053,6 +2597,7 @@ void MapGlobeTerrainPhysics::reset()
 {
     // World owns and destroys all remaining bodies, including cached terrain.
     this->impl.reset();
+    this->falls.clear();
     for (std::size_t i = 0; i < this->player_companions.size(); ++i)
     {
         // Everybody stays where he is, only without a vehicle to sit in.

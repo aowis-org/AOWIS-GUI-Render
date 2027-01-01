@@ -394,8 +394,10 @@ public:
         this->placing = placing;
         this->placing_failed = failed;
     }
-    enum class Interaction { None, Vehicle, Person };
+    enum class Interaction { None, Vehicle, LyingVehicle, Person };
     void setInteraction(Interaction what) { this->interaction = what; }
+    // The player was knocked over; he can get up once he lies still.
+    void setFallen(bool fallen, bool may_rise = false) { this->fallen = fallen; this->may_rise = may_rise; }
     // Keyboard pan keys held: the view's direction (x right, y down; each
     // -1, 0 or 1). The joystick's arrows glow for them too.
     void setKeyboardPan(const QPointF &direction) { this->keyboard_pan_direction = direction; }
@@ -740,6 +742,8 @@ private:
     WalkingKeys walking_keys;
     QImage interaction_image;
     Interaction interaction = Interaction::None;
+    bool fallen = false;
+    bool may_rise = false;
     QVector<Person> people;
     bool anything_placed = false;
     std::optional<double> figure_loading;
