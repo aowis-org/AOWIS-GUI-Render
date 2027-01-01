@@ -158,7 +158,49 @@ void ride(bool outside)
     check(!session.physics.vehicleInReach(session.walking, BikeBounds, session.vehicles, MapGlobeVehicleKind::Motorbike), "not while it is on its way");
     session.run(2.5);
     check(!session.vehicles[0].fallen, "it stands");
+    // One gets on from the side: if it lay the other way round, he steps round it first.
+    for (int i = 0; i < 300 && !session.physics.vehicleInReach(session.walking, BikeBounds, session.vehicles, MapGlobeVehicleKind::Motorbike); ++i)
+        session.frame(1, 0.3);
+    session.run(0.5);
     check(session.mount() && session.walking.drivingVehicle(), "the second one gets on");
+}
+
+// Far and fast: the local physics world is built anew on the way.
+void rideFar()
+{
+    Session session(0.0);
+    session.place(1, MapGlobeVehicleKind::Motorbike, 1.2, 0.2, 0.0);
+    session.walking.setOutsideView(true);
+    session.run(2.5);
+    check(session.mount(), "on the motorbike");
+    const GeoWgs84Ellipsoid::EcefPositionD from = session.walking.feetPosition();
+    GeoWgs84Ellipsoid::EcefPositionD origin = from;
+    int waits = 0, waiting = 0, longest = 0;
+    double fastest = 0.0, slowest = 1.0e9, ahead = 0.0;
+    for (int i = 0; i < 60 * 75; ++i)
+    {
+        waiting = session.frame(0, 1, true) == MapGlobeWalkingStep::Waiting ? waiting + 1 : 0;
+        waits += waiting > 0;
+        longest = std::max(longest, waiting);
+        const aowis::physics::Vector &v = session.vehicles[0].physical_state->linearVelocity;
+        const double speed = std::hypot(v.x, v.y, v.z);
+        fastest = std::max(fastest, speed);
+        if (i > 60 * 20)
+            slowest = std::min(slowest, speed);
+        const MapGlobeEyePose eye = session.walking.eyePose();
+        ahead = std::max(ahead, std::hypot(eye.way_east_m, eye.way_north_m));
+        // As the map does: a new origin only after a good while.
+        if (away(eye.eye, origin) > 1000.0)
+            session.surface.setRenderOriginEcef(origin = eye.eye);
+        session.model.setGlobeEyePose(eye);
+        session.surface.prepareVisibleWindow(QSize(1280, 720));
+    }
+    std::printf("far: %.0f m, %.0f to %.0f km/h once it is fast, %d frames waited, %d in a row\n", away(from, session.walking.feetPosition()),
+                slowest * 3.6, fastest * 3.6, waits, longest);
+    check(!session.fallen() && session.physics.drivingVehicle(), "still on it");
+    check(away(from, session.walking.feetPosition()) > 2500.0 && fastest * 3.6 > 155.0 && fastest * 3.6 < 166.0, "about 160 km/h");
+    check(slowest > 0.9 * fastest, "nothing slows it down on the way");
+    check(ahead > 290.0 && ahead < 351.0, "the ground ahead is asked for early");
 }
 
 // Somebody behind the driver comes off with him.
@@ -235,6 +277,7 @@ int main()
     ride(true);
     ride(false);
     rideTogether();
+    rideFar();
     runOver();
     if (failures == 0)
         std::puts("falls: ok");

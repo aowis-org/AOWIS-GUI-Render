@@ -4,6 +4,8 @@
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <random>
+#include <vector>
 
 using namespace aowis::physics;
 #define CHECK(condition) do { if (!(condition)) { \
@@ -87,14 +89,14 @@ int ridingTests()
             rightmost = std::max(rightmost,now.lean);
         }
         std::cerr << "Straight: lean varies by " << (rightmost-leftmost)*degrees << " deg\n";
-        CHECK(now.speed > 15 && now.speed < 18);
-        CHECK(peakLean*degrees < 1.5 && (rightmost-leftmost)*degrees < 0.8 && std::abs(now.body.center.x) < 4);
+        CHECK(now.speed > 21 && now.speed < 24);
+        CHECK(peakLean*degrees < 1.5 && (rightmost-leftmost)*degrees < 0.8 && std::abs(now.body.center.x) < 6);
         now = track.ride({1,0,true},9);
-        CHECK(now.speed > 24 && now.speed < 28);
+        CHECK(now.speed*3.6 > 150 && now.speed*3.6 < 166);
         // Releasing everything slows down and holds.
         now = track.ride({},1);
-        CHECK(now.speed > 18);
-        now = track.ride({},18);
+        CHECK(now.speed > 35);
+        now = track.ride({},26);
         CHECK(std::abs(now.speed) < .05 && track.ok);
     }
     // Leans into a turn, by as much as the turn needs. It used to stay
@@ -112,7 +114,7 @@ int ridingTests()
             std::cerr << (boost ? "Boosted" : "Normal") << " turn: " << now.speed*3.6 << " km/h, leans "
                       << now.lean*degrees << " deg, needs " << needed*degrees << " deg\n";
             CHECK(now.lean*turn*degrees > 28 && now.lean*turn*degrees < 38);
-            CHECK(std::abs(now.lean-needed)*degrees < 4 && std::abs(now.side) < .5);
+            CHECK(std::abs(now.lean-needed)*degrees < 4 && std::abs(now.side) < std::max(.5,.02*now.speed));
             now = track.ride({1,0,boost},1.2);
             std::cerr << "Released after 1.2 s: leans " << now.lean*degrees << " deg, turns "
                       << now.yaw*degrees << " deg/s\n";
@@ -164,11 +166,75 @@ int ridingTests()
     }
     return EXIT_SUCCESS;
 }
+
+// Hilly ground of 30 m cells, like a DEM: `rough` is the spread of the heights [m].
+// 4 km at full speed without falling.
+int roughGround(double rough, bool boost)
+{
+    constexpr double Cell = 30;
+    constexpr int Across = 14, Along = 140;
+    for (unsigned seed = 0; seed < 4; ++seed) {
+        std::mt19937 random(seed);
+        std::vector<Vector> vertices;
+        std::vector<std::uint32_t> indices;
+        for (int k = 0; k <= Along; ++k)
+            for (int i = 0; i <= Across; ++i) {
+                // Not std::normal_distribution: it differs between compilers.
+                double height = -6.0;
+                for (int n = 0; n < 12; ++n) height += random() / 4294967296.0;
+                height = k < 3 ? 0.0 : rough * (height + 6.0 * std::sin(k * .21 + seed));
+                vertices.push_back({(i - Across / 2.0) * Cell, height, 60 - k * Cell});
+            }
+        for (int k = 0; k < Along; ++k)
+            for (int i = 0; i < Across; ++i) {
+                const std::uint32_t a = std::uint32_t(k * (Across + 1) + i), b = a + 1, c = a + Across + 1, d = c + 1;
+                for (const std::uint32_t corner : {a, b, c, b, d, c}) indices.push_back(corner);
+            }
+        World world;
+        BodyState body;
+        body.center = {0,1,0};
+        CHECK(world.addTerrainMesh({}, vertices, indices) != 0);
+        const World::Body bike = world.addDynamicVehicleBody(bikeShape(), body, 320);
+        CHECK(bike != 0);
+        for (int i = 0; i < 200; ++i) CHECK(world.advance(dt));
+        double fastest = 0;
+        for (int i = 0; i < 60 * 240 && body.center.z > 60 - Along * Cell + 200 && std::abs(body.center.x) < 190; ++i) {
+            CHECK(world.setVehicleDriveInput(bike, {1,0,boost}) && world.advance(dt) && world.bodyState(bike, body));
+            VehicleCrash crash;
+            if (world.vehicleCrash(bike, crash)) {
+                std::cerr << "Fell at " << body.center.z << " m, seed " << seed << '\n';
+                return EXIT_FAILURE;
+            }
+            fastest = std::max(fastest, std::hypot(body.linearVelocity.x, body.linearVelocity.z));
+        }
+        CHECK(fastest * 3.6 > (boost ? 150 : 75) && body.center.z < -1500);
+    }
+    return EXIT_SUCCESS;
+}
+
+// Seconds from standing to this speed up a slope, at most 60.
+double secondsTo(double kmh, double slope, bool boost)
+{
+    Track track(slope);
+    for (int i = 0; i < 3600; ++i)
+        if (track.step({1,0,boost}).speed * 3.6 > kmh) return i * dt;
+    return 60;
+}
+
+int powerTests()
+{
+    const double usual = secondsTo(50, 0, false), hundred = secondsTo(100, 0, true), steep = secondsTo(50, 30, false), steepest = secondsTo(30, 35, true);
+    std::cerr << "0 to 50 km/h: " << usual << " s, boosted to 100: " << hundred << " s; up 30 degrees to 50: " << steep
+              << " s, up 35 degrees boosted to 30: " << steepest << " s\n";
+    CHECK(usual < 3 && hundred < 5 && steep < 10 && steepest < 20);
+    CHECK(roughGround(.6, true) == EXIT_SUCCESS && roughGround(1.0, false) == EXIT_SUCCESS);
+    return EXIT_SUCCESS;
+}
 }
 
 int main()
 {
-    if (ridingTests() != EXIT_SUCCESS) return EXIT_FAILURE;
+    if (ridingTests() != EXIT_SUCCESS || powerTests() != EXIT_SUCCESS) return EXIT_FAILURE;
     World world;
     CHECK(world.addBox({0,-.5,0},{80,.5,80},false));
     VehicleCollisionShape bike;

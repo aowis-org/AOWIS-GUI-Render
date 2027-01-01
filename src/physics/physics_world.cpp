@@ -41,6 +41,7 @@
 #include <functional>
 #include <unordered_map>
 #include <utility>
+#include <numbers>
 
 namespace aowis::physics {
 namespace {
@@ -226,6 +227,9 @@ struct World::Impl {
         motion.wheelbaseM = vehicle.wheelbaseM;
         motion.casterCos = front.GetSettings()->mSteeringAxis.GetY();
         motion.grounded = front.HasContact() || rear.HasContact();
+        motion.frontLifted = !front.HasContact() && rear.HasContact();
+        motion.rearLifted = front.HasContact() && !rear.HasContact();
+        motion.frontSideMps = linear.Dot(right) + 0.5 * vehicle.wheelbaseM * motion.yawRightRadPerSec;
         const MotorbikeControls controls = vehicle.rider.advance(vehicle.requested, motion, seconds);
 
         JPH::MotorcycleController &controller = motorcycleOf(vehicle);
@@ -242,9 +246,40 @@ struct World::Impl {
             mass = 1.0 / body.GetMotionProperties()->GetInverseMass();
             inertia = 1.0 / std::max(1.0e-6f, forward.Dot(body.GetInverseInertia().Multiply3x3(forward)));
         }
-        if (!motion.grounded) {
-            // Nothing to balance against in the air; only calm the tumbling.
+        if ((!motion.grounded || motion.rearLifted) && motion.forwardMps > 4.0) {
+            // Without its rear tire nothing keeps the bike pointing where it goes but the rider.
+            constexpr double Align = 24.0, Calm = 9.0, Most = 10.0;
+            const double slip = std::atan2(static_cast<double>(linear.Dot(right)), motion.forwardMps);
+            const double yaw = std::clamp(Align * slip - Calm * motion.yawRightRadPerSec, -Most, Most);
+            double upright = 0.0;
+            {
+                const JPH::BodyLockRead lock(this->system.GetBodyLockInterface(), id);
+                if (!lock.Succeeded()) return;
+                upright = 1.0 / std::max(1.0e-6f, up.Dot(lock.GetBody().GetInverseInertia().Multiply3x3(up)));
+            }
+            interface.AddTorque(id, up * static_cast<float>(-upright * yaw), JPH::EActivation::DontActivate);
+        }
+        if (!motion.grounded && vehicle.rider.parked()) {
+            // Nobody on it: only calm the tumbling.
             interface.AddTorque(id, forward * static_cast<float>(-2.0 * inertia * motion.leanRateRadPerSec),
+                JPH::EActivation::DontActivate);
+            return;
+        }
+        if (!motion.grounded) {
+            // Nothing to balance against in the air. With his body he brings the bike upright
+            // and its nose to where it flies, so that it comes down on both wheels.
+            constexpr double Rate = 5.0, MostRoll = 14.0, MostPitch = 8.0;
+            const double roll = std::clamp(-Rate * Rate * motion.leanRad - 2.0 * Rate * motion.leanRateRadPerSec, -MostRoll, MostRoll);
+            double across = 0.0, pitch = 0.0;
+            if (linear.Length() > 5.0f) {
+                const double wanted = std::asin(std::clamp(linear.GetY() / linear.Length(), -0.7f, 0.7f));
+                const double has = std::asin(std::clamp(forward.GetY(), -1.0f, 1.0f));
+                pitch = std::clamp(0.5 * Rate * Rate * (wanted - has) - 1.4 * Rate * static_cast<double>(angular.Dot(right)), -MostPitch, MostPitch);
+                const JPH::BodyLockRead lock(this->system.GetBodyLockInterface(), id);
+                if (!lock.Succeeded()) return;
+                across = 1.0 / std::max(1.0e-6f, right.Dot(lock.GetBody().GetInverseInertia().Multiply3x3(right)));
+            }
+            interface.AddTorque(id, forward * static_cast<float>(inertia * roll) + right * static_cast<float>(across * pitch),
                 JPH::EActivation::DontActivate);
             return;
         }
@@ -384,7 +419,7 @@ struct World::Impl {
     // --- Falling over ---------------------------------------------------
     static constexpr float CrashMps = 4.0f;
     // A landing may be harder: the springs and the rider's legs take it.
-    static constexpr float CrashUpShare = 0.45f;
+    static constexpr float CrashUpShare = 0.34f;
     static constexpr float CrashUpright = 0.56f;  // cosine of 56 degrees
     static constexpr float ParkedLean = 0.49f;    // 28 degrees: over the stand
     void crash(Body handle, VehicleRecord &vehicle, JPH::Vec3 before) {
@@ -855,8 +890,16 @@ World::Body World::addDynamicVehicleBody(const VehicleCollisionShape &shape, con
     if (shape.motorcycle)
     {
         JPH::Ref<JPH::MotorcycleControllerSettings> controller = new JPH::MotorcycleControllerSettings();
-        controller->mEngine.mMaxTorque = 105.0f;
+        controller->mEngine.mMaxTorque = 150.0f;
         controller->mEngine.mMaxRPM = 7600.0f;
+        // Jolt's own value is that of a car: in first gear it is as hard to speed up
+        // as another motorcycle.
+        controller->mEngine.mInertia = 0.1f;
+        controller->mTransmission.mShiftUpRPM = 6400.0f;
+        controller->mTransmission.mShiftDownRPM = 3300.0f;
+        controller->mTransmission.mSwitchTime = 0.15f;
+        controller->mTransmission.mClutchReleaseTime = 0.15f;
+        controller->mTransmission.mSwitchLatency = 0.3f;
         controller->mDifferentials.resize(1);
         controller->mDifferentials[0].mLeftWheel = 1;
         controller->mDifferentials[0].mRightWheel = -1;
@@ -898,6 +941,14 @@ World::Body World::addDynamicVehicleBody(const VehicleCollisionShape &shape, con
             // brakes above are matched to the grip, most of it at the front.
             motorcycleWheel->mMaxHandBrakeTorque = i == 0 ? 0.0f : 900.0f;
             motorcycleWheel->mInertia = i == 0 ? 0.85f : 1.2f;
+            if (i == 1)
+            {
+                // A coarse tread, for climbing.
+                motorcycleWheel->mLongitudinalFriction.mPoints.clear();
+                motorcycleWheel->mLongitudinalFriction.AddPoint(0.0f, 0.0f);
+                motorcycleWheel->mLongitudinalFriction.AddPoint(.08f, 1.70f);
+                motorcycleWheel->mLongitudinalFriction.AddPoint(.40f, 1.60f);
+            }
             wheel = motorcycleWheel.GetPtr();
         }
         else if (shape.buggy)
@@ -998,6 +1049,22 @@ World::Body World::addDynamicVehicleBody(const VehicleCollisionShape &shape, con
     {
         JPH::MotorcycleController &controller = Impl::motorcycleOf(record);
         controller.EnableLeanController(false);
+        // Taken over while it is ridden (a rebuilt local world): in the gear and with the
+        // turning wheels that belong to its speed, or it would start from first again.
+        const double rolling = -(initial.linearVelocity.x * initial.axisZ.x + initial.linearVelocity.y * initial.axisZ.y
+            + initial.linearVelocity.z * initial.axisZ.z);
+        if (rolling > 3.0) {
+            for (JPH::uint i = 0; i < 2; ++i)
+                constraint->GetWheel(i)->SetAngularVelocity(static_cast<float>(rolling / shape.wheels[i].radius));
+            JPH::VehicleTransmission &transmission = controller.GetTransmission();
+            const double perRatio = rolling / shape.wheels[1].radius * controller.GetDifferentials()[0].mDifferentialRatio
+                * 30.0 / std::numbers::pi;
+            int gear = 1;
+            while (gear < static_cast<int>(transmission.mGearRatios.size())
+                && perRatio * transmission.mGearRatios[static_cast<std::size_t>(gear - 1)] > transmission.mShiftUpRPM) ++gear;
+            transmission.Set(gear, 1.0f);
+            controller.GetEngine().SetCurrentRPM(static_cast<float>(perRatio * transmission.mGearRatios[static_cast<std::size_t>(gear - 1)]));
+        }
         controller.EnableLeanSteeringLimit(false);
         controller.SetDriverInput(0,0,1,1);
         record.wheelbaseM = std::abs(shape.wheels[1].center.z - shape.wheels[0].center.z);

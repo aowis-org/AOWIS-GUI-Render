@@ -86,8 +86,14 @@ int main()
         desired.push_back({100 + i, 100 + i, 1000 + i});
     const int before = conversions;
     CHECK(cache.sync(world, desired, meshFor));
-    CHECK(conversions - before == int(Cache::BuildBudget));
-    CHECK(cache.bodyCount() == Cache::BuildBudget);
+    // Many at once for a new start, then a few per frame.
+    CHECK(conversions - before == int(Cache::FirstBuildBudget));
+    CHECK(cache.bodyCount() == Cache::FirstBuildBudget);
+    std::size_t needed = Cache::FirstBuildBudget + 4;
+    CHECK(cache.sync(world, desired, meshFor, &needed) && needed == Cache::FirstBuildBudget + 4);
+    CHECK(conversions - before == int(Cache::FirstBuildBudget + Cache::BuildBudget));
+    needed = desired.size();
+    CHECK(cache.sync(world, desired, meshFor, &needed) && needed == Cache::FirstBuildBudget + 2 * Cache::BuildBudget);
     int frames = 1;
     while (cache.sync(world, desired, meshFor))
         CHECK(++frames <= int(Cache::MaximumBodies / Cache::BuildBudget + 2));

@@ -23,6 +23,9 @@ struct MapGlobeEyePose
     double transition_distance_m = 0.0;
     // Horizontal distance to a walker the camera follows from behind.
     double behind_player_m = 0.0;
+    // The next metres of somebody's way who rides fast: ground to be loaded early.
+    double way_east_m = 0.0;
+    double way_north_m = 0.0;
 };
 
 struct MapGlobeScreenRayParameters

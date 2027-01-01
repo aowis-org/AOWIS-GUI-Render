@@ -25,6 +25,13 @@ int main()
     // A tile near the diagonal far corner is outside the circle.
     CHECK(!footprint->intersects(4, 10, 10));
 
+    // Along somebody's way the footprint reaches further ahead and no further behind.
+    const MapGlobeWalkCoverage north_east = footprint->along(300.0, 300.0);
+    CHECK(north_east.intersects(4, 11, 4) && !footprint->intersects(4, 11, 4));
+    CHECK(!north_east.intersects(4, 4, 11) && north_east.intersects(4, 5, 8));
+    CHECK(footprint->along(0.0, 0.0).distanceM(4, 10, 8) == 200.0);
+    CHECK(footprint->along(std::numeric_limits<double>::infinity(), 0.0).distanceM(4, 10, 8) == 200.0);
+
     const auto seam = MapGlobeWalkCoverage::fromMercator(1.0, 0.5, 1600.0);
     CHECK(seam);
     CHECK(seam->intersects(4, 15, 7));

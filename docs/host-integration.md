@@ -626,8 +626,19 @@ pace the handlebar follows the keys directly. Forward accelerates, limiting
 sustained wheelspin; backward brakes (less while leaning) and, held at
 standstill, walks the bike backwards at 1 m/s. Releasing everything slows down
 gently, also downhill, and holds. Without a steering key the rider keeps his
-line. Shift raises the speed governor. The handbrake (see below) locks the
-rear wheel only. A stopped bike can be mounted with a click
+line. The speed governor is at about 80 km/h, with Shift at about 160 km/h
+(`MotorbikeMaxMps`, `MotorbikeBoostMaxMps`), and Shift also gives the full
+150 Nm instead of 80 %. When the front wheel lifts he eases off the throttle.
+In the air the bike turns upright and along its flight, so it lands on its
+wheels; a hard landing, from a drop of about 6 m, still throws him off. The
+handbrake (see below) locks the rear wheel only.
+
+From 12 m/s on, `MapGlobeEyePose::way_east_m` and `way_north_m` give the way of
+the next 7 seconds, at most 350 m. The terrain along it is requested and its
+bodies are built early, but the ride never waits for it: only the ground close
+to the vehicle can do that.
+
+A stopped bike can be mounted with a click
 from either side. Dismount reserves a clear standing position on either side;
 there is no SHERP door animation. Both chassis and tire proxy shapes block
 the walking capsule.

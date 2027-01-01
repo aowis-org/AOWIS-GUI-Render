@@ -602,5 +602,7 @@ MapGlobeEyePose MapGlobeWalking::lookPose(double elevation_deg) const
     // MapModel's nominal vertical FoV is 45 degrees; widen it to 70 degrees.
     pose.magnification = std::tan(qDegreesToRadians(22.5)) / std::tan(qDegreesToRadians(35.0));
     pose.ground_walk = true;
+    pose.way_east_m = this->driving_vehicle ? this->way_east_m : 0.0;
+    pose.way_north_m = this->driving_vehicle ? this->way_north_m : 0.0;
     return pose;
 }

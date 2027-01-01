@@ -701,10 +701,17 @@ QVector<MapGlobeQuadtreeLeaf> MapGlobeSurfaceScene::selectVisibleLeaves(
             if (coverage)
             {
                 const double foreshortening = this->benchmark_foreshortening.value_or(configuredMinimumForeshortening());
-                bool complete = false;
+                const double way_east_m = map_model.globeEyePose()->way_east_m, way_north_m = map_model.globeEyePose()->way_north_m;
+                // The ground ahead only if it does not make that around him coarser.
+                bool complete = (way_east_m != 0.0 || way_north_m != 0.0)
+                    && collectWalkingLeaves(0, 0, 0, coverage->along(way_east_m, way_north_m), lod_camera_basis,
+                                            viewport_height_px, tan_half_fov, foreshortening, 1.0,
+                                            leaves, walking_splits, walking_leaves);
                 for (double scale : {1.0, 2.0, 4.0, 8.0, 16.0, 32.0,
                                       std::numeric_limits<double>::infinity()})
                 {
+                    if (complete)
+                        break;
                     leaves.clear();
                     walking_leaves.clear();
                     walking_splits.clear();

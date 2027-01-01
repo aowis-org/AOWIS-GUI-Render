@@ -597,6 +597,7 @@ bool MapGlobeTerrainPhysics::sync(const MapGlobeSurfacePreparation &surface, con
     }
     struct Candidate { MapGlobeTerrainBodyCache::Tile tile; double distance; };
     std::vector<Candidate> nearby;
+    std::size_t around = 0; // of them, where he is
     const QVector<MapGlobeSurfaceTile> &tiles = surface.windowTiles();
     bool terrain_ready = !surface.terrainRepository() || surface.terrainLevels().enabled();
     for (qsizetype i = 0; i < tiles.size(); ++i)
@@ -605,16 +606,21 @@ bool MapGlobeTerrainPhysics::sync(const MapGlobeSurfacePreparation &surface, con
         if (!tile.physics_coverage || tile.is_cap)
             continue;
         const double distance = coverage->distanceM(tile.zoom, tile.tile_x, tile.tile_y);
+        // Further along his way: welcome as soon as it is complete, but nobody waits for it.
+        const bool ahead = std::isfinite(distance) && !coverage->intersects(tile.zoom, tile.tile_x, tile.tile_y);
+        // Coarse stand-ins and temporary flat patches may collide, but
+        // dynamic motion should wait for the real DEM where one is expected.
+        const bool relief = tile.terrain_key.isEmpty() || (tile.terrain_mesh_applied && tile.terrain_mesh_has_relief);
+        if (ahead && (tile.collision_revision == 0 || !relief))
+            continue;
         if (tile.collision_revision == 0 || !std::isfinite(distance))
         {
             terrain_ready = false;
             continue;
         }
-        // Coarse stand-ins and temporary flat patches may collide, but
-        // dynamic motion should wait for the real DEM where one is expected.
-        if (!tile.terrain_key.isEmpty() &&
-            (!tile.terrain_mesh_applied || !tile.terrain_mesh_has_relief))
+        if (!relief)
             terrain_ready = false;
+        around += ahead ? 0 : 1;
         nearby.push_back({{MapGlobeSurfaceScene::positionKey(tile.zoom, tile.tile_x, tile.tile_y),
                            tile.collision_revision, std::size_t(i)}, distance});
     }
@@ -622,7 +628,7 @@ bool MapGlobeTerrainPhysics::sync(const MapGlobeSurfacePreparation &surface, con
         [](const Candidate &a, const Candidate &b) {
             return a.distance != b.distance ? a.distance < b.distance : a.tile.key < b.tile.key;
         });
-    if (nearby.size() > MapGlobeTerrainBodyCache::MaximumBodies)
+    if (around > MapGlobeTerrainBodyCache::MaximumBodies)
         terrain_ready = false;
     std::vector<MapGlobeTerrainBodyCache::Tile> desired;
     desired.reserve(std::min(nearby.size(), MapGlobeTerrainBodyCache::MaximumBodies));
@@ -652,11 +658,11 @@ bool MapGlobeTerrainPhysics::sync(const MapGlobeSurfacePreparation &surface, con
     if (!this->impl)
         return false;
     const std::uint64_t body_generation = this->impl->cache.bodyGeneration();
+    std::size_t solid = around;
     const bool pending = this->impl->cache.sync(this->impl->world, desired, [&](std::size_t index) {
         return surface.collisionMeshForWindowTile(qsizetype(index), this->impl->frame);
-    });
-    this->coverage_ready = !pending && terrain_ready && !desired.empty()
-        && this->impl->cache.bodyCount() == desired.size();
+    }, &solid);
+    this->coverage_ready = terrain_ready && around > 0 && solid == around;
     if (!previously_ready || !this->coverage_ready ||
         body_generation != this->impl->cache.bodyGeneration())
         this->impl->check_spawn_height = true;
@@ -1793,6 +1799,17 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advancePlayer(
             this->leaving_seconds = this->ready_to_leave ? 0.0 : std::max(0.0,this->leaving_seconds-seconds);
             if (!this->ready_to_leave && this->leaving_seconds <= 0.0)
                 this->boarding_interrupted = true;
+        }
+        {
+            // So many seconds ahead the ground is loaded early.
+            constexpr double WayS = 7.0, FromMps = 12.0, FarthestM = 350.0;
+            const Vector velocity = this->impl->frame.toEcefDirection(body.linearVelocity);
+            const GeoWgs84Ellipsoid::LocalFrame frame = GeoWgs84Ellipsoid::localFrameAtGeodetic(walking.longitudeDeg(), walking.latitudeDeg(), 0.0);
+            const QVector3D along(float(velocity.x), float(velocity.y), float(velocity.z));
+            const double east = QVector3D::dotProduct(along, frame.east), north = QVector3D::dotProduct(along, frame.north);
+            const double speed = std::hypot(east, north);
+            const double way = speed < FromMps ? 0.0 : std::min(FarthestM, WayS * speed) / speed;
+            walking.setWayAhead(way * east, way * north);
         }
         const bool resetting = walking.advanceChaseCamera(seconds);
         const bool camera_moved = updateDrivingCamera(surface, this->impl->frame,body,this->occupied_bounds,walking,

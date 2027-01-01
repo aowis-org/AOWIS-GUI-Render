@@ -8,10 +8,11 @@
 namespace aowis::physics {
 
 inline constexpr double MotorbikeGravity = 9.81;
-// The map's local terrain footprint bounds the useful speed. Boost selects a
-// higher governor, but never changes the vehicle mass.
-inline constexpr double MotorbikeMaxMps = 17.0;
-inline constexpr double MotorbikeBoostMaxMps = 27.0;
+// About 80 and 160 km/h. Boost also opens the throttle fully; otherwise the rider
+// keeps to a part of the engine's torque.
+inline constexpr double MotorbikeMaxMps = 23.0;
+inline constexpr double MotorbikeBoostMaxMps = 45.6;
+inline constexpr double MotorbikeUsualThrottle = 0.8;
 inline constexpr double MotorbikeWalkBackMps = 1.0;
 // Deepest lean the rider chooses. About 0.7 g of cornering; the tires hold
 // roughly 0.85 g on firm ground, so some grip is left for bumps.
@@ -30,6 +31,9 @@ struct MotorbikeMotion {
     double wheelbaseM = 1.6;
     double casterCos = 0.902;
     bool grounded = true;          // any tire touches something
+    bool frontLifted = false;      // while the rear one does
+    bool rearLifted = false;       // while the front one does
+    double frontSideMps = 0.0;     // of the front tire over the ground, right positive
 };
 
 struct MotorbikeControls {
@@ -90,13 +94,18 @@ public:
         controls.hold = 0.0;
         if (input.forward >= 0.01) {
             const double limit = input.boost ? MotorbikeBoostMaxMps : MotorbikeMaxMps;
-            throttle = input.forward * std::clamp((limit - motion.forwardMps) * 0.5, 0.0, 1.0);
+            throttle = input.forward * (input.boost ? 1.0 : MotorbikeUsualThrottle)
+                * std::clamp((limit - motion.forwardMps) * 0.5, 0.0, 1.0);
             // Ease off only when the driven wheel keeps spinning well above
             // the ground speed. Its momentary speed pulses between grip and
             // slip; reacting to that would starve the engine on a climb.
             const double slip = motion.rearTreadMps - std::max(0.0, motion.forwardMps);
             this->wheelspin += (slip - this->wheelspin) * std::min(1.0, seconds / 0.3);
             throttle *= std::clamp(1.0 - (this->wheelspin - 1.5 - 0.20 * speed) / 4.0, 0.7, 1.0);
+            // With the front wheel in the air for more than a bump he eases off.
+            this->front_up_s = motion.frontLifted ? std::min(0.5, this->front_up_s + seconds)
+                : std::max(0.0, this->front_up_s - 2.0 * seconds);
+            throttle *= std::clamp(1.0 - (this->front_up_s - 0.07) / 0.20, 0.0, 1.0);
             if (motion.forwardMps > limit + 1.0)
                 brake = MotorbikeCoastBrake;
             this->coast_mps = speed;
@@ -171,8 +180,15 @@ public:
         const double sine = accel * motion.wheelbaseM * std::cos(motion.leanRad) /
             (std::max(speed * speed, 0.25) * motion.casterCos);
         double angle = std::asin(std::clamp(sine, -1.0, 1.0));
+        // Fast, the tires run at a slip angle of their own and turn him less than that.
+        if (speed > 20.0)
+            angle += 0.10 * std::min(1.0, (speed - 20.0) / 15.0) * std::clamp(accel / speed - motion.yawRightRadPerSec, -0.3, 0.3);
         if (speed < 1.0)
             angle += (this->steering * MotorbikeMaxSteerAngle - angle) * (1.0 - speed);
+        // On the front wheel alone this finds the way it rolls by itself, as its trail
+        // does. Held straight it would throw the rear round.
+        if (motion.rearLifted && motion.forwardMps > 4.0)
+            angle = std::atan2(motion.frontSideMps, motion.forwardMps) / motion.casterCos;
         controls.steerAngle = std::clamp(angle, -MotorbikeMaxSteerAngle, MotorbikeMaxSteerAngle);
         controls.throttle = this->throttle_grip;
         controls.brake = this->brake_lever;
@@ -206,6 +222,7 @@ private:
     double max_lean = MotorbikeMaxLean;
     double lean_trim = 0.0;
     double wheelspin = 0.0;
+    double front_up_s = 0.0;
     double off_line = 0.0;
 };
 

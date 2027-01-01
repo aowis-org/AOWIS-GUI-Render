@@ -27,13 +27,18 @@ public:
 
     static constexpr std::size_t MaximumBodies = MapGlobeWalkCoverage::MaximumLeaves;
     static constexpr std::size_t BuildBudget = 8;
+    // For a new start, when nothing can move before most of it is there.
+    static constexpr std::size_t FirstBuildBudget = 64;
 
     // WorldLike exposes World::addTerrainMesh/remove; meshFor supplies the
     // current geometry by source_index. True means budget-deferred work,
     // not a permanently invalid mesh. Revisions must never be reused.
+    // `needed`: how many of the first ones have to be there now; if given, it is
+    // set to how many of them have a body.
     template <typename WorldLike, typename MeshFor>
-    bool sync(WorldLike &world, std::span<const Tile> desired, MeshFor meshFor)
+    bool sync(WorldLike &world, std::span<const Tile> desired, MeshFor meshFor, std::size_t *needed = nullptr)
     {
+        const std::size_t budget = this->entries.empty() ? FirstBuildBudget : BuildBudget;
         desired = desired.first(std::min(desired.size(), MaximumBodies));
         // Remove absent or outdated bodies first. A failed replacement must
         // not leave stale terrain, and transient duplicates are not created.
@@ -60,7 +65,7 @@ public:
         {
             if (tile.revision == 0 || this->entries.contains(tile.key))
                 continue;
-            if (builds == BuildBudget)
+            if (builds == budget)
             {
                 pending = true;
                 continue;
@@ -71,6 +76,15 @@ public:
             this->entries.emplace(tile.key, Entry{tile.revision, body});
             if (body != 0)
                 ++this->generation;
+        }
+        if (needed)
+        {
+            const std::span<const Tile> first = desired.first(std::min(*needed, desired.size()));
+            *needed = std::size_t(std::count_if(first.begin(), first.end(), [this](const Tile &tile)
+            {
+                const typename std::unordered_map<std::uint64_t, Entry>::const_iterator found = this->entries.find(tile.key);
+                return found != this->entries.end() && found->second.body != 0;
+            }));
         }
         return pending;
     }
