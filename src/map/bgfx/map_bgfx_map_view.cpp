@@ -1515,6 +1515,7 @@ void MapBgfxMapView::advanceFigureLoads()
         requestRedraw();
     }
     this->hud.setFigureLoading(shown);
+    advancePlayerFigureChoice();
 }
 
 namespace
@@ -1554,6 +1555,79 @@ const MapBgfxMapView::PlayerFigure *MapBgfxMapView::figureTemplate(const QString
     return this->player_figure.load ? nullptr : &this->player_figure;
 }
 
+// The same figure once more, with images shared on the graphics card.
+void MapBgfxMapView::copyFigure(PlayerFigure &figure, const PlayerFigure &from, unsigned face)
+{
+    figure.upload_attempted = true;
+    figure.ready = false;
+    if (!from.ready)
+        return;
+    figure.asset = from.asset;
+    figure.bounds = from.bounds;
+    figure.low_bounds = from.low_bounds;
+    figure.animator.useStridesOf(figure.asset);
+    figure.cloth.build(figure.asset);
+    figure.surface = from.surface;
+    figure.ragdoll = from.ragdoll;
+    figure.face.bind(figure.asset, face);
+    figure.eyes.bind(figure.asset);
+    figure.ready = figure.gpu.uploadLike(from.gpu);
+}
+
+void MapBgfxMapView::setPlayerFigure(int index)
+{
+    if (index < 0 || std::size_t(index) >= this->figure_models.size())
+        return;
+    const FigureModel &model = this->figure_models[std::size_t(index)];
+    if (playerLooksLike(model, this->player_model))
+        return;
+    this->player_model = model.id;
+    if (this->player_figure_chosen)
+        this->player_figure_chosen(model.id);
+    showPeople();
+}
+
+// The old figure stays until the new one is there.
+void MapBgfxMapView::advancePlayerFigureChoice()
+{
+    if (this->player_model == this->player_model_shown)
+        return;
+    const std::vector<FigureModel>::iterator wanted = std::find_if(this->figure_models.begin(), this->figure_models.end(),
+        [this](const FigureModel &one) { return one.id == this->player_model; });
+    if (wanted == this->figure_models.end())
+        return;
+    if (!playerLooksLike(*wanted, this->player_model_shown))
+    {
+        const PlayerFigure *const from = figureTemplate(this->player_model);
+        if (!from)
+        {
+            requestRedraw();
+            return;
+        }
+        if (from == &this->player_figure)
+        {
+            // Unusable: as before.
+            this->player_model = this->player_model_shown;
+            showPeople();
+            return;
+        }
+        PlayerFigure &figure = this->player_figure;
+        if (figure.load)
+            figure.load->wanted = false;
+        figure.load.reset();
+        figure.fall_start.clear();
+        figure.cloth_seconds = 0.0;
+        figure.seated = false;
+        this->own_eyes.reset();
+        copyFigure(figure, *from, 0);
+        figure.cloth.restart();
+    }
+    this->player_model_shown = this->player_model;
+    for (FigureModel &one : this->figure_models)
+        one.player = false;
+    requestRedraw();
+}
+
 bool MapBgfxMapView::loadCompanionFigure(CompanionFigure &own)
 {
     PlayerFigure &figure = own.figure;
@@ -1562,19 +1636,9 @@ bool MapBgfxMapView::loadCompanionFigure(CompanionFigure &own)
         const PlayerFigure *const from = figureTemplate(own.model);
         if (!from)
             return false;
-        figure.upload_attempted = true;
+        copyFigure(figure, *from, this->faces_bound + 1);
         if (from->ready)
-        {
-            figure.asset = from->asset;
-            figure.bounds = from->bounds;
-            figure.low_bounds = from->low_bounds;
-            figure.animator.useStridesOf(figure.asset);
-            figure.cloth.build(figure.asset);
-            figure.surface = from->surface;
-            figure.ragdoll = from->ragdoll;
-            figure.face.bind(figure.asset, ++this->faces_bound);
-            figure.ready = figure.gpu.uploadLike(from->gpu);
-        }
+            ++this->faces_bound;
     }
     return figure.ready;
 }
@@ -1641,9 +1705,19 @@ void MapBgfxMapView::prepareFigureModels()
 void MapBgfxMapView::showFigureModels(const std::vector<FigureModel> &models, const std::vector<QImage> &pictures)
 {
     this->figure_models = models;
+    this->figure_pictures = pictures;
+    if (!this->player_model_shown.isEmpty())
+        for (FigureModel &one : this->figure_models)
+            one.player = false;
+    showPeople();
+}
+
+void MapBgfxMapView::showPeople()
+{
     QVector<MapBgfxHud::Person> people;
-    for (std::size_t i = 0; i < models.size() && i < pictures.size(); ++i)
-        people.append({models[i].id, figureName(models[i].id), pictures[i]});
+    for (std::size_t i = 0; i < this->figure_models.size() && i < this->figure_pictures.size(); ++i)
+        people.append({this->figure_models[i].id, figureName(this->figure_models[i].id), this->figure_pictures[i],
+                       playerLooksLike(this->figure_models[i], this->player_model)});
     this->hud.setPeople(people);
     requestRedraw();
 }
@@ -1997,7 +2071,13 @@ bool MapBgfxMapView::finishPlacingPerson(bool confirmed)
 bool MapBgfxMapView::loadPlayerFigure()
 {
     if (!this->player_figure.upload_attempted)
-        startFigureLoad(this->player_figure, {this->player_figure_source, explorerFigure});
+    {
+        FigureSources sources{this->player_figure_source, explorerFigure};
+        for (const FigureModel &one : this->figure_models)
+            if (one.id == this->player_model_shown)
+                sources.insert(sources.begin(), one.load);
+        startFigureLoad(this->player_figure, sources);
+    }
     return this->player_figure.ready;
 }
 

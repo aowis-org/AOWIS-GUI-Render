@@ -276,6 +276,12 @@ public:
         std::function<void(const QImage &)> keep_picture;
     };
     void setFigureModelSource(std::function<std::vector<FigureModel>()> source) { this->figure_model_source = std::move(source); }
+    // MapBgfxHud::Action::SetPlayerFigure: the player looks like this one from now
+    // on, as soon as his figure has been read. Before that `chosen` is told its id
+    // ("explorer" for the explorer), for setPlayerFigureSource() and
+    // FigureModel::player of the next start.
+    void setPlayerFigure(int index);
+    void setPlayerFigureChosenHandler(std::function<void(const QString &id)> chosen) { this->player_figure_chosen = std::move(chosen); }
     // MapBgfxHud::Action::SpawnPerson: he stands in front of the player.
     bool spawnPerson(int index, const MapGlobeWalking &walking);
     // The player clicked: the menu of whoever he looks at. False if there is nobody.
@@ -901,6 +907,14 @@ private:
     std::map<QString, std::unique_ptr<PlayerFigure>> figure_templates; // by FigureModel::id
     std::function<std::vector<FigureModel>()> figure_model_source;
     std::vector<FigureModel> figure_models; // as in the menu
+    std::function<void(const QString &)> player_figure_chosen;
+    QString player_model;       // chosen in the menu, empty for the one of the start
+    QString player_model_shown; // whom player_figure looks like, in the same way
+    bool playerLooksLike(const FigureModel &model, const QString &chosen) const { return chosen.isEmpty() ? model.player : model.id == chosen; }
+    void advancePlayerFigureChoice();
+    void copyFigure(PlayerFigure &figure, const PlayerFigure &from, unsigned face);
+    void showPeople();
+    std::vector<QImage> figure_pictures; // of figure_models
     bool figure_models_requested = false;
     void prepareFigureModels();
     void showFigureModels(const std::vector<FigureModel> &models, const std::vector<QImage> &pictures);

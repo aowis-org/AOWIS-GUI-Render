@@ -340,7 +340,9 @@ Other people are placed from the walk-mode menu, up to twelve, by a click on the
 (`MapBgfxHud::Action::SpawnPerson` → `spawnPerson()`). The menu offers the explorer and the figures of
 `setFigureModelSource()`; these are read, and their pictures drawn (`mapGlobeFigurePreview()`), in another thread
 when the menu is first opened. `FigureModel::picture` and `keep_picture` let the host keep these pictures; the
-explorer's is `:/characters/explorer-preview.png`. All who look alike share the images on the graphics card. Close to somebody and
+explorer's is `:/characters/explorer-preview.png`. A right click on somebody offers to make him the player character
+(`Action::SetPlayerFigure` → `setPlayerFigure()`); the host remembers the id given to
+`setPlayerFigureChosenHandler()`. All who look alike share the images on the graphics card. Close to somebody and
 facing him, a click opens his menu (`openPersonMenu()`, `closePersonMenu()`, `Action::ChoosePerson` →
 `choosePerson()`), and he waits while it is open:
 

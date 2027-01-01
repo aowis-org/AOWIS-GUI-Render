@@ -248,6 +248,8 @@ void MapBgfxHud::setVehicleMenu(bool open, bool failed)
         this->hovered = Target();
         this->press_consumed = false;
     }
+    if (!open)
+        this->open_person = -1;
     this->vehicle_menu_open = open;
     this->vehicle_spawn_failed = failed;
     this->vehicle_interaction_failed = false;
@@ -688,6 +690,27 @@ void MapBgfxHud::personMenu(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache
     }
 }
 
+void MapBgfxHud::personPopup(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache, const FrameInputs &inputs,
+                             const Palette &palette)
+{
+    if (this->open_person < 0 || this->open_person >= int(this->people.size()))
+        return;
+    const Person &person = this->people.at(this->open_person);
+    const QString label = person.player ? tr("Is the player character") : tr("Set as player character");
+    const double height = buttonHeight(cache) + 6.0, width = buttonWidth(cache, label) + 16.0;
+    const double outer_width = width + 2.0 * FramePaddingPx, outer_height = height + 2.0 * FramePaddingPx;
+    const MapBgfxHudRect menu{
+        std::floor(std::clamp(this->open_person_at.x() - (this->right_to_left ? outer_width : 0.0), 0.0,
+                              std::max(0.0, double(inputs.viewport.width()) - outer_width))),
+        std::floor(std::clamp(this->open_person_at.y(), 0.0, std::max(0.0, double(inputs.viewport.height()) - outer_height))),
+        outer_width, outer_height};
+    canvas->fillRoundedRect(menu, ButtonRadiusPx, palette.window);
+    canvas->strokeRoundedRect(menu, ButtonRadiusPx, PopupFramePx, palette.border);
+    addHitBox(menu, Target{Element::Popup, this->open_person, PopupPersonMenu}, true, Cursor::Arrow);
+    drawButton(canvas, cache, MapBgfxHudRect{menu.x + FramePaddingPx, menu.y + FramePaddingPx, width, height}, label,
+               Target{Element::PlayerFigure, -1, this->open_person}, !person.player, false, palette);
+}
+
 QString MapBgfxHud::personName(const QString &name)
 {
     return name.isEmpty() ? tr("Explorer") : name;
@@ -770,6 +793,8 @@ QString MapBgfxHud::walkingHints() const
             hints.append(tr("Could not be placed here"));
         else
             addHint(hints, tr("%1: test entrance"), keyName(keys.entrance));
+        if (!this->people.isEmpty())
+            hints.append(tr("Right click on a person: player character"));
         addHint(hints, tr("%1: close"), keys.menu.isEmpty() ? keyName(QStringLiteral("Esc"))
             : keyName(keys.menu) + QStringLiteral(" / ") + keyName(QStringLiteral("Esc")));
         return hints.join(HintSeparator);
@@ -966,6 +991,7 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
                     menuCard(canvas, cache, card, card_label_height, QStringLiteral("person-") + this->people.at(i).key,
                              this->people.at(i).picture, personName(this->people.at(i).name), Target{Element::PersonSpawn, -1, i}, palette);
                 }
+                personPopup(canvas, cache, inputs, palette);
             }
         }
         return;
@@ -2523,6 +2549,8 @@ bool MapBgfxHud::hitBoxLive(const HitBox &box) const
         case Element::PersonSpawn:
         case Element::RemovePlaced:
             return this->walking_active && this->vehicle_menu_open && !this->driving_active && !this->boarding_stage;
+        case Element::PlayerFigure:
+            return this->walking_active && this->vehicle_menu_open && this->open_person == box.target.index;
         case Element::LegendComboItem:
         case Element::LegendComboScroll:
             return this->open_combo == box.target.group;
@@ -2531,7 +2559,8 @@ bool MapBgfxHud::hitBoxLive(const HitBox &box) const
         case Element::LegendPaletteReset:
             return this->open_palette_menu == box.target.group;
         case Element::Popup:
-            return box.target.index == PopupComboList ? this->open_combo == box.target.group
+            return box.target.index == PopupPersonMenu ? this->open_person == box.target.group
+                : box.target.index == PopupComboList ? this->open_combo == box.target.group
                                                       : this->open_palette_menu == box.target.group;
         default:
             return true;
@@ -2592,6 +2621,7 @@ bool MapBgfxHud::isPopupElement(Element element)
         case Element::LegendPalette:
         case Element::LegendPaletteFlip:
         case Element::LegendPaletteReset:
+        case Element::PlayerFigure:
         case Element::Popup:
             return true;
         default:
@@ -2610,6 +2640,7 @@ bool MapBgfxHud::isClickable(Element element)
         case Element::EnterWalkingMode:
         case Element::VehicleSpawn:
         case Element::PersonSpawn:
+        case Element::PlayerFigure:
         case Element::RemovePlaced:
         case Element::PersonChoice:
         case Element::Fullscreen:
@@ -2649,6 +2680,8 @@ MapBgfxHud::Action MapBgfxHud::actionFor(Element element)
             return Action::SpawnVehicle;
         case Element::PersonSpawn:
             return Action::SpawnPerson;
+        case Element::PlayerFigure:
+            return Action::SetPlayerFigure;
         case Element::RemovePlaced:
             return Action::RemovePlaced;
         case Element::PersonChoice:
@@ -2692,7 +2725,7 @@ MapBgfxHud::Command MapBgfxHud::commandFor(const Target &target)
         // the underground mode.
         command.group = -1;
         if (target.element == Element::GlobeUnderground || target.element == Element::VehicleSpawn
-            || target.element == Element::PersonSpawn || target.element == Element::PersonChoice)
+            || target.element == Element::PersonSpawn || target.element == Element::PersonChoice || target.element == Element::PlayerFigure)
             command.value = target.index;
         if (target.element == Element::MapCredit && target.index >= 0 && target.index < int(this->credits.size()))
             command.url = this->credits.at(target.index).url;
@@ -2761,6 +2794,7 @@ bool MapBgfxHud::closePopup()
         return false;
     this->open_combo = -1;
     this->open_palette_menu = -1;
+    this->open_person = -1;
     this->combo_wheel_remainder = 0.0;
     if (isPopupElement(this->armed.element))
         this->armed = Target();
@@ -2948,6 +2982,8 @@ MapBgfxHud::Action MapBgfxHud::mouseRelease(double x, double y, bool *consumed, 
     if (armed_target.element == Element::CancelTerrain)
         this->terrain_cancel_pending = true;
     Command result = commandFor(armed_target);
+    if (armed_target.element == Element::PlayerFigure)
+        closePopup();
     if (result.action == Action::EnterWalkingMode)
         result.position = QPointF(x, y);
     if (command != nullptr)
@@ -3010,6 +3046,19 @@ bool MapBgfxHud::mousePressRight(double x, double y)
         command.action = Action::GlobeSliderReset;
         command.group = target.index;
         this->pending_commands.append(command);
+        return true;
+    }
+    if (target.element == Element::PersonSpawn)
+    {
+        closePopup();
+        this->open_person = target.index;
+        this->open_person_at = QPointF(x, y);
+        this->armed = Target();
+        return true;
+    }
+    if (this->open_person >= 0 && !isPopupElement(target.element))
+    {
+        closePopup();
         return true;
     }
     return blocksInput(x, y);

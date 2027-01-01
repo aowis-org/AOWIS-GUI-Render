@@ -103,6 +103,8 @@ public:
         SpawnVehicle, // Command::value is MapGlobeVehicleKind
         // Somebody in the menu clicked: Command::value is his index (setPeople()).
         SpawnPerson,
+        // Chosen with the right button on somebody in the menu: Command::value as above.
+        SetPlayerFigure,
         // What the person the player talks to shall do: Command::value is a PersonChoice.
         ChoosePerson,
         // "Remove all" in the menu: every vehicle and person placed.
@@ -296,6 +298,7 @@ public:
         QString key; // one picture per key
         QString name; // empty for the explorer
         QImage picture;
+        bool player = false; // the player looks like this one
     };
     void setPeople(const QVector<Person> &people) { this->people = people; }
     // A figure is on its way, this far from 0 to 1.
@@ -469,7 +472,7 @@ public:
     void clearHover();
     // Escape: closes an open popup. True when one was open.
     bool closePopup();
-    bool popupOpen() const { return this->open_combo >= 0 || this->open_palette_menu >= 0; }
+    bool popupOpen() const { return this->open_combo >= 0 || this->open_palette_menu >= 0 || this->open_person >= 0; }
     // Any blocking HUD panel at (x, y).
     bool blocksInput(double x, double y) const;
     Cursor cursor() const;
@@ -545,6 +548,7 @@ private:
         EnterWalkingMode,
         VehicleSpawn,
         PersonSpawn,
+        PlayerFigure, // in the small menu of somebody there
         RemovePlaced,
         PersonChoice,
         GlobeWireframe,
@@ -564,6 +568,7 @@ private:
     };
     static constexpr int PopupComboList = 0;
     static constexpr int PopupPaletteMenu = 1;
+    static constexpr int PopupPersonMenu = 2;
     struct Target
     {
         Element element = Element::None;
@@ -745,6 +750,9 @@ private:
     bool fallen = false;
     bool may_rise = false;
     QVector<Person> people;
+    int open_person = -1; // whose small menu is open, where the right button was pressed
+    QPointF open_person_at;
+    void personPopup(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache, const FrameInputs &inputs, const Palette &palette);
     bool anything_placed = false;
     std::optional<double> figure_loading;
     bool placing = false;
