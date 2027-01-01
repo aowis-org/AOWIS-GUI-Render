@@ -65,7 +65,10 @@ public:
     Cloth &operator=(const Cloth &) = delete;
     struct Motion {
         Vector velocity;        // of the figure over the ground [m/s]
-        bool grounded = true;   // the ground is at y = 0
+        bool grounded = true;
+        // The ground: a point on it and the unit vector away from it.
+        Point ground{0.0f, 0.0f, 0.0f};
+        Point upwards{0.0f, 1.0f, 0.0f};
         // 0 to 1: bent legs push hard against it. It may go farther from where
         // the joints carry it, is pulled back less and takes smaller steps.
         double crouch = 0;
@@ -74,6 +77,9 @@ public:
     // Transforms from rest to the current pose, one per joint. Returns false
     // and leaves the cloth as it was for unusable input.
     bool advance(double seconds, std::span<const Transform> joints, const Motion &motion);
+    // Axes and origin are others from now on, by this rigid transform: the
+    // figure and the cloth go over to them without noticing.
+    void changeAxes(const Transform &to);
     // Current places, in the order of the vertices handed over.
     void positions(std::vector<Point> &result) const;
 private:

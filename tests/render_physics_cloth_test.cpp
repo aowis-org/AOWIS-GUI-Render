@@ -206,6 +206,53 @@ int main()
         }
         check(refused, "softness above 1 is refused");
     }
+    {
+        // Other axes and another origin: nothing of the cloth stays behind.
+        Cloth tumbling(model.vertices, model.triangles, model.poles, 3);
+        Cloth::Motion still;
+        for (int i = 0; i < 120; ++i)
+        {
+            still.restart = i == 0;
+            tumbling.advance(1.0 / 60, pose(0), still);
+        }
+        std::vector<Cloth::Point> first, then;
+        tumbling.positions(first);
+        const Cloth::Transform change{0, 0, 1, 2, 0, 1, 0, -3, -1, 0, 0, 1}; // a quarter turn about the vertical
+        std::array<Cloth::Transform, 3> changed = pose(0);
+        for (Cloth::Transform &joint : changed)
+        {
+            const Cloth::Transform old = joint;
+            for (std::size_t row = 0; row < 3; ++row)
+                for (std::size_t k = 0; k < 4; ++k)
+                    joint[4 * row + k] = change[4 * row] * old[k] + change[4 * row + 1] * old[4 + k] + change[4 * row + 2] * old[8 + k]
+                        + (k == 3 ? change[4 * row + 3] : 0.0f);
+        }
+        tumbling.changeAxes(change);
+        still.ground = {0, -3, 0};
+        tumbling.advance(1.0 / 60, changed, still);
+        tumbling.positions(then);
+        double off = 0.0;
+        for (std::size_t i = 0; i < first.size(); ++i)
+        {
+            const Vector at = moved(change, {first[i][0], first[i][1], first[i][2]});
+            off = std::max(off, std::hypot(at.x - then[i][0], at.y - then[i][1], at.z - then[i][2]));
+        }
+        check(off < 0.005, "goes over to other axes unnoticed");
+        // On a slope, and not held up by any other ground.
+        const float s = float(std::numbers::sqrt2 / 2.0);
+        still.ground = {0, -2.6f, 1.0f};
+        still.upwards = {0, s, s};
+        for (int i = 0; i < 120; ++i)
+            tumbling.advance(1.0 / 60, changed, still);
+        tumbling.positions(then);
+        double deepest_in = 0.0, highest = -9.0;
+        for (const Cloth::Point &at : then)
+        {
+            deepest_in = std::max(deepest_in, -double(s * (at[1] + 2.6f) + s * (at[2] - 1.0f)));
+            highest = std::max(highest, double(at[1]));
+        }
+        check(deepest_in < 0.03 && highest < -1.9, "lies on a slope");
+    }
     // Unusable input changes nothing.
     std::array<Cloth::Transform, 3> broken = pose(0);
     broken[1][5] = std::nanf("");

@@ -762,6 +762,8 @@ private:
     // False if he does not lie about.
     bool showFallenFigure(PlayerFigure &figure, int person, double seconds);
     std::vector<QMatrix4x4> fallenPose(const PlayerFigure &figure) const;
+    // Clothes and hair of somebody who falls, over the ground below him.
+    void tumbleCloth(PlayerFigure &figure, const std::vector<QMatrix4x4> &pose) const;
     // Where the middle of the view meets the hips of somebody who stands on the
     // ground, seen from the player, east and north [m].
     QVector2D placingTarget(const MapGlobeWalking &walking, const GeoWgs84Ellipsoid::LocalFrame &frame) const;
@@ -848,6 +850,7 @@ private:
         std::shared_ptr<const MapGlobeCharacterRagdoll> ragdoll;
         std::optional<MapGlobeTerrainPhysics::Fallen> fallen; // as he is shown, until he lies on his belly
         std::vector<QMatrix4x4> fall_start; // the pose in which that began
+        double gathered = 0.0; // long clothing around his legs since then, 0 to 1
         bool airborne = false;
         bool seated = false; // as shown last
         double rest_seconds = 0.0; // since the vehicle stopped

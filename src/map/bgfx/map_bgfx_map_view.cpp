@@ -1211,16 +1211,26 @@ bool MapBgfxMapView::showFallenFigure(PlayerFigure &figure, int person, double s
         figure.cloth.restart();
         figure.cloth_seconds = figure.up_mps = 0.0;
         figure.animator.reset(fallen->heading_deg);
+        figure.gathered = 0.0;
     }
     else if (seconds > 0.0)
     {
-        constexpr double MostMps = 4.0;
-        const QVector3D moved = fromTo(*figure.feet, fallen->feet) / float(seconds);
+        constexpr double MostMps = 4.0, GatherS = 0.35;
+        figure.gathered = std::min(1.0, figure.gathered + seconds / GatherS);
+        const aowis::physics::Vector &hips = fallen->parts.front().linearVelocity;
+        const QVector3D moved = fallen->rising >= 0.0 ? QVector3D() : QVector3D(float(hips.x), float(hips.y), float(hips.z));
         figure.carried_mps = mapGlobeCarriedWind(figure.carried_mps, {QVector3D::dotProduct(moved, frame.east),
             QVector3D::dotProduct(moved, frame.north), QVector3D::dotProduct(moved, frame.up)}, MostMps, seconds);
     }
     figure.fallen = *fallen;
     figure.feet = fallen->feet;
+    if (fallen->rising < 0.0)
+    {
+        // The feet handed over are calm for the camera and far behind in a fast fall.
+        const aowis::physics::Vector &hips = fallen->parts.front().center;
+        const QVector3D down = frame.up * -0.35f;
+        figure.feet = GeoWgs84Ellipsoid::EcefPositionD{hips.x + double(down.x()), hips.y + double(down.y()), hips.z + double(down.z())};
+    }
     figure.airborne = false;
     figure.up_mps = 0.0;
     figure.cloth_seconds += std::max(0.0, seconds);
@@ -1266,6 +1276,24 @@ std::vector<QMatrix4x4> MapBgfxMapView::fallenPose(const PlayerFigure &figure) c
     for (QMatrix4x4 &m : pose)
         m = raised * m;
     return pose;
+}
+
+void MapBgfxMapView::tumbleCloth(PlayerFigure &figure, const std::vector<QMatrix4x4> &pose) const
+{
+    const QMatrix4x4 basis = figureBasis(figure);
+    double longitude = 0.0, latitude = 0.0;
+    if (!GeoWgs84Ellipsoid::ecefToGeodetic(*figure.feet, &longitude, &latitude))
+        return;
+    const std::function<QVector3D(const QVector3D &)> turned = [&basis](const QVector3D &v)
+    {
+        return QVector3D(QVector3D::dotProduct(v, basis.column(0).toVector3D()), QVector3D::dotProduct(v, basis.column(2).toVector3D()),
+                         QVector3D::dotProduct(v, basis.column(1).toVector3D()));
+    };
+    std::optional<MapGlobeCharacterCloth::Ground> ground;
+    if (figure.fallen->ground)
+        ground = {turned(fromTo(*figure.feet, *figure.fallen->ground)), turned(figure.fallen->ground_normal)};
+    figure.cloth.lie(figure.gathered);
+    figure.cloth.tumble(figure.ragdoll->pelvis(pose), turned(GeoWgs84Ellipsoid::localFrameAtGeodetic(longitude, latitude, 0.0).up), ground);
 }
 
 void MapBgfxMapView::advanceCompanionFigures(const MapGlobeWalking &walking, double seconds)
@@ -1474,8 +1502,8 @@ void MapBgfxMapView::finishFigureLoad(PlayerFigure &figure)
     figure.bounds.maximum.z += 0.7;
     // Lying down he is as long as he is tall, with arms ahead, on any slope.
     figure.low_bounds = figure.bounds;
-    figure.low_bounds.minimum = {std::min(figure.bounds.minimum.x, -0.95), -0.9, -1.6};
-    figure.low_bounds.maximum = {std::max(figure.bounds.maximum.x, 0.95), figure.bounds.maximum.y, 1.6};
+    figure.low_bounds.minimum = {std::min(figure.bounds.minimum.x, -1.6), -0.9, -1.6};
+    figure.low_bounds.maximum = {std::max(figure.bounds.maximum.x, 1.6), figure.bounds.maximum.y, 1.6};
     figure.ready = true;
 }
 
@@ -2289,12 +2317,13 @@ void MapBgfxMapView::appendFiguresOnFoot(std::vector<MapBgfxGlobeVehicleDrawPose
         if (figure.fallen && figure.ragdoll && figure.ragdoll->ready())
         {
             step.matrices = fallenPose(figure);
-            // Long clothing lies around the legs as soon as the hips are down.
-            const double hips = double(figure.ragdoll->pelvis(step.matrices).y());
-            figure.cloth.lie(std::clamp((0.75 - hips) / 0.45, 0.0, 1.0));
+            tumbleCloth(figure, step.matrices);
         }
         else
+        {
+            figure.cloth.stopTumbling();
             step.matrices = figure.animator.skinMatrices(figure.asset);
+        }
         if (step.own_look)
             figure.eyes.look(step.matrices, *step.own_look);
         else

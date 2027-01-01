@@ -383,6 +383,8 @@ key is pressed anew, or may get up after 6 s if he keeps sliding; the others get
 belly where there is room to stand and gets up over hands and knees. Meanwhile `MapGlobeWalking::falling()` holds
 and the camera follows his hips from outside in the direction it had, also if the player otherwise looks through
 his own eyes. Hosts have nothing to do for this.
+Clothes and hair then move with the hips (`MapGlobeCharacterCloth::tumble()`), since `Fallen::feet` is smoothed for the
+camera and metres behind in a fast fall.
 
 `MapGlobeCharacterFace` moves the face on top of any pose: blinks, glances, a look at the
 camera when it is in front of the figure and near, with the head turning along, small changes of expression,
@@ -399,7 +401,7 @@ skeleton where the value is 0 and may otherwise move that many metres away from
 where the joints carry it. `clothColliders` in the `extras` of the skin lists the
 capsules it cannot enter: `joint` (index into the skin), `from` and `to` in the rest
 pose, `radius`. It trails, swings and falls back to its shape; the ground is
-taken as flat at the feet. Without physics the skeleton alone carries it.
+taken as flat at the feet, and as the slope below the hips while somebody falls. Without physics the skeleton alone carries it.
 `clothStiffness` in the same `extras` (0 falls softly, 1 is stiff like canvas, default 0.5) sets
 how it folds and swings. Parts that should be limp all the same, such as sleeves on
 a stiff coat, carry the optional float attribute `_CLOTH_SOFTNESS` from 0 (as the

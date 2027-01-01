@@ -152,6 +152,7 @@ public:
         std::vector<aowis::physics::BodyState> parts; // MapGlobeCharacterRagdoll::Part, ECEF
         GeoWgs84Ellipsoid::EcefPositionD feet;        // on the ground below him
         double heading_deg = 0.0;                     // his way up begins lying flat, this way
+        std::optional<GeoWgs84Ellipsoid::EcefPositionD> ground; // below his hips, if it is known
         QVector3D ground_normal;
         double rising = -1.0; // 0 to 1 from where he lies to flat on his belly, negative before
         bool may_rise = false;

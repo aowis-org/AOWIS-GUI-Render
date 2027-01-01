@@ -4,6 +4,7 @@
 #include "map/render/map_globe_vehicle_asset.h"
 
 #include <memory>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -35,6 +36,17 @@ public:
     // On hands and knees or flat on the ground it is gathered in the same way, but
     // above the ground: from 0 as it hangs when standing to 1 gathered.
     void lie(double share);
+    // Somebody is thrown about, maybe down a slope, faster than the origin of his
+    // model follows: cloth and fibres then move with the hips, and up is not always
+    // the model's. Ground as a point and the direction away from it, none while it is
+    // unknown; all in the model's axes.
+    struct Ground
+    {
+        QVector3D place;
+        QVector3D upwards{0, 1, 0};
+    };
+    void tumble(const QVector3D &hips, const QVector3D &up, const std::optional<Ground> &ground);
+    void stopTumbling();
     // The next pose is a new beginning, not a movement.
     void restart();
     // Skin matrices of the pose to be shown, in the model's (GLB) axes, and

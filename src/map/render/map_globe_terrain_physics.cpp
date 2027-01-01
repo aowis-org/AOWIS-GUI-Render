@@ -1378,15 +1378,30 @@ bool MapGlobeTerrainPhysics::advanceFall(Fall &fall, const MapGlobeSurfacePrepar
     shown.may_rise = fall.still_seconds >= StillS || fall.seconds >= LongestS;
     const Vector hips = shown.parts.front().center;
     const std::optional<Vector> ground = groundAt(surface, hips);
+    shown.ground.reset();
     if (!ground)
         return false;
+    // The slope he rolls over, later the one he gets up from.
+    const GeoWgs84Ellipsoid::LocalFrame frame = frameAt(hips);
+    constexpr double ReachM = 0.5;
+    const Vector side = vectorOf(frame.east), ahead = vectorOf(frame.north);
+    const std::optional<Vector> eastern = groundAt(surface, {hips.x + ReachM * side.x, hips.y + ReachM * side.y, hips.z + ReachM * side.z});
+    const std::optional<Vector> northern = groundAt(surface, {hips.x + ReachM * ahead.x, hips.y + ReachM * ahead.y, hips.z + ReachM * ahead.z});
+    shown.ground = GeoWgs84Ellipsoid::EcefPositionD{ground->x, ground->y, ground->z};
+    shown.ground_normal = frame.up;
+    if (eastern && northern)
+    {
+        const Vector a = subtract(*eastern, *ground), b = subtract(*northern, *ground);
+        const QVector3D normal = QVector3D::crossProduct(QVector3D(float(a.x), float(a.y), float(a.z)), QVector3D(float(b.x), float(b.y), float(b.z)));
+        if (normal.lengthSquared() > 1.0e-8f)
+            shown.ground_normal = normal.normalized();
+    }
     const MapGlobePhysicsFrame &world = this->impl->frame;
     // The world was built anew around him, or he got through the ground.
     const bool lost = fall.ragdoll == 0 || world.toLocal(hips).y < world.toLocal(*ground).y - 1.0;
     if (!lost && (!rise || !shown.may_rise))
         return false;
     // Flat on his belly, his head where it is now.
-    const GeoWgs84Ellipsoid::LocalFrame frame = frameAt(hips);
     const Vector along = subtract(shown.parts[MapGlobeCharacterRagdoll::Head].center, hips);
     const double east = dot(along, vectorOf(frame.east)), north = dot(along, vectorOf(frame.north));
     if (std::hypot(east, north) > 0.15)
@@ -1414,18 +1429,7 @@ bool MapGlobeTerrainPhysics::advanceFall(Fall &fall, const MapGlobeSurfacePrepar
                 break;
         }
     shown.feet = {place.x, place.y, place.z};
-    shown.ground_normal = frame.up;
-    const double reach = 0.5;
-    const Vector side = vectorOf(frame.east), ahead = vectorOf(frame.north);
-    const std::optional<Vector> eastern = groundAt(surface, {hips.x + reach * side.x, hips.y + reach * side.y, hips.z + reach * side.z});
-    const std::optional<Vector> northern = groundAt(surface, {hips.x + reach * ahead.x, hips.y + reach * ahead.y, hips.z + reach * ahead.z});
-    if (eastern && northern)
-    {
-        const Vector a = subtract(*eastern, *ground), b = subtract(*northern, *ground);
-        const QVector3D normal = QVector3D::crossProduct(QVector3D(float(a.x), float(a.y), float(a.z)), QVector3D(float(b.x), float(b.y), float(b.z)));
-        if (normal.lengthSquared() > 1.0e-8f)
-            shown.ground_normal = normal.normalized();
-    }
+    shown.ground = shown.feet;
     if (fall.ragdoll != 0)
         this->impl->world.removeRagdoll(fall.ragdoll);
     fall.ragdoll = 0;

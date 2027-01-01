@@ -113,15 +113,26 @@ std::vector<Cloth::Vertex> gathered(const MapGlobeVehicleAsset &asset, std::span
     return result;
 }
 
-// Turn about the vertical: into axes that do not turn with the figure
-// (right = east, forwards = north), and back.
-struct Heading
+// From the model's axes into those of the simulation, which do not turn with the
+// figure (right = east, upwards, forwards = north), and back.
+struct Axes
 {
-    float c = 1.0f;
-    float s = 0.0f;
+    std::array<QVector3D, 3> rows;
+
+    Axes(double heading_deg, const QVector3D &up)
+    {
+        const double radians = heading_deg * std::numbers::pi / 180.0;
+        const float c = float(std::cos(radians)), s = float(std::sin(radians));
+        const QQuaternion tilt = QQuaternion::rotationTo(QVector3D(0, 1, 0), up);
+        this->rows = {tilt.rotatedVector(QVector3D(c, 0, s)), tilt.rotatedVector(QVector3D(0, 1, 0)), tilt.rotatedVector(QVector3D(-s, 0, c))};
+    }
+    Cloth::Point into(const QVector3D &p) const
+    {
+        return {QVector3D::dotProduct(this->rows[0], p), QVector3D::dotProduct(this->rows[1], p), QVector3D::dotProduct(this->rows[2], p)};
+    }
     QVector3D back(const Cloth::Point &p) const
     {
-        return QVector3D(this->c * p[0] - this->s * p[2], p[1], this->c * p[2] + this->s * p[0]);
+        return this->rows[0] * p[0] + this->rows[1] * p[1] + this->rows[2] * p[2];
     }
 };
 
@@ -170,6 +181,12 @@ struct MapGlobeCharacterCloth::Impl
     double lying = 0.0;
     bool standing_begin = true, gathered_begin = true; // not moved along until now
     Cloth *worn() const { return this->seated && this->seated_cloth ? this->seated_cloth.get() : this->cloth.get(); }
+    // Of the simulation, in the model's axes. Only somebody who tumbles has another than 0.
+    QVector3D origin, next_origin;
+    QVector3D up{0, 1, 0};
+    std::optional<Axes> axes; // of the last call
+    bool tumbling = false, tumbled = false;
+    std::optional<Ground> ground;
     bool makeSeated();
     bool advanceCloth(double seconds, std::span<const Cloth::Transform> joints, Cloth::Motion motion);
     std::vector<quint32> target; // index into shown
@@ -190,8 +207,8 @@ struct MapGlobeCharacterCloth::Impl
     };
     std::vector<Strand> strands;
 
-    void showCloth(const Heading &heading);
-    void showFibres(const Heading &heading, std::span<const QMatrix4x4> skin);
+    void showCloth(const Axes &axes);
+    void showFibres(const Axes &axes, std::span<const QMatrix4x4> skin);
 #endif
 };
 
@@ -331,6 +348,8 @@ void MapGlobeCharacterCloth::sit(bool seated)
     own.seated = seated;
     own.begin = true;
     if (seated)
+        stopTumbling();
+    if (seated)
         own.makeSeated();
 }
 
@@ -379,12 +398,30 @@ bool MapGlobeCharacterCloth::Impl::advanceCloth(double seconds, std::span<const 
     return moved;
 }
 
+void MapGlobeCharacterCloth::tumble(const QVector3D &hips, const QVector3D &up, const std::optional<Ground> &ground)
+{
+    Impl &own = *this->impl;
+    own.tumbling = true;
+    own.next_origin = hips;
+    own.up = up.normalized();
+    own.ground = ground;
+}
+
+void MapGlobeCharacterCloth::stopTumbling()
+{
+    Impl &own = *this->impl;
+    own.tumbling = false;
+    own.next_origin = {};
+    own.up = {0, 1, 0};
+    own.ground.reset();
+}
+
 void MapGlobeCharacterCloth::restart()
 {
     this->impl->begin = true;
 }
 
-void MapGlobeCharacterCloth::Impl::showCloth(const Heading &heading)
+void MapGlobeCharacterCloth::Impl::showCloth(const Axes &axes)
 {
     if (this->seated || this->lying <= 0.0)
         worn()->positions(this->places);
@@ -399,7 +436,7 @@ void MapGlobeCharacterCloth::Impl::showCloth(const Heading &heading)
                 this->places[i][k] = std::lerp(hanging[i][k], this->places[i][k], float(this->lying));
     }
     for (std::size_t i = 0; i < this->places.size(); ++i)
-        this->shown[this->target[i]] = {heading.back(this->places[i]), QVector3D()};
+        this->shown[this->target[i]] = {this->origin + axes.back(this->places[i]), QVector3D()};
     for (std::size_t i = 0; i + 2 < this->triangles.size(); i += 3)
     {
         const std::array<quint32, 3> corner{this->triangles[i], this->triangles[i + 1], this->triangles[i + 2]};
@@ -416,7 +453,7 @@ void MapGlobeCharacterCloth::Impl::showCloth(const Heading &heading)
             this->shown[this->target[i]].normal = this->shown[this->target[this->together[i]]].normal;
 }
 
-void MapGlobeCharacterCloth::Impl::showFibres(const Heading &heading, std::span<const QMatrix4x4> skin)
+void MapGlobeCharacterCloth::Impl::showFibres(const Axes &axes, std::span<const QMatrix4x4> skin)
 {
     std::vector<Rows> joints;
     joints.reserve(skin.size());
@@ -428,7 +465,7 @@ void MapGlobeCharacterCloth::Impl::showFibres(const Heading &heading, std::span<
     for (std::size_t i = 0; i < count; ++i)
     {
         from[i] = mapped(carrying(joints, this->points[i].joints, this->points[i].weights), this->points[i].position);
-        to[i] = heading.back(this->places[i]);
+        to[i] = this->origin + axes.back(this->places[i]);
     }
     // From the place where the skeleton carries a point's surroundings to
     // where they are: turned with the strand, about the point.
@@ -485,8 +522,30 @@ void MapGlobeCharacterCloth::advance(double seconds, std::span<const QMatrix4x4>
     if (!own.cloth && !own.fibres)
         return;
     // Turning swings them, because their axes do not turn along.
-    const double radians = heading_deg * std::numbers::pi / 180.0;
-    const Heading heading{float(std::cos(radians)), float(std::sin(radians))};
+    const Axes axes(heading_deg, own.up);
+    // While he tumbles the origin goes along with him, and up stays up when he begins
+    // to rise along the slope. Afterwards the model's own axes count again.
+    if (!own.begin && own.axes && own.tumbling != own.tumbled)
+    {
+        Cloth::Transform change{};
+        for (int k = 0; k < 3; ++k)
+        {
+            Cloth::Point unit{};
+            unit[std::size_t(k)] = 1.0f;
+            const Cloth::Point turned = axes.into(own.axes->back(unit));
+            for (std::size_t row = 0; row < 3; ++row)
+                change[4 * row + std::size_t(k)] = turned[row];
+        }
+        const Cloth::Point by = axes.into(own.origin - own.next_origin);
+        for (std::size_t row = 0; row < 3; ++row)
+            change[4 * row + 3] = by[row];
+        for (Cloth *const one : {own.cloth.get(), own.seated_cloth.get(), own.fibres.get()})
+            if (one)
+                one->changeAxes(change);
+    }
+    own.axes = axes;
+    own.tumbled = own.tumbling;
+    own.origin = own.next_origin;
     std::vector<Cloth::Transform> joints;
     joints.reserve(skin.size());
     for (const QMatrix4x4 &m : skin)
@@ -494,15 +553,23 @@ void MapGlobeCharacterCloth::advance(double seconds, std::span<const QMatrix4x4>
         Cloth::Transform rows{};
         for (int k = 0; k < 4; ++k)
         {
-            rows[std::size_t(k)] = heading.c * m(0, k) + heading.s * m(2, k);
-            rows[std::size_t(4 + k)] = m(1, k);
-            rows[std::size_t(8 + k)] = heading.c * m(2, k) - heading.s * m(0, k);
+            const Cloth::Point column = axes.into(QVector3D(m(0, k), m(1, k), m(2, k)) - (k == 3 ? own.origin : QVector3D()));
+            for (std::size_t row = 0; row < 3; ++row)
+                rows[4 * row + std::size_t(k)] = column[row];
         }
         joints.push_back(rows);
     }
     Cloth::Motion motion;
     motion.velocity = {east_mps, up_mps, north_mps};
-    motion.grounded = !airborne && !own.seated;
+    motion.grounded = !airborne && !own.seated && (!own.tumbling || own.ground);
+    if (own.tumbling && own.ground)
+    {
+        // Never above the hips, or it would hold the cloth back there.
+        constexpr float ClearM = 0.08f;
+        const QVector3D upwards = own.ground->upwards.normalized(), place = own.ground->place - own.origin;
+        motion.ground = axes.into(upwards * std::clamp(QVector3D::dotProduct(place, upwards), -50.0f, -ClearM));
+        motion.upwards = axes.into(upwards);
+    }
     motion.crouch = std::clamp(crouch_share, 0.0, 1.0);
     motion.restart = own.begin;
     if ((own.cloth && !own.advanceCloth(seconds, joints, motion)) || (own.fibres && !own.fibres->advance(seconds, joints, motion)))
@@ -510,14 +577,16 @@ void MapGlobeCharacterCloth::advance(double seconds, std::span<const QMatrix4x4>
     own.begin = false;
     own.shown.resize(own.target.size() + own.strands.size());
     if (own.cloth)
-        own.showCloth(heading);
+        own.showCloth(axes);
     if (own.fibres)
-        own.showFibres(heading, skin);
+        own.showFibres(axes, skin);
 }
 #else
 void MapGlobeCharacterCloth::build(const MapGlobeVehicleAsset &) {}
 void MapGlobeCharacterCloth::sit(bool) {}
 void MapGlobeCharacterCloth::lie(double) {}
+void MapGlobeCharacterCloth::tumble(const QVector3D &, const QVector3D &, const std::optional<Ground> &) {}
+void MapGlobeCharacterCloth::stopTumbling() {}
 void MapGlobeCharacterCloth::restart() {}
 void MapGlobeCharacterCloth::advance(double, std::span<const QMatrix4x4>, double, double, double, double, bool, double) {}
 #endif

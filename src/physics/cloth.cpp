@@ -28,6 +28,8 @@ constexpr int MostSteps = 8;
 constexpr float StillMps = 0.3f, StirringMps = 1.1f;
 constexpr double SwingOutS = 0.6;
 constexpr float MostPull = 1.2f;
+// Half of it: whatever gets in on a slope comes out at the top again.
+constexpr float GroundDepth = 4.0f;
 
 class Layers final : public JPH::BroadPhaseLayerInterface {
 public:
@@ -206,7 +208,7 @@ Cloth::Cloth(std::span<const Vertex> vertices, std::span<const std::uint32_t> tr
         settings.mAllowSleeping = false;
         own.limbs.push_back({interface.CreateAndAddBody(settings, JPH::EActivation::Activate), capsule.joint, from, to});
     }
-    JPH::BodyCreationSettings floor(new JPH::BoxShape(JPH::Vec3(6.0f, 0.5f, 6.0f)), JPH::RVec3(0, -0.5f, 0),
+    JPH::BodyCreationSettings floor(new JPH::BoxShape(JPH::Vec3(6.0f, GroundDepth, 6.0f)), JPH::RVec3(0, -GroundDepth, 0),
         JPH::Quat::sIdentity(), JPH::EMotionType::Kinematic, BodyLayer);
     floor.mAllowSleeping = false;
     own.ground = interface.CreateAndAddBody(floor, JPH::EActivation::Activate);
@@ -215,7 +217,7 @@ Cloth::Cloth(std::span<const Vertex> vertices, std::span<const std::uint32_t> tr
     settings.mLinearDamping = material.damping;
     settings.mVertexRadius = material.thickness_m;
     settings.mFriction = 0.15f;
-    settings.mMaxLinearVelocity = 12.0f;
+    settings.mMaxLinearVelocity = 25.0f;
     settings.mUpdatePosition = false;
     settings.mAllowSleeping = false;
     own.cloth = interface.CreateAndAddSoftBody(settings, JPH::EActivation::Activate);
@@ -239,6 +241,7 @@ bool Cloth::advance(double seconds, std::span<const Transform> joints, const Mot
     Impl &own = *this->impl;
     const JPH::Vec3 velocity(float(motion.velocity.x), float(motion.velocity.y), float(motion.velocity.z));
     if (joints.size() != own.joint_count || !std::isfinite(seconds) || seconds < 0.0 || velocity.IsNaN()
+        || !finite(motion.ground) || !finite(motion.upwards)
         || !(velocity.LengthSq() < 1.0e4f) || !(motion.crouch >= 0.0 && motion.crouch <= 1.0))
         return false;
     for (const Transform &joint : joints)
@@ -257,10 +260,13 @@ bool Cloth::advance(double seconds, std::span<const Transform> joints, const Mot
         }
         own.started = true;
     }
-    interface.SetPosition(own.ground, JPH::RVec3(0, motion.grounded ? -0.5f : -3.0f, 0), JPH::EActivation::Activate);
+    const JPH::Vec3 upwards(motion.upwards[0], motion.upwards[1], motion.upwards[2]);
+    const JPH::Vec3 ground(motion.ground[0], motion.ground[1], motion.ground[2]);
+    interface.SetPositionAndRotation(own.ground, JPH::RVec3(motion.grounded ? ground - GroundDepth * upwards : JPH::Vec3(0, -30.0f, 0)),
+        motion.grounded ? JPH::Quat::sFromTo(JPH::Vec3::sAxisY(), upwards) : JPH::Quat::sIdentity(), JPH::EActivation::Activate);
     const double early = own.behind_s; // not simulated yet when the last call ended
     const double due = restart ? 0.0 : early + seconds;
-    const int steps = std::min(int(due / StepS + 1e-6), MostSteps);
+    const int wanted = int(due / StepS + 1e-6), steps = std::min(wanted, MostSteps);
     constexpr float step = float(StepS);
     own.behind_s = std::clamp(due - steps * StepS, 0.0, StepS);
     const JPH::Vec3 pull = restart || steps == 0 ? JPH::Vec3::sZero() : (own.last_velocity - velocity) / float(steps);
@@ -275,7 +281,8 @@ bool Cloth::advance(double seconds, std::span<const Transform> joints, const Mot
     std::vector<JPH::Mat44> matrices(joints.size());
     std::vector<Transform> between(joints.begin(), joints.end());
     for (int i = restart ? 0 : 1; i <= steps; ++i) {
-        const float share = i > 0 ? std::clamp(float((i * StepS - early) / seconds), 0.0f, 1.0f) : 1.0f;
+        // Where there are too few steps for all the time, they still go all the way.
+        const float share = i == 0 ? 1.0f : wanted > steps ? float(i) / float(steps) : std::clamp(float((i * StepS - early) / seconds), 0.0f, 1.0f);
         for (std::size_t j = 0; j < joints.size(); ++j) {
             for (std::size_t k = 0; k < 12; ++k)
                 between[j][k] = own.last[j][k] + (joints[j][k] - own.last[j][k]) * share;
@@ -322,6 +329,39 @@ bool Cloth::advance(double seconds, std::span<const Transform> joints, const Mot
     }
     own.last.assign(joints.begin(), joints.end());
     return true;
+}
+
+void Cloth::changeAxes(const Transform &to) {
+    Impl &own = *this->impl;
+    if (!std::all_of(to.begin(), to.end(), [](float v) { return std::isfinite(v) && std::abs(v) < 100.0f; })) return;
+    const JPH::Mat44 change = matrix(to);
+    JPH::BodyInterface &interface = own.system.GetBodyInterface();
+    for (Transform &joint : own.last) {
+        const JPH::Mat44 now = change * matrix(joint);
+        for (JPH::uint row = 0; row < 3; ++row)
+            for (JPH::uint k = 0; k < 4; ++k) joint[4 * row + k] = now(row, k);
+    }
+    for (const Impl::Limb &limb : own.limbs) {
+        if (limb.joint >= own.last.size()) continue;
+        JPH::Vec3 centre;
+        JPH::Quat turn;
+        Impl::place(limb, own.last[limb.joint], centre, turn);
+        interface.SetPositionAndRotation(limb.body, JPH::RVec3(centre), turn, JPH::EActivation::Activate);
+    }
+    for (JPH::Vec3 &place : own.before) place = change * place;
+    const JPH::BodyLockWrite lock(own.system.GetBodyLockInterface(), own.cloth);
+    if (!lock.Succeeded()) return;
+    JPH::SoftBodyMotionProperties &cloth = *static_cast<JPH::SoftBodyMotionProperties *>(lock.GetBody().GetMotionProperties());
+    for (JPH::SoftBodyVertex &vertex : cloth.GetVertices()) {
+        vertex.mPosition = change * vertex.mPosition;
+        vertex.mPreviousPosition = change * vertex.mPreviousPosition;
+        vertex.mVelocity = change.Multiply3x3(vertex.mVelocity);
+    }
+    // The next step begins where the joints carried it last, in the new axes.
+    std::vector<JPH::Mat44> matrices;
+    for (const Transform &joint : own.last) matrices.push_back(matrix(joint));
+    if (matrices.size() == own.joint_count)
+        cloth.SkinVertices(lock.GetBody().GetCenterOfMassTransform(), matrices.data(), JPH::uint(matrices.size()), false, own.allocator);
 }
 
 void Cloth::positions(std::vector<Point> &result) const {
