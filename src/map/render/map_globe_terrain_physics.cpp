@@ -764,6 +764,21 @@ void MapGlobeTerrainPhysics::releaseCompanion(int id, bool stays)
         setCompanionBehaviour(id, Companion::Behaviour::Stand);
 }
 
+bool MapGlobeTerrainPhysics::personFits(const GeoWgs84Ellipsoid::EcefPositionD &feet) const
+{
+#ifdef AOWIS_RENDER_HAS_PHYSICS
+    constexpr double RadiusM = 0.25;
+    if (!this->impl)
+        return true;
+    const aowis::physics::Vector at = this->impl->frame.toLocal({feet.x, feet.y, feet.z});
+    return this->impl->world.cameraCastFraction({at.x, at.y + RadiusM, at.z}, {at.x, at.y + MapGlobeWalking::StandingHeightM - RadiusM, at.z},
+                                                RadiusM, 0, false) >= 0.999;
+#else
+    (void)feet;
+    return true;
+#endif
+}
+
 bool MapGlobeTerrainPhysics::dismissCompanion(int id)
 {
     for (std::size_t i = 0; i < this->player_companions.size(); ++i)

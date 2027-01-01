@@ -32,6 +32,7 @@
 #include <cfloat>
 #include <cmath>
 #include <map>
+#include <set>
 #include <optional>
 #include <functional>
 #include <unordered_map>
@@ -370,9 +371,11 @@ struct World::Impl {
         double height = 0;
         bool jumpPending = false;
         bool contactsDirty = false;
+        std::set<Character> close; // see awayFromClose()
     };
     std::map<Character, CharacterRecord> characters;
     JPH::CharacterVsCharacterCollisionSimple betweenCharacters;
+    JPH::CharacterVsCharacterCollisionSimple apartCharacters; // from the one who moves
     void dirtyCharacterContacts() {
         for (std::pair<const Character, CharacterRecord> &entry : this->characters) entry.second.contactsDirty = true;
     }
@@ -388,10 +391,37 @@ struct World::Impl {
                                          JPH::BodyFilter(), JPH::ShapeFilter(), this->allocator);
         record.contactsDirty = false;
     }
+    // People may stand closer to each other than their capsules are wide. They
+    // are not thrown apart then, but can only go where they get no closer.
+    JPH::Vec3 awayFromClose(CharacterRecord &record) {
+        // Until they are clear of each other, or parting ends with a push.
+        constexpr double Closer = -0.02, Clear = 0.03;
+        JPH::Vec3 velocity(static_cast<float>(record.desiredVelocity.x), 0, static_cast<float>(record.desiredVelocity.z));
+        const JPH::RVec3 own = record.body->GetPosition();
+        this->apartCharacters.mCharacters.clear();
+        for (const std::pair<const Character, CharacterRecord> &entry : this->characters) {
+            const CharacterRecord &other = entry.second;
+            if (&other == &record) continue;
+            const JPH::RVec3 at = other.body->GetPosition();
+            const JPH::Vec3 towards(static_cast<float>(at.GetX() - own.GetX()), 0, static_cast<float>(at.GetZ() - own.GetZ()));
+            const double higher = static_cast<double>(at.GetY() - own.GetY());
+            if (static_cast<double>(towards.Length()) >= record.radius + other.radius + (record.close.contains(entry.first) ? Clear : Closer)
+                || higher >= record.height - record.radius || -higher >= other.height - other.radius) {
+                this->apartCharacters.Add(other.body);
+                record.close.erase(entry.first);
+                continue;
+            }
+            record.close.insert(entry.first);
+            const JPH::Vec3 direction = towards.NormalizedOr(JPH::Vec3::sZero());
+            velocity -= std::max(0.0f, velocity.Dot(direction)) * direction;
+        }
+        return velocity;
+    }
     void advanceCharacter(CharacterRecord &record, float seconds) {
         // Who does not want to move is not pushed either; whoever walks into him stops.
         const bool wants = std::hypot(record.desiredVelocity.x, record.desiredVelocity.z) > 1e-3;
-        record.body->SetCharacterVsCharacterCollision(wants ? &this->betweenCharacters : nullptr);
+        record.body->SetCharacterVsCharacterCollision(wants ? &this->apartCharacters : nullptr);
+        const JPH::Vec3 horizontal = wants ? awayFromClose(record) : JPH::Vec3::sZero();
         // Streaming terrain may have replaced the body that supported us.
         if (record.contactsDirty) refreshCharacterContacts(record);
         record.body->UpdateGroundVelocity();
@@ -400,8 +430,6 @@ struct World::Impl {
         const JPH::Vec3 groundVelocity = record.body->GetGroundVelocity();
         const bool supported = record.body->GetGroundState() == JPH::CharacterBase::EGroundState::OnGround
                                && current.GetY() <= groundVelocity.GetY() + 0.1f;
-        const JPH::Vec3 horizontal(static_cast<float>(record.desiredVelocity.x), 0,
-                                  static_cast<float>(record.desiredVelocity.z));
         JPH::Vec3 baseVelocity = supported ? groundVelocity : JPH::Vec3(0, current.GetY(), 0);
         if (record.jumpPending && supported)
             baseVelocity += JPH::Vec3(0, 4.5f, 0);
@@ -423,6 +451,7 @@ struct World::Impl {
     Body addDynamicBody(const JPH::Shape *shape, const BodyState &initial, double massKg);
     ~Impl() {
         this->betweenCharacters.mCharacters.clear();
+        this->apartCharacters.mCharacters.clear();
         this->characters.clear();
         while (!this->vehicles.empty()) detachVehicle(this->vehicles.begin()->first);
         JPH::BodyInterface &interface = this->system.GetBodyInterface();
@@ -1021,6 +1050,7 @@ bool World::removeCharacter(Character character) {
     const std::map<Character, Impl::CharacterRecord>::iterator it = this->impl->characters.find(character);
     if (it == this->impl->characters.end()) return false;
     this->impl->betweenCharacters.Remove(it->second.body);
+    for (std::pair<const Character, Impl::CharacterRecord> &entry : this->impl->characters) entry.second.close.erase(character);
     this->impl->characters.erase(it);
     // Others must not remember touching him.
     this->impl->dirtyCharacterContacts();

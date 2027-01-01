@@ -141,6 +141,8 @@ public:
     // stand, or to do what he did before.
     bool carryCompanion(int id, const GeoWgs84Ellipsoid::EcefPositionD &feet);
     void releaseCompanion(int id, bool stays);
+    // No vehicle where somebody would stand.
+    bool personFits(const GeoWgs84Ellipsoid::EcefPositionD &feet) const;
     bool dismissCompanion(int id);
     // Whom the player stands close to and looks at, 0 for nobody.
     int companionInReach(const MapGlobeWalking &walking) const;

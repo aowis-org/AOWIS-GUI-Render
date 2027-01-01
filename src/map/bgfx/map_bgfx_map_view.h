@@ -34,6 +34,7 @@
 #include "map/render/map_globe_character_cloth.h"
 #include "map/render/map_globe_character_face.h"
 #include "map/render/map_globe_character_eyes.h"
+#include "map/render/map_globe_figure_contact.h"
 #include "map/render/map_globe_character_seat.h"
 #include "map/render/map_network_render_symbology.h"
 #include "map/render/map_render_types.h"
@@ -730,10 +731,25 @@ private:
         double heading_from = 0.0;
         double heading = 0.0;
         double heading_wanted = 0.0;
+        // Between the feet of the player and his [m]: where they would touch,
+        // the bodies alone and as shown, with hair and clothes calmed down.
+        double body_contact_m = 0.0;
+        double contact_m = 0.0;
+        double loose_contact_m = 0.0;
+        double contact_seconds = 1.0; // since it was measured
+        bool room = true; // to put him down here
     };
     std::optional<Placing> placing;
     GeoWgs84Ellipsoid::EcefPositionD player_feet;
-    void advancePlacing(double seconds);
+    void advancePlacing(const MapGlobeWalking &walking, double seconds);
+    // Where the middle of the view meets the hips of somebody who stands on the
+    // ground, seen from the player, east and north [m].
+    QVector2D placingTarget(const MapGlobeWalking &walking, const GeoWgs84Ellipsoid::LocalFrame &frame) const;
+    void measurePlacing(const MapGlobeWalking &walking, const GeoWgs84Ellipsoid::LocalFrame &frame, const QVector2D &direction);
+    bool roomForPlaced() const;
+    bool placingGroundHeight(double longitude_deg, double latitude_deg, double *height_m) const;
+    // A ring on the ground around whoever is being placed.
+    void appendPlacingRing(const GlobeProjector &projector);
     void updateInteraction(const MapGlobeWalking &walking);
     void showInteractionFailed();
     std::function<WalkingKey(const QKeyEvent &)> walking_key_resolver;
@@ -791,6 +807,7 @@ private:
         MapGlobeVehicleAsset asset;
         MapGlobeVehicleBounds rest;
         MapGlobeCharacterCloth cloth;
+        std::shared_ptr<const MapGlobeFigureSurface> surface;
         MapBgfxGlobeVehicleGpu::PreparedPointer prepared; // null if it is unusable
     };
     // The player as seen from behind, on foot or in the seat of a vehicle.
@@ -807,6 +824,8 @@ private:
         MapGlobeCharacterEyes eyes;
         double cloth_seconds = 0.0; // since the cloth moved last
         double up_mps = 0.0;
+        QVector3D carried_mps; // wind for hair and clothes of whoever is carried
+        std::shared_ptr<const MapGlobeFigureSurface> surface;
         bool airborne = false;
         bool seated = false; // as shown last
         double rest_seconds = 0.0; // since the vehicle stopped

@@ -998,7 +998,7 @@ MapGlobeWalkingStep MapBgfxMapView::advanceWalkingPhysics(
     this->player_feet = walking.feetPosition();
     if (walking.drivingVehicle() || walking.boardingVehicle())
         finishPlacingPerson(false);
-    advancePlacing(seconds);
+    advancePlacing(walking, seconds);
     const MapGlobeWalkingStep step = this->terrain_physics.advanceWalking(this->globe_surface->preparation(),
         walking, right, forward, seconds, running);
     this->hud.setChaseCamera(walking.chaseCamera() || walking.followCamera());
@@ -1050,6 +1050,7 @@ void MapBgfxMapView::PlayerFigure::clear()
 {
     this->gpu.clear();
     this->cloth.clear();
+    this->surface.reset();
     this->face.clear();
     this->asset = {};
     if (this->load)
@@ -1131,6 +1132,14 @@ void MapBgfxMapView::advancePlayerFigure(const MapGlobeWalking &walking, double 
         requestRedraw();
 }
 
+namespace
+{
+QVector3D fromTo(const GeoWgs84Ellipsoid::EcefPositionD &from, const GeoWgs84Ellipsoid::EcefPositionD &to)
+{
+    return QVector3D(float(to.x - from.x), float(to.y - from.y), float(to.z - from.z));
+}
+}
+
 void MapBgfxMapView::advanceCompanionFigures(const MapGlobeWalking &walking, double seconds)
 {
     const std::vector<MapGlobeTerrainPhysics::Companion> &companions = this->terrain_physics.companions();
@@ -1202,6 +1211,14 @@ void MapBgfxMapView::advanceCompanionFigure(CompanionFigure &own, const MapGlobe
         // Moved, but not on his own feet.
         own.crouch = 0.0;
         own.posture.advance(MapGlobeStance::Upright, seconds);
+        // Hair and clothes feel the way, up to a brisk walk.
+        constexpr double MostMps = 2.5;
+        if (seconds > 0.0)
+        {
+            const QVector3D moved = fromTo(*figure.feet, companion.feet) / float(seconds);
+            figure.carried_mps = mapGlobeCarriedWind(figure.carried_mps, {QVector3D::dotProduct(moved, frame.east),
+                QVector3D::dotProduct(moved, frame.north), QVector3D::dotProduct(moved, frame.up)}, MostMps, seconds);
+        }
         figure.feet = companion.feet;
         if (this->placing && this->placing->id == companion.id)
             figure.animator.hold(this->placing->heading);
@@ -1212,6 +1229,7 @@ void MapBgfxMapView::advanceCompanionFigure(CompanionFigure &own, const MapGlobe
     }
     else if (seconds > 0.0)
     {
+        figure.carried_mps = mapGlobeCarriedWind(figure.carried_mps, {}, 1.0, seconds);
         const double step = seconds / 0.28;
         own.crouch = companion.crouched ? std::min(1.0, own.crouch + step)
                                                      : std::max(0.0, own.crouch - step);
@@ -1255,6 +1273,9 @@ bool MapBgfxMapView::readFigure(FigureLoad &load, const QByteArray &glb, QString
     }
     load.rest = *rest;
     load.cloth.build(load.asset);
+    const std::shared_ptr<MapGlobeFigureSurface> surface = std::make_shared<MapGlobeFigureSurface>();
+    surface->build(load.asset);
+    load.surface = surface;
     load.prepared = MapBgfxGlobeVehicleGpu::prepareFigure(load.asset, part(0.35, 0.80));
     if (!load.prepared)
         error = QStringLiteral("Cannot prepare the figure");
@@ -1299,6 +1320,7 @@ void MapBgfxMapView::finishFigureLoad(PlayerFigure &figure)
     FigureLoad &load = *figure.load;
     figure.asset = std::move(load.asset);
     figure.cloth = std::move(load.cloth);
+    figure.surface = std::move(load.surface);
     figure.cloth.restart();
     figure.cloth_seconds = 0.0;
     figure.animator.useStridesOf(figure.asset);
@@ -1409,6 +1431,7 @@ bool MapBgfxMapView::loadCompanionFigure(CompanionFigure &own)
             figure.low_bounds = from->low_bounds;
             figure.animator.useStridesOf(figure.asset);
             figure.cloth.build(figure.asset);
+            figure.surface = from->surface;
             figure.face.bind(figure.asset, ++this->faces_bound);
             figure.ready = figure.gpu.uploadLike(from->gpu);
         }
@@ -1572,29 +1595,217 @@ void MapBgfxMapView::turnPlacedPerson(double steps)
         this->placing->heading_wanted += StepDeg * steps;
 }
 
-void MapBgfxMapView::advancePlacing(double seconds)
+bool MapBgfxMapView::placingGroundHeight(double longitude_deg, double latitude_deg, double *height_m) const
+{
+    const MapGlobeSurfacePreparation::DrawnSurfaceHeight kind = this->globe_surface->preparation().drawnSurfaceHeightAt(
+        CoordinateWGS84{longitude_deg, latitude_deg}, 9000.0 * MapModel::MaxView3dVerticalExaggeration + 1000.0, height_m);
+    if (kind == MapGlobeSurfacePreparation::DrawnSurfaceHeight::Flat)
+        *height_m = 0.0;
+    if (kind != MapGlobeSurfacePreparation::DrawnSurfaceHeight::Unknown && std::isfinite(*height_m))
+        return true;
+    MapBgfxGlobeHeightCache::Source source;
+    return drawnTerrainHeight(longitude_deg, latitude_deg, height_m, &source);
+}
+
+namespace
+{
+QVector2D overGround(const QVector3D &ecef, const GeoWgs84Ellipsoid::LocalFrame &frame)
+{
+    return QVector2D(QVector3D::dotProduct(ecef, frame.east), QVector3D::dotProduct(ecef, frame.north));
+}
+}
+
+QVector2D MapBgfxMapView::placingTarget(const MapGlobeWalking &walking, const GeoWgs84Ellipsoid::LocalFrame &frame) const
+{
+    constexpr double HipM = 0.95;
+    constexpr float FarthestM = 15.0f;
+    const MapGlobeEyePose &eye = *this->map_model->globeEyePose();
+    const QVector3D sight = eye.orientation.rotatedVector(QVector3D(0, 0, -1));
+    const double heading = qDegreesToRadians(walking.headingDeg());
+    QVector2D forward = overGround(sight, frame);
+    const double level = double(forward.length());
+    forward = level > 0.02 ? forward / float(level) : QVector2D(float(std::sin(heading)), float(std::cos(heading)));
+    const QVector2D start = overGround(fromTo(this->player_feet, eye.eye), frame);
+    // The camera may stand behind the player.
+    const double reach = std::min(60.0, (double(FarthestM) + double(start.length())) / std::max(0.05, level));
+    const std::optional<double> way = mapGlobeAimAboveGround([&](double along) -> std::optional<double>
+    {
+        double longitude = 0.0, latitude = 0.0, height = 0.0, ground = 0.0;
+        const GeoWgs84Ellipsoid::EcefPositionD place{eye.eye.x + along * double(sight.x()), eye.eye.y + along * double(sight.y()),
+                                                     eye.eye.z + along * double(sight.z())};
+        if (!GeoWgs84Ellipsoid::ecefToGeodetic(place, &longitude, &latitude, &height)
+            || !placingGroundHeight(longitude, latitude, &ground))
+            return std::nullopt;
+        return height - ground;
+    }, HipM, reach);
+    const QVector2D target = way ? start + overGround(sight, frame) * float(*way) : forward * FarthestM;
+    // Never behind the player's back.
+    const float ahead = QVector2D::dotProduct(target, forward);
+    if (ahead < 0.05f)
+        return forward * 0.05f;
+    return target.length() > FarthestM ? target.normalized() * FarthestM : target;
+}
+
+void MapBgfxMapView::measurePlacing(const MapGlobeWalking &walking, const GeoWgs84Ellipsoid::LocalFrame &frame,
+                                    const QVector2D &direction)
+{
+    Placing &now = *this->placing;
+    const std::vector<std::unique_ptr<CompanionFigure>>::const_iterator own = std::find_if(this->companion_figures.begin(),
+        this->companion_figures.end(), [&now](const std::unique_ptr<CompanionFigure> &one) { return one->id == now.id; });
+    if (own == this->companion_figures.end() || !(*own)->figure.ready || !(*own)->figure.surface)
+    {
+        now.body_contact_m = now.loose_contact_m = 0.7;
+        return;
+    }
+    const PlayerFigure &him = (*own)->figure;
+    // Who looks out of eyes without a figure is as big as whom he places.
+    const PlayerFigure &player = this->player_figure.ready && this->player_figure.surface ? this->player_figure : him;
+    const bool shown = &player == &this->player_figure && player.visible && player.feet;
+    MapGlobeCharacterAnimator standing;
+    if (!shown)
+    {
+        standing.useStridesOf(player.asset);
+        standing.reset(walking.headingDeg());
+        standing.setCrouch(walking.crouchShare());
+        standing.setPosture(walking.posture());
+    }
+    const MapGlobeCharacterAnimator &animator = shown ? player.animator : standing;
+    const std::vector<QVector3D> first = player.surface->places(animator.skinMatrices(player.asset),
+        shown ? player.cloth.vertices() : std::span<const MapGlobeCharacterCloth::Vertex>(), animator.headingDeg());
+    const std::vector<QVector3D> second = him.surface->places(him.animator.skinMatrices(him.asset), him.cloth.vertices(), now.heading);
+    const double higher = double(QVector3D::dotProduct(fromTo(this->player_feet, now.feet), frame.up));
+    now.body_contact_m = mapGlobeFigureContactM(std::span(first).first(player.surface->bodyPlaces()),
+                                                std::span(second).first(him.surface->bodyPlaces()), direction, higher);
+    // Clothes that nobody sees on the player are in nobody's way.
+    now.loose_contact_m = mapGlobeFigureContactM(std::span(first).first(shown ? first.size() : player.surface->bodyPlaces()),
+                                                 second, direction, higher);
+}
+
+bool MapBgfxMapView::roomForPlaced() const
+{
+    constexpr double NearM = 2.5;
+    const Placing &now = *this->placing;
+    if (!this->terrain_physics.personFits(now.feet))
+        return false;
+    double longitude = 0.0, latitude = 0.0;
+    if (!GeoWgs84Ellipsoid::ecefToGeodetic(now.feet, &longitude, &latitude))
+        return false;
+    const GeoWgs84Ellipsoid::LocalFrame frame = GeoWgs84Ellipsoid::localFrameAtGeodetic(longitude, latitude, 0.0);
+    const PlayerFigure *him = nullptr;
+    for (const std::unique_ptr<CompanionFigure> &own : this->companion_figures)
+        if (own->id == now.id && own->figure.ready && own->figure.surface)
+            him = &own->figure;
+    std::vector<QVector3D> his;
+    for (const MapGlobeTerrainPhysics::Companion &one : this->terrain_physics.companions())
+    {
+        if (one.id == now.id || one.place != MapGlobeTerrainPhysics::Companion::Place::OnFoot)
+            continue;
+        const QVector3D between = fromTo(one.feet, now.feet);
+        const QVector2D away = overGround(between, frame);
+        const double distance = double(away.length());
+        const double higher = double(QVector3D::dotProduct(between, frame.up));
+        if (distance > NearM || std::abs(higher) > NearM)
+            continue;
+        const PlayerFigure *other = nullptr;
+        for (const std::unique_ptr<CompanionFigure> &own : this->companion_figures)
+            if (own->id == one.id && own->figure.ready && own->figure.surface && own->figure.visible)
+                other = &own->figure;
+        if (!him || !other || distance < 0.05)
+        {
+            if (distance < 0.7)
+                return false;
+            continue;
+        }
+        if (his.empty())
+            his = him->surface->places(him->animator.skinMatrices(him->asset), {}, now.heading);
+        const std::vector<QVector3D> theirs = other->surface->places(other->animator.skinMatrices(other->asset), {},
+                                                                     other->animator.headingDeg());
+        if (distance < mapGlobeFigureContactM(theirs, his, away / float(distance), higher))
+            return false;
+    }
+    return true;
+}
+
+void MapBgfxMapView::advancePlacing(const MapGlobeWalking &walking, double seconds)
 {
     if (!this->placing || !(seconds > 0.0))
         return;
-    constexpr double FarthestM = 150.0;
+    // The bodies are measured this often, and only when they are close.
+    constexpr double MeasuredEveryS = 0.05;
+    constexpr double CloseM = 3.0;
     Placing &now = *this->placing;
-    const QSizeF size = logicalSize();
-    GeoWgs84Ellipsoid::EcefPositionD hit;
-    const GeoWgs84Ellipsoid::EcefPositionD &eye = this->map_model->globeEyePose()->eye;
-    if (globeSurfacePointAtScreen(QPointF(0.5 * size.width(), 0.5 * size.height()), &hit)
-        && std::hypot(hit.x - eye.x, hit.y - eye.y, hit.z - eye.z) < FarthestM)
+    double longitude = 0.0, latitude = 0.0, height = 0.0;
+    if (GeoWgs84Ellipsoid::ecefToGeodetic(this->player_feet, &longitude, &latitude, &height))
     {
-        // Close behind the crosshair, calmer than the hand that moves it.
-        const double part = 1.0 - std::exp(-22.0 * seconds);
-        now.feet = {now.feet.x + part * (hit.x - now.feet.x), now.feet.y + part * (hit.y - now.feet.y), now.feet.z + part * (hit.z - now.feet.z)};
+        const GeoWgs84Ellipsoid::LocalFrame frame = GeoWgs84Ellipsoid::localFrameAtGeodetic(longitude, latitude, 0.0);
+        const QVector2D target = placingTarget(walking, frame);
+        // Close behind the view, calmer than the hand that moves it.
+        const QVector2D before = overGround(fromTo(this->player_feet, now.feet), frame);
+        QVector2D place = before + (target - before) * float(1.0 - std::exp(-22.0 * seconds));
+        const QVector2D direction = place.length() > 0.02f ? place.normalized() : target.normalized();
+        now.heading += (now.heading_wanted - now.heading) * (1.0 - std::exp(-9.0 * seconds));
+        now.contact_seconds += seconds;
+        const bool measured = now.contact_seconds >= MeasuredEveryS;
+        if (measured)
+        {
+            now.contact_seconds = 0.0;
+            if (double(place.length()) < CloseM)
+                measurePlacing(walking, frame, direction);
+        }
+        // Hair and clothes that swing must not push him about.
+        const double wanted = std::max(now.body_contact_m, now.loose_contact_m);
+        now.contact_m += (wanted - now.contact_m) * (1.0 - std::exp(-seconds / 0.30));
+        const double nearest = std::max(now.body_contact_m, now.contact_m);
+        if (double(place.length()) < nearest)
+            place = direction * float(nearest);
+        const GeoWgs84Ellipsoid::EcefPositionD over{
+            this->player_feet.x + double(place.x()) * double(frame.east.x()) + double(place.y()) * double(frame.north.x()),
+            this->player_feet.y + double(place.x()) * double(frame.east.y()) + double(place.y()) * double(frame.north.y()),
+            this->player_feet.z + double(place.x()) * double(frame.east.z()) + double(place.y()) * double(frame.north.z())};
+        double ground = 0.0;
+        if (GeoWgs84Ellipsoid::ecefToGeodetic(over, &longitude, &latitude, &height) && placingGroundHeight(longitude, latitude, &ground))
+            now.feet = GeoWgs84Ellipsoid::geodeticToEcefD(longitude, latitude, ground);
+        if (measured)
+            now.room = roomForPlaced();
     }
-    now.heading += (now.heading_wanted - now.heading) * (1.0 - std::exp(-9.0 * seconds));
     if (!this->terrain_physics.carryCompanion(now.id, now.feet))
     {
         this->placing.reset();
         this->hud.setPlacing(false);
     }
     requestRedraw();
+}
+
+void MapBgfxMapView::appendPlacingRing(const GlobeProjector &projector)
+{
+    constexpr double RadiusM = 0.42;
+    constexpr int Parts = 36;
+    constexpr double WidthPx = 2.5;
+    double longitude = 0.0, latitude = 0.0;
+    if (!this->placing || !GeoWgs84Ellipsoid::ecefToGeodetic(this->placing->feet, &longitude, &latitude))
+        return;
+    const double north_deg = qRadiansToDegrees(RadiusM / GeoWgs84Ellipsoid::EquatorialRadiusM);
+    const double east_deg = north_deg / std::max(0.01, std::cos(qDegreesToRadians(latitude)));
+    const quint32 color = this->placing->room ? 0xe6ffffffu : 0xffe53935u;
+    std::array<std::optional<QPointF>, Parts + 1> points;
+    for (int i = 0; i <= Parts; ++i)
+    {
+        const double angle = 2.0 * std::numbers::pi * (i % Parts) / Parts;
+        QPointF point;
+        if (projector(longitude + east_deg * std::sin(angle), latitude + north_deg * std::cos(angle), &point, nullptr))
+            points[std::size_t(i)] = point;
+    }
+    for (int i = 0; i < Parts; ++i)
+    {
+        const std::optional<QPointF> &from = points[std::size_t(i)], &to = points[std::size_t(i) + 1];
+        if (!from || !to)
+            continue;
+        const double angle = 2.0 * std::numbers::pi * (i + 0.5) / Parts;
+        // Each part lies on the slope where it is.
+        this->overlay_canvas.beginGroundMark(longitude + east_deg * std::sin(angle), latitude + north_deg * std::cos(angle));
+        this->overlay_canvas.line(from->x(), from->y(), to->x(), to->y(), WidthPx, color);
+    }
+    this->overlay_canvas.endGroundMark();
 }
 
 bool MapBgfxMapView::finishPlacingPerson(bool confirmed)
@@ -1604,14 +1815,7 @@ bool MapBgfxMapView::finishPlacingPerson(bool confirmed)
     const Placing now = *this->placing;
     if (confirmed)
     {
-        constexpr double RoomM = 0.75;
-        std::vector<GeoWgs84Ellipsoid::EcefPositionD> taken;
-        for (const MapGlobeTerrainPhysics::Companion &one : this->terrain_physics.companions())
-            if (one.id != now.id && one.place == MapGlobeTerrainPhysics::Companion::Place::OnFoot)
-                taken.push_back(one.feet);
-        taken.push_back(this->player_feet);
-        if (std::any_of(taken.begin(), taken.end(), [&now](const GeoWgs84Ellipsoid::EcefPositionD &other)
-            { return std::hypot(other.x - now.feet.x, other.y - now.feet.y, other.z - now.feet.z) < RoomM; }))
+        if (!roomForPlaced())
         {
             this->hud.setPlacing(true, true);
             requestRedraw();
@@ -1633,6 +1837,7 @@ bool MapBgfxMapView::finishPlacingPerson(bool confirmed)
             if (!confirmed)
             {
                 own->figure.feet = now.from;
+                own->figure.carried_mps = {};
                 own->figure.cloth.restart();
             }
         }
@@ -1890,8 +2095,10 @@ void MapBgfxMapView::appendFiguresOnFoot(std::vector<MapBgfxGlobeVehicleDrawPose
             figure.eyes.look(step.matrices, *step.own_look);
         else
             figure.face.advance(figure.cloth_seconds, step.matrices, step.camera, figure.animator.runShare());
-        figure.cloth.advance(figure.cloth_seconds, step.matrices, figure.animator.headingDeg(), figure.animator.eastMps(),
-                             figure.animator.northMps(), figure.up_mps, figure.airborne,
+        figure.cloth.advance(figure.cloth_seconds, step.matrices, figure.animator.headingDeg(),
+                             figure.animator.eastMps() + double(figure.carried_mps.x()),
+                             figure.animator.northMps() + double(figure.carried_mps.y()),
+                             figure.up_mps + double(figure.carried_mps.z()), figure.airborne,
                              std::max(figure.animator.crouchShare(), figure.animator.posture().low()));
         figure.cloth_seconds = 0.0;
     };
@@ -3711,7 +3918,7 @@ void MapBgfxMapView::drawGlobeTerrainLines(const QSizeF &logical, const MapBgfxT
 
 void MapBgfxMapView::renderGlobeOverlay(const QSizeF &logical)
 {
-    if (!this->globe_overlay_builder || !this->overlay_gpu.ready())
+    if ((!this->globe_overlay_builder && !this->placing) || !this->overlay_gpu.ready())
         return;
     const qreal ratio = viewDevicePixelRatio();
     const QScreen *overlay_screen = viewScreen();
@@ -3882,8 +4089,11 @@ void MapBgfxMapView::renderGlobeOverlay(const QSizeF &logical)
     const std::uint64_t unavailable_reuses_before = this->globe_overlay_height_cache.unavailableReuses();
     const std::uint64_t evictions_before = this->globe_overlay_height_cache.evictionCount();
     MapBgfxOverlayGlyphs glyphs = beginOverlayGlyphs();
-    this->globe_overlay_builder(&this->overlay_canvas, &this->overlay_text_cache, &glyphs,
-                                projector, elevated_projector, logical, frustum);
+    if (this->globe_overlay_builder)
+        this->globe_overlay_builder(&this->overlay_canvas, &this->overlay_text_cache, &glyphs,
+                                    projector, elevated_projector, logical, frustum);
+    this->overlay_canvas.endGroundMark();
+    appendPlacingRing(projector);
     this->globe_height_above_ground_projector = {};
     MapRenderDiagnostics::add(MapRenderDiagnostics::Counter::GlobeTerrainHeightCacheHit,
                               quint64(this->globe_overlay_height_cache.hits() - cache_hits_before));
@@ -4886,7 +5096,7 @@ void MapBgfxMapView::renderFrameAt(double elapsed_seconds)
     // hidden, while green/brown selection rectangles must remain visible.
     const MapBgfxLayerVisibility layers = mapBgfxLayerVisibility(
         this->distribution_network_visible, bool(this->overlay_builder),
-        bool(this->globe_overlay_builder));
+        bool(this->globe_overlay_builder) || this->placing.has_value());
     if (this->camera_state.mode == MapViewMode::TwoD) {
         // Imagery first (opaque), network on top; the view is Sequential.
         renderImagery(logical, camera_moved);

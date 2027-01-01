@@ -195,6 +195,34 @@ int main() {
     advanceSteps(vehicleWorld,100);
     require(state(vehicleWorld,clear).feet.x < 0, "Removed wheel still obstructed the capsule");
 
+    // Two who were put closer together than their capsules are wide.
+    World closeWorld;
+    require(closeWorld.addBox({0,-0.5,0},{50,0.5,50},false) != 0, "Close ground failed");
+    const World::Character near = closeWorld.addCharacter({0,0,0});
+    const World::Character beside = closeWorld.addCharacter({0.35,0,0});
+    require(near != 0 && beside != 0, "Close setup failed");
+    advanceSteps(closeWorld,60);
+    require(std::abs(state(closeWorld,near).feet.x) < 0.005 && std::abs(state(closeWorld,beside).feet.x - 0.35) < 0.005,
+            "Standing close pushes apart");
+    require(closeWorld.setCharacterVelocity(near,{1.6,0,0}), "Close walk failed");
+    advanceSteps(closeWorld,60);
+    require(std::abs(state(closeWorld,near).feet.x) < 0.005, "Walks through or is thrown back");
+    double farthestStep = 0;
+    require(closeWorld.setCharacterVelocity(near,{0,0,1.6}), "Close walk failed");
+    for (int i = 0; i < 60; ++i) {
+        const double before = state(closeWorld,near).feet.z, side = state(closeWorld,near).feet.x;
+        advanceSteps(closeWorld,1);
+        farthestStep = std::max(farthestStep, std::hypot(state(closeWorld,near).feet.z - before, state(closeWorld,near).feet.x - side));
+    }
+    require(state(closeWorld,near).feet.z > 1.4 && farthestStep < 0.04, "Cannot step aside calmly");
+    for (int i = 0; i < 120; ++i) {
+        const Vector from = state(closeWorld,near).feet, to = state(closeWorld,beside).feet;
+        const double distance = std::hypot(to.x - from.x, to.z - from.z);
+        require(distance > 0.68, "No longer solid after parting");
+        require(closeWorld.setCharacterVelocity(near,{1.6 * (to.x - from.x) / distance,0,1.6 * (to.z - from.z) / distance}), "Close walk failed");
+        advanceSteps(closeWorld,1);
+    }
+
     // Shown evenly at frame rates that do not match the simulation's.
     World evenWorld;
     require(evenWorld.addBox({0,-0.5,0},{200,0.5,200},false) != 0, "Even walk ground failed");

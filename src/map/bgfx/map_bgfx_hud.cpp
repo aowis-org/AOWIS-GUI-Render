@@ -831,7 +831,7 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
                        cache->image(QStringLiteral("interaction"), this->interaction_image, size), 0xffffffffu);
     }
     else if (!this->crosshair_image.isNull() && !walkingMenuOpen()
-        && !(this->walking_active && this->chase_camera && !this->placing))
+        && !(this->walking_active && (this->chase_camera || this->placing)))
     {
         QSizeF size = QSizeF(this->crosshair_image.size());
         size.scale(CrosshairExtentPx, CrosshairExtentPx, Qt::KeepAspectRatio);

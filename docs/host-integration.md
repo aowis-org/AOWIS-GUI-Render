@@ -352,7 +352,9 @@ facing him, a click opens his menu (`openPersonMenu()`, `closePersonMenu()`, `Ac
   passenger seat (`mapGlobePassengerSeat()`); the others, and all of them with the motorbike, run along, stay
   behind and are back after getting off.
 - *Remove*.
-- *Place*: he goes to where the crosshair meets the ground (`placingPerson()`); the host passes the mouse wheel to
+- *Place*: his hips go to the middle of the view, at most 15 m away, with his feet on the ground below and a ring
+  around them that is red where there is no room (`placingPerson()`). The nearest he comes is where the meshes of the
+  two figures would touch (`MapGlobeFigureSurface`), and his hair and clothes swing on the way; the host passes the mouse wheel to
   `turnPlacedPerson()` and a click or Esc to `finishPlacingPerson()`. Put down, he stands there; otherwise he is
   back where he was.
 
