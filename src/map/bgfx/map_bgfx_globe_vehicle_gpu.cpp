@@ -284,6 +284,7 @@ MapBgfxGlobeVehicleGpu::PreparedPointer MapBgfxGlobeVehicleGpu::prepare(const Ma
             batch.material.metallic = material.metallic;
             batch.material.roughness = material.roughness;
             batch.material.emission = material.emission;
+            batch.material.film = material.film;
             // Painted metal, as opposed to bare metal, rubber or cloth.
             if (!batch.blend && material.metallic > 0.0f && material.metallic < 0.5f && material.roughness <= 0.6f)
                 batch.material.coat = material.metallic <= 0.2f ? 0.8f : 0.45f;

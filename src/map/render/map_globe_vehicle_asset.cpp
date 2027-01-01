@@ -121,6 +121,11 @@ bool mapGlobeLoadVehicleAsset(const QByteArray &bytes, MapGlobeVehicleAsset &ass
         material.roughness=std::clamp(float(p.value("roughnessFactor").toDouble(1.0)),0.0f,1.0f);
         const QJsonArray emissive=m.value("emissiveFactor").toArray();
         if (emissive.size()==3) material.emission=QVector3D(emissive.at(0).toDouble(),emissive.at(1).toDouble(),emissive.at(2).toDouble());
+        const QJsonObject film=m.value("extensions").toObject().value("KHR_materials_iridescence").toObject();
+        material.film=QVector4D(std::clamp(float(film.value("iridescenceFactor").toDouble(0.0)),0.0f,1.0f),
+                                std::clamp(float(film.value("iridescenceThicknessMinimum").toDouble(100.0)),0.0f,2000.0f),
+                                std::clamp(float(film.value("iridescenceThicknessMaximum").toDouble(400.0)),0.0f,2000.0f),
+                                std::clamp(float(film.value("iridescenceIor").toDouble(1.3)),1.0f,3.0f));
         result.materials.append(material);
     }
     for (const QJsonValue &mesh : root.value("meshes").toArray()) {

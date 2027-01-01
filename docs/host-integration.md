@@ -245,7 +245,8 @@ metallicRoughnessTexture (roughness, its green channel); with
 `"extras": {"skinInRoughnessAlpha": true}` the alpha of the latter is the share of
 living skin, which light penetrates a little; with `"thinnessInRoughnessRed": true` its
 red is how thin the skin is, `exp(-thickness / 10 mm)`, and ears, nostrils and fingers
-glow when the sun is behind them. No tangents are needed. A base
+glow when the sun is behind them. `KHR_materials_iridescence` (without its textures) gives
+surfaces colours that change with the angle. No tangents are needed. A base
 colour texture of at most 64 x 32 pixels counts as our own colour ramp, whose
 coordinates carry baked openness (u) and dust (v). Metallic factors above 0 and
 below 0.5 mean painted metal and get the clear coat.

@@ -106,9 +106,12 @@ int main(int argc, char **argv)
         surface.insert("metallicRoughnessTexture",QJsonObject{{"index",0}});
         material.insert("pbrMetallicRoughness",surface);
         material.insert("extras",QJsonObject{{"skinInRoughnessAlpha",skin},{"thinnessInRoughnessRed",true}});
+        if (skin) material.insert("extensions",QJsonObject{{"KHR_materials_iridescence",
+            QJsonObject{{"iridescenceFactor",0.5},{"iridescenceThicknessMaximum",500.0}}}});
         figure.insert("materials",QJsonArray{material});
         expect(load(makeGlb(figure,bin)) && asset.materials.at(0).skinInRoughnessAlpha == skin
             && asset.materials.at(0).thinnessInRoughnessRed == skin,"thinness of skin");
+        expect(asset.materials.at(0).film == QVector4D(skin ? 0.5f : 0.0f,100.0f,skin ? 500.0f : 400.0f,1.3f),"thin film");
     }
     expect(load(valid),"back to the first figure");
     const auto bounds = mapGlobeVehicleBounds(asset);

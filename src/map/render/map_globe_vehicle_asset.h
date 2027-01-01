@@ -46,6 +46,9 @@ struct MapGlobeVehicleMaterial {
     float metallic = 1.0f;
     float roughness = 1.0f;
     QVector3D emission;
+    // KHR_materials_iridescence, without its textures: a thin film whose
+    // colours change with the angle. Strength, thinnest and thickest [nm], index.
+    QVector4D film{0.0f, 100.0f, 400.0f, 1.3f};
     // Photo-textured materials only, -1 without: tangent-space relief, and
     // roughness (green) as a factor of the one above.
     int normalImage = -1;

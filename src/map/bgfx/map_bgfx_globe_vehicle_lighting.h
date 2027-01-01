@@ -3,6 +3,7 @@
 
 #include <QMatrix4x4>
 #include <QVector3D>
+#include <QVector4D>
 
 #include <bgfx/bgfx.h>
 
@@ -37,6 +38,7 @@ public:
         float coat = 0.0f;
         bool baked = false; // openness and dust in the texture coordinates
         QVector3D emission;
+        QVector4D film; // as in MapGlobeVehicleMaterial
         // Relief (x, y), roughness and share of skin in the detail texture.
         bool detailed = false;
         float alpha_cutoff = 0.0f; // of cut-out leaves and fibres, 0 without
@@ -66,6 +68,7 @@ private:
     bgfx::UniformHandle eye = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle material = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle emission = BGFX_INVALID_HANDLE;
+    bgfx::UniformHandle film = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle shadow_matrix = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle shadow_cell = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle shadow_sampler = BGFX_INVALID_HANDLE;

@@ -18,6 +18,7 @@ uniform vec4 u_vehicle_up;       // xyz: up, w: size of a shadow texel [m]
 uniform vec4 u_vehicle_eye;      // xyz: camera position
 uniform vec4 u_vehicle_material; // metallic, roughness, clear coat, 1: baked openness and dust in the UVs
 uniform vec4 u_vehicle_emission; // rgb
+uniform vec4 u_vehicle_film;     // thin film on the surface: strength, thinnest and thickest [nm], index
 uniform vec4 u_vehicle_surface;  // 1: has a detail texture, alpha below which nothing is drawn, 1: fibres,
                                  // radius of the iris in the texture of an eye (-1: shade below the lids)
 uniform mat4 u_vehicle_shadow_matrix[3]; // model metres to atlas UV and depth
@@ -95,6 +96,14 @@ float ggx(float n_dot_h, float n_dot_v, float n_dot_l, float roughness)
     float visibility = 0.5 / max(n_dot_l * sqrt(n_dot_v * n_dot_v * (1.0 - a2) + a2)
         + n_dot_v * sqrt(n_dot_l * n_dot_l * (1.0 - a2) + a2), 1e-5);
     return a2 / (PI * d * d) * visibility;
+}
+
+// Colour of a thin transparent film, from the light thrown back by its two
+// faces: it changes with the angle. 1 on average.
+vec3 filmTint(float cosine, float thickness, float index)
+{
+    float inside = sqrt(1.0 - (1.0 - cosine * cosine) / (index * index));
+    return vec3_splat(1.0) - cos(4.0 * PI * index * thickness * inside / vec3(650.0, 540.0, 450.0));
 }
 
 float shadowMap(mat4 to_atlas, vec4 cell, vec3 position)
@@ -290,6 +299,15 @@ void main()
     vec3 half_vector = normalize(sun + view);
     float n_dot_v = max(abs(dot(normal, view)), 0.02);
     float facing = dot(normal, sun);
+    vec3 rim_tint = vec3_splat(1.0);
+    if (u_vehicle_film.x > 0.0)
+    {
+        // Nowhere quite as thick as beside it.
+        float thickness = mix(u_vehicle_film.y, u_vehicle_film.z, noise(v_rest * 170.0) * 0.7 + noise(v_rest * 610.0) * 0.3);
+        vec3 tint = mix(vec3_splat(1.0), filmTint(n_dot_v, thickness, u_vehicle_film.w), u_vehicle_film.x);
+        f0 *= tint;
+        rim_tint = mix(rim_tint, tint, 0.6);
+    }
     float n_dot_l = max(facing, 0.0);
     float n_dot_h = max(dot(normal, half_vector), 0.0);
     float v_dot_h = max(dot(view, half_vector), 0.0);
@@ -349,7 +367,7 @@ void main()
     vec2 ab = vec2(-1.04, 1.04) * a004 + r.zw;
     vec3 mirror = reflect(-view, normal);
     float open_mirror = clamp(pow(n_dot_v + openness, exp2(-16.0 * roughness - 1.0)) - 1.0 + openness, 0.0, 1.0);
-    specular += environment(mirror, roughness) * (f0 * ab.x + vec3_splat(ab.y)) * open_mirror;
+    specular += environment(mirror, roughness) * (f0 * ab.x + rim_tint * ab.y) * open_mirror;
 
     if (eye > 0.0)
         specular *= 4.0; // tears on the cornea, the sparkle that makes it look alive
