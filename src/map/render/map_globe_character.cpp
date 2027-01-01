@@ -1,4 +1,5 @@
 #include "map/render/map_globe_character.h"
+#include "map/render/map_globe_character_breath.h"
 #include "map/render/map_globe_character_limbs.h"
 #include "map/render/map_globe_walking_motion.h"
 
@@ -517,6 +518,8 @@ std::vector<QMatrix4x4> MapGlobeCharacterAnimator::skinMatrices(const MapGlobeVe
     const double crouched = crawling ? this->crouch_share * (1.0 - down) : std::max(this->crouch_share, down);
     if (crouched > 0.001)
         crouch(asset, world, float(std::min(1.0, crouched)));
+    if (!this->look_deg)
+        mapGlobeCatchBreath(asset, world, this->exertion.onKnees() * (1.0 - down), this->exertion.onHips() * (1.0 - down));
     if (crawling)
     {
         if (down < 0.999 || (flat > 0.001 && flat < 0.999))

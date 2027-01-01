@@ -145,7 +145,7 @@ void MapGlobeCharacterFace::move(std::vector<QMatrix4x4> &skin, int slot, const 
 }
 
 void MapGlobeCharacterFace::advance(double seconds, std::vector<QMatrix4x4> &skin,
-                                    const std::optional<QVector3D> &camera, double effort)
+                                    const std::optional<QVector3D> &camera, double effort, double breath)
 {
     if (!this->bound || skin.size() != this->places.size() || !std::isfinite(seconds) || seconds < 0.0)
         return;
@@ -202,7 +202,8 @@ void MapGlobeCharacterFace::advance(double seconds, std::vector<QMatrix4x4> &ski
     const double brow_wanted = 0.6 * std::sin(0.37 * this->clock_s) + 0.4 * std::sin(0.91 * this->clock_s) + 0.10 * std::max(0.0, -eyes[1])
         + (friendly ? 0.5 : 0.0) - 0.6 * effort;
     this->brow += (brow_wanted - this->brow) * settle(seconds, 0.25);
-    const double jaw_deg = effort * (3.2 + 1.3 * std::sin(2.0 * std::numbers::pi * 1.4 * this->clock_s))
+    // He breathes through the mouth when it gets heavy, and gasps the air in.
+    const double jaw_deg = effort * (2.2 + 4.6 * std::clamp(std::isfinite(breath) ? breath : 0.0, 0.0, 1.0))
         + 0.12 * (1.0 + std::sin(2.0 * std::numbers::pi * 0.24 * this->clock_s));
 
     // First the head with all it carries, then the parts of the face in it.

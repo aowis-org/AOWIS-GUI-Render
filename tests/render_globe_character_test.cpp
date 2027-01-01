@@ -198,6 +198,54 @@ int main()
     const double before = other.phase();
     walk(other, 0.5, 0.0, WalkSpeedMps);
     check(near(std::remainder(other.phase() - before - 0.5 * WalkSpeedMps / 2.4, 1.0), 0.0, 0.01), "own stride, kept by reset");
+    // Breath: heavier the more he does, within limits, and back to calm.
+    const std::function<MapGlobeExertion(double, double, double)> after = [](double speed, double climb, double seconds)
+    {
+        MapGlobeExertion one;
+        for (int i = 0; i < int(seconds * 60); ++i)
+            one.advance(1.0 / 60, {speed, climb, 0.0, false, true});
+        return one;
+    };
+    const MapGlobeExertion standing = after(0.0, 0.0, 60.0), strolling = after(WalkSpeedMps, 0.0, 300.0), uphill = after(WalkSpeedMps, 1.0, 60.0),
+                           short_run = after(RunSpeedMps, 0.0, 10.0), long_run = after(RunSpeedMps, 0.0, 60.0), endless = after(RunSpeedMps, 3.0, 600.0);
+    check(near(standing.breathsPerMinute(), MapGlobeExertion::CalmPerMinute, 0.01) && standing.exhaustion() == 0.0, "calm at rest");
+    check(strolling.level() > 0.1 && strolling.level() < 0.25 && strolling.exhaustion() == 0.0, "a walk does not wear him out");
+    check(uphill.level() > strolling.level() + 0.1, "uphill is harder");
+    check(short_run.level() > 0.3 && short_run.level() < 0.7 && short_run.exhaustion() < 0.5, "a short run is felt");
+    check(long_run.level() > 0.9 && long_run.exhaustion() > 0.9, "a long one exhausts");
+    check(endless.level() <= 1.0 && endless.breathsPerMinute() <= MapGlobeExertion::HeaviestPerMinute, "there is a limit");
+    MapGlobeExertion jumping;
+    for (int i = 0; i < 20 * 60; ++i)
+        jumping.advance(1.0 / 60, {0.0, i % 60 < 55 ? 4.5 - 9.81 * (i % 60) / 60.0 : 0.0, 0.0, i % 60 < 55, true});
+    check(jumping.level() > 0.3 && jumping.exhaustion() > 0.2, "jumping counts");
+    double least = 1.0, most = 0.0;
+    int breaths = 0;
+    bool in = false;
+    MapGlobeExertion recovering = long_run;
+    double bent = 0.0, hands_on_hips = 0.0;
+    for (int i = 0; i < 90 * 60; ++i)
+    {
+        recovering.advance(1.0 / 60, {0.0, 0.0, 0.0, false, true});
+        bent += recovering.onKnees() > 0.99 ? 1.0 / 60 : 0.0;
+        hands_on_hips += recovering.onHips() > 0.99 ? 1.0 / 60 : 0.0;
+        check(recovering.onKnees() + recovering.onHips() < 1.2, "one after the other");
+        if (i >= 60 * 60)
+            continue;
+        least = std::min(least, recovering.breath());
+        most = std::max(most, recovering.breath());
+        breaths += recovering.breath() > 0.05 && !in ? 1 : 0;
+        in = recovering.breath() > 0.05;
+    }
+    check(least < 0.01 && most > 0.8 && most <= 1.0 && breaths > 18 && breaths < 40, "breathes in and out");
+    check(bent > 8.0 && bent < 25.0 && hands_on_hips > 4.0 && recovering.onKnees() == 0.0 && recovering.onHips() == 0.0 && recovering.level() < 0.1,
+          "bends over, straightens up and recovers");
+    MapGlobeExertion going_on = long_run;
+    for (int i = 0; i < 180; ++i)
+        going_on.advance(1.0 / 60, {0.0, 0.0, 0.0, false, true});
+    check(going_on.onKnees() > 0.99, "out of breath");
+    for (int i = 0; i < 24; ++i)
+        going_on.advance(1.0 / 60, {WalkSpeedMps, 0.0, 0.0, false, true});
+    check(going_on.onKnees() == 0.0, "off at once");
     MapGlobeVehicleAsset incomplete = asset;
     incomplete.clips.pop_back();
     check(animator.skinMatrices(incomplete).empty(), "missing clip is reported");

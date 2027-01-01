@@ -1,6 +1,7 @@
 #ifndef MAP_GLOBE_CHARACTER_H
 #define MAP_GLOBE_CHARACTER_H
 
+#include "map/render/map_globe_exertion.h"
 #include "map/render/map_globe_posture.h"
 #include "map/render/map_globe_vehicle_asset.h"
 
@@ -47,6 +48,9 @@ public:
     double crouchShare() const { return this->crouch_share; }
     void setPosture(const MapGlobePosture &now) { this->current_posture = now; }
     const MapGlobePosture &posture() const { return this->current_posture; }
+    // Out of breath he stands bent over, hands on his knees, then on his hips.
+    void setExertion(const MapGlobeExertion &now) { this->exertion = now; }
+    bool leansOnKnees() const { return !this->look_deg && this->exertion.onKnees() > 0.03; }
     // Held by somebody else: looks there at once.
     void hold(double heading_deg);
     // Turns on the spot while standing, once it is worth it.
@@ -113,6 +117,7 @@ private:
     double air_share = 0.0;
     double crouch_share = 0.0;
     MapGlobePosture current_posture;
+    MapGlobeExertion exertion;
 };
 
 #endif // MAP_GLOBE_CHARACTER_H

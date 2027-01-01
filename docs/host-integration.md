@@ -310,6 +310,12 @@ legs are ready when the ground comes; `jump` and `leap` are mixed by the pace. S
 his knees for 0.12 s before the feet leave the ground (`playerJumpPreparation()`); moving, he jumps at once.
 A long fall goes over into `air`, which is also what a figure without `jump` shows all the time.
 
+Everybody breathes (`MapGlobeExertion`): 13 breaths a minute at rest, up to 44 and deeper after running, climbing,
+crawling or jumping, and it takes a while to get calm again. Running flat out exhausts within a minute; who then
+stands still leans on his knees, later puts his hands on his hips, and is off at once when he moves.
+`mapGlobeBreathe()` and `mapGlobeCatchBreath()` turn this into movement on top of the clips, for every figure with
+the joint names of the built-in one; no clip is needed.
+
 Without the file the camera still follows, but shows nobody.
 
 `setPlayerFigureSource()` lets the host offer another GLB of this kind instead;

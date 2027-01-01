@@ -25,8 +25,9 @@ public:
     void clear() { *this = {}; }
     bool alive() const { return this->bound; }
     // Skin matrices of the pose to be shown; camera and pose in the model's
-    // (GLB) axes. Effort: 0 at rest to 1 running.
-    void advance(double seconds, std::vector<QMatrix4x4> &skin, const std::optional<QVector3D> &camera, double effort);
+    // (GLB) axes. Effort: 0 at rest to 1 out of breath; breath: air in the chest, 0 to 1,
+    // for the mouth.
+    void advance(double seconds, std::vector<QMatrix4x4> &skin, const std::optional<QVector3D> &camera, double effort, double breath = 0.0);
 
     // 0 open, 1 shut.
     double blink() const { return this->shut; }

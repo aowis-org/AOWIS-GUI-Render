@@ -374,6 +374,8 @@ if(AOWIS_RENDER_BUILD_GLOBE_MODELS)
         src/map/render/map_globe_vehicle_asset.cpp
         src/map/render/map_globe_character.h
         src/map/render/map_globe_character.cpp
+        src/map/render/map_globe_character_breath.cpp
+        src/map/render/map_globe_exertion.cpp
         src/map/render/map_globe_character_face.h
         src/map/render/map_globe_character_face.cpp
         src/map/render/map_globe_character_seat.h

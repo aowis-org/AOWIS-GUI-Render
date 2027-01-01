@@ -853,6 +853,9 @@ private:
         bool airborne = false;
         bool seated = false; // as shown last
         double rest_seconds = 0.0; // since the vehicle stopped
+        MapGlobeExertion exertion;
+        std::optional<GeoWgs84Ellipsoid::EcefPositionD> exerted_at; // where he was on his feet last
+        QElapsedTimer exerted_since; // he also gets his breath back while nothing is drawn
         MapGlobeVehicleBounds seated_bounds; // in the vehicle's axes
         std::optional<GeoWgs84Ellipsoid::EcefPositionD> feet;
         bool upload_attempted = false;
@@ -861,6 +864,9 @@ private:
         std::shared_ptr<FigureLoad> load; // while it is on its way
         void clear();
     };
+    // What he does now makes him breathe, whether he is shown or not. Nowhere: he sits, lies or is carried.
+    void exert(PlayerFigure &figure, const std::optional<GeoWgs84Ellipsoid::EcefPositionD> &feet, bool airborne, double low,
+               bool may_rest, double seconds);
     PlayerFigure player_figure;
     // The player sees himself while Caps Lock is on, looking out of his figure.
     enum class OwnView { None, OnFoot, Seated };

@@ -1,5 +1,6 @@
 #include "map/bgfx/map_bgfx_map_view.h"
 #include "map/render/map_globe_figure_preview.h"
+#include "map/render/map_globe_character_breath.h"
 #include "map/render/map_caps_lock.h"
 #include "map/bgfx/map_bgfx_ground_depth.h"
 #include "map/bgfx/map_bgfx_hillshade_light.h"
@@ -1089,13 +1090,57 @@ void MapBgfxMapView::movePlayerFigure(PlayerFigure &figure, const GeoWgs84Ellips
     figure.feet = feet;
 }
 
+namespace
+{
+QVector3D fromTo(const GeoWgs84Ellipsoid::EcefPositionD &from, const GeoWgs84Ellipsoid::EcefPositionD &to)
+{
+    return QVector3D(float(to.x - from.x), float(to.y - from.y), float(to.z - from.z));
+}
+}
+
 void MapBgfxMapView::settleSeatedFigure(PlayerFigure &figure, double seconds)
 {
     // Loose cloth keeps swinging a little after a stop.
     figure.cloth_seconds += seconds;
     figure.rest_seconds += seconds;
-    if (figure.rest_seconds < 3.0 && !figure.cloth.vertices().empty())
-        requestRedraw();
+    // Later on he still breathes and blinks.
+    requestRedraw();
+}
+
+void MapBgfxMapView::exert(PlayerFigure &figure, const std::optional<GeoWgs84Ellipsoid::EcefPositionD> &feet, bool airborne, double low,
+                           bool may_rest, double seconds)
+{
+    constexpr double StepS = 0.25, LongestS = 120.0;
+    if (figure.exerted_since.isValid())
+        for (double idle = std::min(double(figure.exerted_since.restart()) / 1000.0 - seconds, LongestS); idle > StepS; idle -= StepS)
+            figure.exertion.advance(StepS, {});
+    else
+        figure.exerted_since.start();
+    if (!(seconds > 0.0))
+        return;
+    MapGlobeExertion::Work work;
+    work.low = low;
+    work.airborne = airborne;
+    work.may_rest = may_rest;
+    double longitude = 0.0, latitude = 0.0;
+    if (feet && figure.exerted_at && GeoWgs84Ellipsoid::ecefToGeodetic(*feet, &longitude, &latitude))
+    {
+        const QVector3D up = GeoWgs84Ellipsoid::localFrameAtGeodetic(longitude, latitude, 0.0).up;
+        const QVector3D speed = fromTo(*figure.exerted_at, *feet) / float(seconds);
+        const float climbing = QVector3D::dotProduct(speed, up);
+        const double pace = double((speed - up * climbing).length());
+        // Put somewhere else, not gone there.
+        if (pace < 20.0)
+        {
+            work.speed_mps = pace;
+            work.climb_mps = double(climbing);
+        }
+    }
+    else
+        work.may_rest = false;
+    figure.exerted_at = feet;
+    figure.exertion.advance(seconds, work);
+    figure.animator.setExertion(figure.exertion);
 }
 
 void MapBgfxMapView::advancePlayerFigure(const MapGlobeWalking &walking, double seconds)
@@ -1109,6 +1154,10 @@ void MapBgfxMapView::advancePlayerFigure(const MapGlobeWalking &walking, double 
     figure.animator.setCrouch(walking.crouchShare());
     figure.animator.setPosture(walking.posture());
     figure.animator.prepareJump(this->terrain_physics.playerJumpPreparation());
+    const bool on_foot = !walking.drivingVehicle() && !walking.boardingVehicle() && !walking.falling();
+    exert(figure, on_foot ? std::optional<GeoWgs84Ellipsoid::EcefPositionD>(walking.feetPosition()) : std::nullopt,
+          this->terrain_physics.playerAirborne(), walking.posture().low(),
+          !own && walking.crouchShare() <= 0.0 && this->terrain_physics.playerJumpPreparation() <= 0.0, seconds);
     if (!figure.visible)
     {
         figure.feet.reset();
@@ -1139,14 +1188,6 @@ void MapBgfxMapView::advancePlayerFigure(const MapGlobeWalking &walking, double 
     // He also breathes and looks around while standing.
     if (figure.visible)
         requestRedraw();
-}
-
-namespace
-{
-QVector3D fromTo(const GeoWgs84Ellipsoid::EcefPositionD &from, const GeoWgs84Ellipsoid::EcefPositionD &to)
-{
-    return QVector3D(float(to.x - from.x), float(to.y - from.y), float(to.z - from.z));
-}
 }
 
 MapGlobeCharacterRagdoll::Parts MapBgfxMapView::figureParts(int person)
@@ -1320,6 +1361,9 @@ void MapBgfxMapView::advanceCompanionFigure(CompanionFigure &own, const MapGlobe
 {
     using Companion = MapGlobeTerrainPhysics::Companion;
     PlayerFigure &figure = own.figure;
+    const bool on_foot = companion.place == Companion::Place::OnFoot && !companion.carried && !this->terrain_physics.fallen(companion.id);
+    exert(figure, on_foot ? std::optional<GeoWgs84Ellipsoid::EcefPositionD>(companion.feet) : std::nullopt, companion.airborne,
+          own.posture.low(), own.crouch <= 0.0, seconds);
     // Beyond this a person is hardly a dot.
     constexpr double SeenM = 400.0;
     const GeoWgs84Ellipsoid::EcefPositionD player = walking.feetPosition();
@@ -1364,6 +1408,7 @@ void MapBgfxMapView::advanceCompanionFigure(CompanionFigure &own, const MapGlobe
         figure.ground_normal = {};
         figure.animator.reset(facing);
         figure.animator.startLater(1.37 * companion.id);
+        figure.exertion.startLater(1.37 * companion.id);
         figure.feet = companion.feet;
         figure.cloth.restart();
         figure.cloth_seconds = figure.up_mps = 0.0;
@@ -2211,6 +2256,7 @@ void MapBgfxMapView::appendSeatedFigure(PlayerFigure &figure, const MapGlobeSeat
     std::vector<QMatrix4x4> matrices = mapGlobeSeatedPose(figure.asset, seat, float(figure.bounds.maximum.y));
     if (matrices.empty())
         return;
+    mapGlobeBreathe(figure.asset, matrices, figure.exertion, 1.0);
     const QVector3D forward = pose.basis.column(1).toVector3D();
     double longitude = 0.0;
     double latitude = 0.0;
@@ -2250,7 +2296,7 @@ void MapBgfxMapView::appendSeatedFigure(PlayerFigure &figure, const MapGlobeSeat
     if (this->own_view == OwnView::Seated && &figure == &this->player_figure && this->map_model->globeEyePose())
         figure.eyes.look(matrices, directionInModel(this->map_model->globeEyePose()->orientation, pose.basis));
     else
-        figure.face.advance(figure.cloth_seconds, matrices, camera, 0.0);
+        figure.face.advance(figure.cloth_seconds, matrices, camera, figure.exertion.level(), figure.exertion.breath());
     const double east = std::sin(heading) * moving.y() + std::cos(heading) * moving.x();
     const double north = std::cos(heading) * moving.y() - std::sin(heading) * moving.x();
     figure.cloth.advance(figure.cloth_seconds, matrices, heading * 180.0 / std::numbers::pi, east, north, moving.z(), false);
@@ -2315,7 +2361,8 @@ void MapBgfxMapView::appendFiguresOnFoot(std::vector<MapBgfxGlobeVehicleDrawPose
     {
         PlayerFigure &figure = *step.figure;
         figure.cloth.sit(false);
-        figure.cloth.lie(figure.animator.posture().low() > 0.0);
+        // Bent over, long clothes have to follow the legs as well.
+        figure.cloth.lie(figure.animator.posture().low() > 0.0 || figure.animator.leansOnKnees());
         if (figure.fallen && figure.ragdoll && figure.ragdoll->ready())
         {
             step.matrices = fallenPose(figure);
@@ -2326,10 +2373,12 @@ void MapBgfxMapView::appendFiguresOnFoot(std::vector<MapBgfxGlobeVehicleDrawPose
             figure.cloth.stopTumbling();
             step.matrices = figure.animator.skinMatrices(figure.asset);
         }
+        mapGlobeBreathe(figure.asset, step.matrices, figure.exertion, figure.fallen || step.own_look ? 1.0 : figure.animator.posture().low());
         if (step.own_look)
             figure.eyes.look(step.matrices, *step.own_look);
         else
-            figure.face.advance(figure.cloth_seconds, step.matrices, step.camera, figure.animator.runShare());
+            figure.face.advance(figure.cloth_seconds, step.matrices, step.camera,
+                                std::max(figure.exertion.level(), 0.3 * figure.animator.runShare()), figure.exertion.breath());
         figure.cloth.advance(figure.cloth_seconds, step.matrices, figure.animator.headingDeg(),
                              figure.animator.eastMps() + double(figure.carried_mps.x()),
                              figure.animator.northMps() + double(figure.carried_mps.y()),
