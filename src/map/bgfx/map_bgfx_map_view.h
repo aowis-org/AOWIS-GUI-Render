@@ -262,13 +262,18 @@ public:
     void clearVehicles();
     // Figures besides :/characters/explorer.glb for other people, offered in the
     // menu below the vehicles. The source and load() are called once, in another
-    // thread, when the menu is first opened; what cannot be used is left out.
+    // thread, when the menu is first opened; what cannot be used is left out. The
+    // explorer's picture is :/characters/explorer-preview.png.
     struct FigureModel
     {
         QString id; // unique, not "explorer"
         QString name;
         bool player = false; // the one of setPlayerFigureSource()
         std::function<QByteArray()> load;
+        // Optional, in that thread too: a picture drawn earlier, so that the
+        // figure need not be loaded for it, and where a new one is kept.
+        std::function<QImage()> picture;
+        std::function<void(const QImage &)> keep_picture;
     };
     void setFigureModelSource(std::function<std::vector<FigureModel>()> source) { this->figure_model_source = std::move(source); }
     // MapBgfxHud::Action::SpawnPerson: he stands in front of the player.

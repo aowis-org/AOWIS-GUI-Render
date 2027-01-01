@@ -339,7 +339,8 @@ their own, and lies along the slope; long clothing is gathered around the legs
 Other people are placed from the walk-mode menu, up to twelve, by a click on their picture
 (`MapBgfxHud::Action::SpawnPerson` → `spawnPerson()`). The menu offers the explorer and the figures of
 `setFigureModelSource()`; these are read, and their pictures drawn (`mapGlobeFigurePreview()`), in another thread
-when the menu is first opened. All who look alike share the images on the graphics card. Close to somebody and
+when the menu is first opened. `FigureModel::picture` and `keep_picture` let the host keep these pictures; the
+explorer's is `:/characters/explorer-preview.png`. All who look alike share the images on the graphics card. Close to somebody and
 facing him, a click opens his menu (`openPersonMenu()`, `closePersonMenu()`, `Action::ChoosePerson` →
 `choosePerson()`), and he waits while it is open:
 

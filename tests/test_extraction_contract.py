@@ -182,7 +182,7 @@ for token in ["guiConfiguration", "guiShortcutRegistry", "UnitProfileManager", "
 # the player's figure under :/characters/ (docs/
 # host-integration.md); without them there are no vehicles.
 for resource in re.findall(r'":/([^"]*)"', view):
-    assert re.fullmatch(r"(vehicles|characters)/[a-z-]+\.glb", resource), "host resource :/" + resource
+    assert re.fullmatch(r"(vehicles|characters)/[a-z-]+\.glb|characters/[a-z-]+-preview\.png", resource), "host resource :/" + resource
 for token in ["this->host->mapViewVisible()", "this->host->mapViewPalette()",
               "this->host->mapViewFont()", "this->host->mapViewFocusNavigationInput(",
               "captureNativeSurface(this->native_window)", "this->globe_hud_state_provider("]:

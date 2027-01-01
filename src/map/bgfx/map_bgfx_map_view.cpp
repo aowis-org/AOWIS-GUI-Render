@@ -1598,7 +1598,8 @@ void MapBgfxMapView::prepareFigureModels()
     explorer.id = ExplorerId;
     explorer.player = !this->player_figure_source;
     explorer.load = explorerFigure;
-    showFigureModels({explorer}, {QImage()});
+    explorer.picture = []() { return QImage(QStringLiteral(":/characters/explorer-preview.png")); };
+    showFigureModels({explorer}, {explorer.picture()});
     const std::function<std::vector<FigureModel>()> source = this->figure_model_source;
     const std::function<void()> read = [this, source, explorer]()
     {
@@ -1610,10 +1611,16 @@ void MapBgfxMapView::prepareFigureModels()
         offered.front().player = !own;
         for (const FigureModel &model : offered)
         {
-            MapGlobeVehicleAsset asset;
             QString error;
-            const QImage picture = model.load && mapGlobeLoadVehicleAsset(model.load(), asset, error)
-                ? mapGlobeFigurePreview(asset, QSize(240, 320)) : QImage();
+            QImage picture = model.picture ? model.picture() : QImage();
+            if (picture.isNull())
+            {
+                MapGlobeVehicleAsset asset;
+                if (model.load && mapGlobeLoadVehicleAsset(model.load(), asset, error))
+                    picture = mapGlobeFigurePreview(asset, QSize(240, 320));
+                if (!picture.isNull() && model.keep_picture)
+                    model.keep_picture(picture);
+            }
             if (picture.isNull() && model.id != ExplorerId)
             {
                 qWarning() << "The figure" << model.name << "is unusable:" << error;
