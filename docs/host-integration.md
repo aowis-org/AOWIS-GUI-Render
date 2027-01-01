@@ -426,6 +426,12 @@ face. The material extra `"eye": {"iris": 0.15}` draws an eyeball: the iris, of 
 the middle of the texture, is seen through the cornea. `"eyeShade": true` marks the shade that the
 lids throw on it, drawn as it is (alphaMode `BLEND`).
 
+The graphics card moves the vertices of people (`MapBgfxFigurePosing`, `figure_pose.sh`): they stay there as they are
+at rest, once for all who look alike, and per picture each figure only sends a small RGBA32F texture with the matrices of
+its joints and fibre points, and its simulated cloth. Where vertex shaders cannot read such a texture
+`MapBgfxGlobeVehicleGpu::pose()` moves and sends every vertex itself. Beyond 8 m hair and clothes are simulated 30 times
+a second at most, beyond 30 m the skeleton carries them, and from 5 m on fewer strands of hair are drawn.
+
 Loose clothing (a coat, a cape, rain wear) can be simulated by Jolt (`MapGlobeCharacterCloth`, `physics/cloth.h`): a
 skinned primitive with the float attribute `_CLOTH_FREEDOM` hangs from the
 skeleton where the value is 0 and may otherwise move that many metres away from

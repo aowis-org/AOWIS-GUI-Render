@@ -138,6 +138,75 @@ bgfx::VertexLayout vertexLayout()
         .add(bgfx::Attrib::TexCoord2,1,bgfx::AttribType::Float).end();
     return layout;
 }
+// For vs_globe_vehicle_posed and vs_globe_model_posed.
+struct RestingVertex
+{
+    std::array<float,3> position;
+    std::array<std::int16_t,4> normal;
+    std::array<float,2> uv;
+    std::array<quint8,4> joints;
+    std::array<std::int16_t,4> weights;
+    std::array<float,3> strand;
+};
+static_assert(sizeof(RestingVertex) == 52);
+bgfx::VertexLayout restingLayout()
+{
+    bgfx::VertexLayout layout;
+    layout.begin().add(bgfx::Attrib::Position,3,bgfx::AttribType::Float)
+        .add(bgfx::Attrib::Normal,4,bgfx::AttribType::Int16,true)
+        .add(bgfx::Attrib::TexCoord5,2,bgfx::AttribType::Float)
+        .add(bgfx::Attrib::TexCoord0,4,bgfx::AttribType::Uint8,true)
+        .add(bgfx::Attrib::TexCoord1,4,bgfx::AttribType::Int16,true)
+        .add(bgfx::Attrib::TexCoord3,3,bgfx::AttribType::Float).end();
+    return layout;
+}
+std::int16_t normalized(float value) { return std::int16_t(std::lround(std::clamp(value,-1.0f,1.0f)*32767.0f)); }
+using Rows = std::array<float,12>;
+// With the up and forward axes swapped on both sides, as the vertices have them.
+Rows swappedRows(const std::function<float(int, int)> &at)
+{
+    constexpr std::array<int,4> swapped{0,2,1,3};
+    Rows rows{};
+    for (int row = 0; row < 3; ++row)
+        for (int column = 0; column < 4; ++column)
+            rows[std::size_t(4*row+column)] = at(swapped[std::size_t(row)],swapped[std::size_t(column)]);
+    return rows;
+}
+// Triangles of one strand after the other, the strands in an order in which every
+// beginning of the list is spread evenly over all of them.
+void spreadStrands(std::vector<quint32> &indices, std::size_t vertices)
+{
+    std::vector<quint32> strand(vertices);
+    for (std::size_t i = 0; i < vertices; ++i) strand[i] = quint32(i);
+    const std::function<quint32(quint32)> root = [&strand](quint32 i) {
+        while (strand[i] != i) { strand[i] = strand[strand[i]]; i = strand[i]; }
+        return i;
+    };
+    for (std::size_t i = 0; i+2 < indices.size(); i += 3)
+        for (std::size_t k = 1; k < 3; ++k) {
+            const quint32 a = root(indices[i]), b = root(indices[i+k]);
+            strand[std::max(a,b)] = std::min(a,b);
+        }
+    struct Triangle { quint32 place; quint32 strand; std::size_t first; };
+    std::vector<Triangle> triangles;
+    triangles.reserve(indices.size()/3);
+    for (std::size_t i = 0; i+2 < indices.size(); i += 3) {
+        const quint32 of = root(indices[i]);
+        quint32 place = of*2654435761u;
+        place ^= place >> 15;
+        place *= 2246822519u;
+        place ^= place >> 13;
+        triangles.push_back({place,of,i});
+    }
+    std::stable_sort(triangles.begin(),triangles.end(),[](const Triangle &a, const Triangle &b) {
+        return a.place != b.place ? a.place < b.place : a.strand < b.strand;
+    });
+    std::vector<quint32> sorted;
+    sorted.reserve(indices.size());
+    for (const Triangle &one : triangles)
+        sorted.insert(sorted.end(),indices.begin()+std::ptrdiff_t(one.first),indices.begin()+std::ptrdiff_t(one.first)+3);
+    indices = std::move(sorted);
+}
 }
 // A batch without its graphics resources, and what they are made of.
 struct MapBgfxGlobeVehicleGpu::Prepared
@@ -162,6 +231,8 @@ struct MapBgfxGlobeVehicleGpu::Prepared
     int row = 0;
     std::size_t bytes = 0;
     std::size_t uploaded = 0;
+    int joints = 0;
+    std::size_t fibre_points = 0;
 };
 void MapBgfxGlobeVehicleGpu::PreparedDeleter::operator()(Prepared *prepared) const { delete prepared; }
 MapBgfxGlobeVehicleGpu::Lasting::~Lasting()
@@ -170,6 +241,7 @@ MapBgfxGlobeVehicleGpu::Lasting::~Lasting()
     if (bgfx::isValid(this->headless_indices)) bgfx::destroy(this->headless_indices);
     if (bgfx::isValid(this->texture)) bgfx::destroy(this->texture);
     if (bgfx::isValid(this->detail)) bgfx::destroy(this->detail);
+    if (bgfx::isValid(this->resting)) bgfx::destroy(this->resting);
 }
 MapBgfxGlobeVehicleGpu::~MapBgfxGlobeVehicleGpu() { clear(); }
 bool MapBgfxGlobeVehicleGpu::uploadLike(const MapBgfxGlobeVehicleGpu &other)
@@ -178,17 +250,37 @@ bool MapBgfxGlobeVehicleGpu::uploadLike(const MapBgfxGlobeVehicleGpu &other)
     const bgfx::VertexLayout layout = vertexLayout();
     for (const Batch &batch : other.batches)
         if (!batch.skin) return false; // only figures
+    this->posing = other.posing;
+    this->joints = other.joints;
+    this->fibre_points = other.fibre_points;
     for (const Batch &batch : other.batches) {
         this->batches.push_back(batch);
-        std::vector<Vertex> vertices;
-        vertices.reserve(batch.skin->size());
-        for (const SkinVertex &v : *batch.skin)
-            vertices.push_back({v.position[0],v.position[1],v.position[2],v.normal[0],v.normal[1],v.normal[2],v.uv[0],v.uv[1],0});
-        this->batches.back().skinned_vertices = bgfx::createDynamicVertexBuffer(
-            bgfx::copy(vertices.data(),static_cast<uint32_t>(vertices.size()*sizeof(Vertex))),layout);
-        if (!bgfx::isValid(this->batches.back().skinned_vertices)) { clear(); return false; }
+        this->batches.back().skinned_vertices = BGFX_INVALID_HANDLE;
+        this->batches.back().simulated = false;
+        if (!createSkinned(this->batches.back(),layout)) { clear(); return false; }
     }
     return !this->batches.empty();
+}
+// Vertices that are sent in every frame, and where the matrices go instead.
+bool MapBgfxGlobeVehicleGpu::createSkinned(Batch &batch, const bgfx::VertexLayout &layout)
+{
+    const bool by_card = bgfx::isValid(batch.lasting->resting);
+    if (by_card && !bgfx::isValid(this->matrices)) {
+        this->matrix_rows = int((std::size_t(this->joints)+this->fibre_points+MapBgfxFigurePosing::MatricesPerRow-1)
+            /MapBgfxFigurePosing::MatricesPerRow);
+        this->matrices = bgfx::createTexture2D(std::uint16_t(MapBgfxFigurePosing::MatricesPerRow*MapBgfxFigurePosing::TexelsPerMatrix),
+            std::uint16_t(this->matrix_rows),false,1,bgfx::TextureFormat::RGBA32F,
+            BGFX_SAMPLER_POINT | BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP);
+        if (!bgfx::isValid(this->matrices)) return false;
+    }
+    if (by_card && (!batch.cloth || batch.strands)) return true;
+    std::vector<Vertex> vertices;
+    vertices.reserve(batch.skin->size());
+    for (const SkinVertex &v : *batch.skin)
+        vertices.push_back({v.position[0],v.position[1],v.position[2],v.normal[0],v.normal[1],v.normal[2],v.uv[0],v.uv[1],0});
+    batch.skinned_vertices = bgfx::createDynamicVertexBuffer(
+        bgfx::copy(vertices.data(),static_cast<uint32_t>(vertices.size()*sizeof(Vertex))),layout);
+    return bgfx::isValid(batch.skinned_vertices);
 }
 void MapBgfxGlobeVehicleGpu::clear()
 {
@@ -197,6 +289,9 @@ void MapBgfxGlobeVehicleGpu::clear()
         if (bgfx::isValid(batch.skinned_vertices)) bgfx::destroy(batch.skinned_vertices);
     }
     this->batches.clear();
+    if (bgfx::isValid(this->matrices)) bgfx::destroy(this->matrices);
+    this->matrices = BGFX_INVALID_HANDLE;
+    this->bent.clear();
     this->wheel_rig.reset();
     this->entrance_rig.reset();
 }
@@ -230,6 +325,17 @@ MapBgfxGlobeVehicleGpu::PreparedPointer MapBgfxGlobeVehicleGpu::prepare(const Ma
     const std::function<bool(double)> &progress, QImage *release)
 {
     PreparedPointer result(new Prepared);
+    result->joints = int(asset.skin.nodes.size());
+    result->fibre_points = asset.skin.fibres.size();
+    // Points of the middle lines that begin and end one.
+    std::vector<bool> begins(result->fibre_points,false), ends(result->fibre_points,false);
+    std::size_t line = 0;
+    for (quint32 length : asset.skin.fibreLengths) {
+        if (length == 0 || line+length > result->fibre_points) break;
+        begins[line] = true;
+        line += length;
+        ends[line-1] = true;
+    }
     std::vector<MapGlobeVehicleMaterial> materials;
     for (qsizetype i = 0; i < asset.nodes.size(); ++i) {
         const MapGlobeVehicleNode &node = asset.nodes.at(i);
@@ -249,6 +355,11 @@ MapBgfxGlobeVehicleGpu::PreparedPointer MapBgfxGlobeVehicleGpu::prepare(const Ma
                     vertices.push_back({p.x(),p.y(),p.z(),n.x(),n.y(),n.z(),v.uv.x(),v.uv.y(),0});
                     skin.push_back({{p.x(),p.y(),p.z()},{n.x(),n.y(),n.z()},{v.uv.x(),v.uv.y()},
                         primitive.joints[std::size_t(k)],primitive.weights[std::size_t(k)]});
+                    const float along = primitive.fibrePoint.empty() ? -1.0f : primitive.fibrePoint[std::size_t(k)];
+                    if (along >= 0.0f && result->fibre_points > 0) {
+                        const std::size_t nearest = std::min(result->fibre_points-1,std::size_t(std::lround(along)));
+                        skin.back().strand = {along,begins[nearest] ? 0.0f : 1.0f,ends[nearest] ? 0.0f : 1.0f};
+                    }
                 }
                 for (quint32 index : primitive.indices)
                     if (index >= vertices.size()) return {};
@@ -296,8 +407,10 @@ MapBgfxGlobeVehicleGpu::PreparedPointer MapBgfxGlobeVehicleGpu::prepare(const Ma
             if (skinned) {
                 batch.skin = std::make_shared<const std::vector<SkinVertex>>(std::move(skin));
                 batch.cloth = !primitive.clothFreedom.empty() || !primitive.fibrePoint.empty();
+                batch.strands = !primitive.fibrePoint.empty();
                 part.indices.assign(primitive.indices.cbegin(),primitive.indices.cend());
                 part.headless = mapGlobeIndicesWithoutHead(asset,primitive);
+                if (batch.strands && material.fibres) spreadStrands(part.indices,std::size_t(primitive.vertices.size()));
             }
             result->parts.push_back(std::move(part));
             materials.push_back(material);
@@ -356,9 +469,27 @@ MapBgfxGlobeVehicleGpu::Upload MapBgfxGlobeVehicleGpu::uploadPart(Prepared &prep
             this->batches.push_back(part.batch);
             Batch &batch = this->batches.back();
             batch.lasting = std::make_shared<Lasting>();
-            const bgfx::Memory *const vertexMemory = bgfx::copy(part.vertices.data(),static_cast<uint32_t>(part.vertices.size()*sizeof(Vertex)));
             if (batch.skin) {
-                batch.skinned_vertices = bgfx::createDynamicVertexBuffer(vertexMemory,layout);
+                this->joints = prepared.joints;
+                this->fibre_points = prepared.fibre_points;
+                if (this->posing && this->posing->ready() && prepared.joints > 0) {
+                    std::vector<RestingVertex> resting;
+                    resting.reserve(batch.skin->size());
+                    for (const SkinVertex &v : *batch.skin) {
+                        RestingVertex one{v.position,{normalized(v.normal[0]),normalized(v.normal[1]),normalized(v.normal[2]),0},v.uv,{},{},v.strand};
+                        for (std::size_t k = 0; k < 4; ++k)
+                            if (v.weights[k] > 0.0f && int(v.joints[k]) < prepared.joints) {
+                                one.joints[k] = v.joints[k];
+                                one.weights[k] = normalized(v.weights[k]);
+                            }
+                        resting.push_back(one);
+                    }
+                    batch.lasting->resting = bgfx::createVertexBuffer(
+                        bgfx::copy(resting.data(),static_cast<uint32_t>(resting.size()*sizeof(RestingVertex))),restingLayout());
+                    if (!bgfx::isValid(batch.lasting->resting)) return fail();
+                }
+                if (!createSkinned(batch,layout)) return fail();
+                batch.lasting->index_count = quint32(part.indices.size());
                 batch.lasting->indices = bgfx::createIndexBuffer(bgfx::copy(part.indices.data(),
                     static_cast<uint32_t>(part.indices.size()*sizeof(quint32))),BGFX_BUFFER_INDEX32);
                 batch.lasting->only_head = part.headless.empty();
@@ -368,8 +499,9 @@ MapBgfxGlobeVehicleGpu::Upload MapBgfxGlobeVehicleGpu::uploadPart(Prepared &prep
                     if (!bgfx::isValid(batch.lasting->headless_indices)) return fail();
                 }
             }
-            else batch.vertices = bgfx::createVertexBuffer(vertexMemory,layout);
-            if (!(batch.skin ? bgfx::isValid(batch.skinned_vertices) && bgfx::isValid(batch.lasting->indices) : bgfx::isValid(batch.vertices)))
+            else batch.vertices = bgfx::createVertexBuffer(
+                bgfx::copy(part.vertices.data(),static_cast<uint32_t>(part.vertices.size()*sizeof(Vertex))),layout);
+            if (!(batch.skin ? bgfx::isValid(batch.lasting->indices) : bgfx::isValid(batch.vertices)))
                 return fail();
             prepared.uploaded += part.vertices.size()*sizeof(Vertex)+(part.indices.size()+part.headless.size())*sizeof(quint32);
             prepared.begun = true;
@@ -426,20 +558,51 @@ MapBgfxGlobeVehicleGpu::Upload MapBgfxGlobeVehicleGpu::uploadPart(Prepared &prep
     }
     return this->batches.empty() ? Upload::Failed : Upload::Done;
 }
-void MapBgfxGlobeVehicleGpu::pose(std::span<const QMatrix4x4> skinMatrices, std::span<const PosedVertex> cloth)
+void MapBgfxGlobeVehicleGpu::sendMatrices(std::span<const QMatrix4x4> skinMatrices)
 {
-    // Rows of each matrix with the up and forward axes swapped on both sides.
-    std::vector<std::array<float,12>> matrices;
-    matrices.reserve(skinMatrices.size());
-    constexpr std::array<int,4> swapped{0,2,1,3};
-    for (const QMatrix4x4 &m : skinMatrices) {
-        std::array<float,12> rows{};
-        for (int row = 0; row < 3; ++row)
-            for (int column = 0; column < 4; ++column)
-                rows[std::size_t(4*row+column)] = m(swapped[std::size_t(row)],swapped[std::size_t(column)]);
-        matrices.push_back(rows);
+    std::vector<Rows> rows(std::size_t(this->matrix_rows*MapBgfxFigurePosing::MatricesPerRow));
+    for (std::size_t i = 0; i < std::min(skinMatrices.size(),std::size_t(this->joints)); ++i) {
+        const QMatrix4x4 &m = skinMatrices[i];
+        rows[i] = swappedRows([&m](int row, int column) { return m(row,column); });
     }
+    std::copy(this->bent.begin(),this->bent.end(),rows.begin()+this->joints);
+    bgfx::updateTexture2D(this->matrices,0,0,0,0,std::uint16_t(MapBgfxFigurePosing::MatricesPerRow*MapBgfxFigurePosing::TexelsPerMatrix),
+        std::uint16_t(this->matrix_rows),bgfx::copy(rows.data(),static_cast<uint32_t>(rows.size()*sizeof(Rows))));
+}
+void MapBgfxGlobeVehicleGpu::poseAgain(std::span<const QMatrix4x4> skinMatrices)
+{
+    if (posedByCard()) sendMatrices(skinMatrices);
+}
+void MapBgfxGlobeVehicleGpu::pose(std::span<const QMatrix4x4> skinMatrices, std::span<const PosedVertex> cloth, std::span<const Bend> bends)
+{
     std::vector<Vertex> vertices;
+    if (posedByCard()) {
+        this->bent.clear();
+        if (bends.size() == this->fibre_points)
+            for (const Bend &bend : bends)
+                this->bent.push_back(swappedRows([&bend](int row, int column) { return bend[std::size_t(4*row+column)]; }));
+        sendMatrices(skinMatrices);
+        for (Batch &batch : this->batches) {
+            if (!batch.cloth) continue;
+            batch.simulated = cloth.size() >= batch.skin->size();
+            if (!batch.simulated) continue;
+            if (!batch.strands) {
+                vertices.clear();
+                vertices.reserve(batch.skin->size());
+                for (std::size_t i = 0; i < batch.skin->size(); ++i) {
+                    const QVector3D p = enu(cloth[i].position), n = enu(cloth[i].normal);
+                    vertices.push_back({p.x(),p.y(),p.z(),n.x(),n.y(),n.z(),(*batch.skin)[i].uv[0],(*batch.skin)[i].uv[1],0});
+                }
+                bgfx::update(batch.skinned_vertices,0,bgfx::copy(vertices.data(),static_cast<uint32_t>(vertices.size()*sizeof(Vertex))));
+            }
+            cloth = cloth.subspan(batch.skin->size());
+        }
+        return;
+    }
+    std::vector<Rows> matrices;
+    matrices.reserve(skinMatrices.size());
+    for (const QMatrix4x4 &m : skinMatrices)
+        matrices.push_back(swappedRows([&m](int row, int column) { return m(row,column); }));
     for (const Batch &batch : this->batches) {
         if (!batch.skin) continue;
         vertices.clear();
@@ -562,10 +725,19 @@ unsigned MapBgfxGlobeVehicleGpu::draw(bgfx::ViewId view, bgfx::ProgramHandle pro
             if (batch.blend != blend) continue;
             if (mask && depthOnly && batch.material.fibres) continue;
             if (withoutHead && batch.skin && batch.lasting->only_head) continue;
-            if (bgfx::isValid(batch.skinned_vertices)) {
-                bgfx::setVertexBuffer(0,batch.skinned_vertices);
-                bgfx::setIndexBuffer(withoutHead && bgfx::isValid(batch.lasting->headless_indices)
-                    ? batch.lasting->headless_indices : batch.lasting->indices);
+            const bool by_card = batch.skin && bgfx::isValid(this->matrices) && (!batch.simulated || batch.strands);
+            if (batch.skin) {
+                if (by_card) {
+                    bgfx::setVertexBuffer(0,batch.lasting->resting);
+                    this->posing->bind(this->matrices,this->joints,!this->bent.empty());
+                }
+                else bgfx::setVertexBuffer(0,batch.skinned_vertices);
+                if (withoutHead && bgfx::isValid(batch.lasting->headless_indices))
+                    bgfx::setIndexBuffer(batch.lasting->headless_indices);
+                else if (batch.strands && batch.material.fibres && this->fibre_share < 1.0f)
+                    bgfx::setIndexBuffer(batch.lasting->indices,0,
+                        std::max(3u,quint32(std::max(0.0f,this->fibre_share)*float(batch.lasting->index_count/3))*3u));
+                else bgfx::setIndexBuffer(batch.lasting->indices);
             }
             else bgfx::setVertexBuffer(0,batch.vertices);
             const bool articulatedEntrance = animateEntrance && batch.entrance_part >= 0;
@@ -606,7 +778,8 @@ unsigned MapBgfxGlobeVehicleGpu::draw(bgfx::ViewId view, bgfx::ProgramHandle pro
                 (mask ? (BGFX_STATE_DEPTH_TEST_LEQUAL | BGFX_STATE_WRITE_Z)
                       : (BGFX_STATE_DEPTH_TEST_LEQUAL | BGFX_STATE_MSAA |
                 (blend ? BGFX_STATE_BLEND_ALPHA : BGFX_STATE_WRITE_Z))));
-            bgfx::submit(view,lit ? lighting->programHandle() : program);
+            bgfx::submit(view,by_card ? (lit ? this->posing->litProgram() : this->posing->plainProgram())
+                                      : lit ? lighting->programHandle() : program);
             ++count;
         }
     }

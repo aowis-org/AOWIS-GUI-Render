@@ -428,6 +428,34 @@ int main()
         near.obstacles = nowhere;
         check(!beside.advance(1.0 / 60, pose(0), near), "refuses obstacles nowhere");
     }
+    // Turning on the spot beside somebody it turns along instead of winding itself up.
+    {
+        Cloth turned(model.vertices, model.triangles, model.poles, 3);
+        Cloth::Motion near;
+        near.around = true;
+        const std::array<Cloth::Obstacle, 1> far_away{{{{5, 0, 0}, {5, 1, 0}, 0.1f}}};
+        near.obstacles = far_away;
+        near.restart = true;
+        turned.advance(1.0 / 60, pose(0), near);
+        near.restart = false;
+        double heading = 0.0, most = 0.0;
+        for (int i = 0; i < 300; ++i)
+        {
+            near.turning = i > 60 && i < 240 ? 2.0 : 0.0;
+            heading += near.turning / 60;
+            turned.advance(1.0 / 60, pose(0, heading), near);
+            turned.positions(places);
+            double behind = 0.0;
+            for (int k = 0; k < Around; ++k)
+            {
+                const Cloth::Point &p = places[std::size_t((Rows - 1) * (Around + 1) + k)];
+                behind += std::remainder(std::atan2(p[0], p[2]) - 2 * std::numbers::pi * k / Around - heading, 2 * std::numbers::pi) / Around;
+            }
+            most = std::max(most, std::abs(behind));
+        }
+        std::printf("turning it lags %.0f degrees\n", most * 180 / std::numbers::pi);
+        check(most < 0.5, "turns along");
+    }
     // Limp and flat on the ground the upper half stays above the lower one.
     {
         std::vector<Cloth::Vertex> limp = model.vertices;

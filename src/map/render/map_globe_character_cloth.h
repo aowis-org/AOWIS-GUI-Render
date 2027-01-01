@@ -3,6 +3,7 @@
 
 #include "map/render/map_globe_vehicle_asset.h"
 
+#include <array>
 #include <memory>
 #include <optional>
 #include <span>
@@ -81,6 +82,13 @@ public:
     // Same axes; all their vertices one after the other, in the order of the
     // nodes, primitives and vertices of the asset.
     std::span<const Vertex> vertices() const;
+    // One per point of the asset's fibres, rows of an affine matrix in the same axes: how the
+    // simulation moves what the skeleton has carried around that point. A vertex
+    // mixes three of them (figure_pose.sh). Empty without simulated fibres.
+    using Bend = std::array<float, 12>;
+    std::span<const Bend> fibreBends() const;
+    // Somebody else moves the fibres by these: vertices() need not follow them.
+    void leaveFibresToOthers(bool leave);
 
 private:
     struct Impl;

@@ -496,6 +496,7 @@ if(AOWIS_RENDER_BUILD_GLOBE_MODELS)
         add_test(NAME aowis-render-globe-stroller COMMAND aowis-render-globe-stroller-tests)
         set_tests_properties(aowis-render-globe-stroller PROPERTIES LABELS "aowis;geometry")
         add_executable(aowis-render-globe-vehicle-gpu-mock-tests
+            src/map/bgfx/map_bgfx_figure_posing.cpp
             src/map/bgfx/map_bgfx_globe_vehicle_gpu.cpp
             src/map/bgfx/map_bgfx_globe_vehicle_lighting.cpp
             tests/render_globe_vehicle_gpu_mock_test.cpp)
@@ -957,6 +958,8 @@ if(AOWIS_RENDER_BUILD_MAP_CORE)
         src/map/bgfx/map_bgfx_globe_draw_plan.h
         src/map/bgfx/map_bgfx_globe_gpu.h
         src/map/bgfx/map_bgfx_globe_gpu.cpp
+        src/map/bgfx/map_bgfx_figure_posing.h
+        src/map/bgfx/map_bgfx_figure_posing.cpp
         src/map/bgfx/map_bgfx_globe_vehicle_gpu.h
         src/map/bgfx/map_bgfx_globe_vehicle_gpu.cpp
         src/map/bgfx/map_bgfx_globe_vehicle_lighting.h

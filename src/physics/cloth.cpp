@@ -24,7 +24,10 @@ constexpr JPH::ObjectLayer ClothLayer = 1;
 // Always the same, whatever the frame rate: every change of it disturbs the
 // constraints, and cloth flutters as in the wind.
 constexpr double StepS = 1.0 / 120.0;
-constexpr int MostSteps = 8;
+// At fewer than 30 pictures a second it falls behind rather than slow them down further.
+constexpr int MostSteps = 4;
+// Counts as walking: the edge of a wide garment is about this far out [m].
+constexpr float TurningReachM = 0.5f;
 // The most a jerk of the figure throws the cloth per call [m/s].
 constexpr float StillMps = 0.3f, StirringMps = 1.1f;
 constexpr double SwingOutS = 0.6;
@@ -536,6 +539,7 @@ bool Cloth::advance(double seconds, std::span<const Transform> joints, const Mot
     const JPH::Vec3 velocity(float(motion.velocity.x), float(motion.velocity.y), float(motion.velocity.z));
     if (joints.size() != own.joint_count || !std::isfinite(seconds) || seconds < 0.0 || velocity.IsNaN()
         || !finite(motion.ground) || !finite(motion.upwards)
+        || !std::isfinite(motion.turning)
         || !(motion.reach > 0.0 && motion.reach <= 20.0) || !(velocity.LengthSq() < 1.0e4f) || !(motion.crouch >= 0.0 && motion.crouch <= 1.0))
         return false;
     for (const Transform &joint : joints)
@@ -596,7 +600,9 @@ bool Cloth::advance(double seconds, std::span<const Transform> joints, const Mot
     if (steps > 0) own.last_velocity = velocity;
     // Breathing and shifting the weight hardly stir it; walking does. Coming to
     // a halt it swings out first.
-    const float slow = 1.0f - std::clamp((velocity.Length() - StillMps) / (StirringMps - StillMps), 0.0f, 1.0f);
+    const float turning = std::clamp(float(motion.turning), -12.0f, 12.0f);
+    const float moving = velocity.Length() + TurningReachM * std::abs(turning);
+    const float slow = 1.0f - std::clamp((moving - StillMps) / (StirringMps - StillMps), 0.0f, 1.0f);
     own.still = restart ? slow : slow < own.still ? slow : own.still + (slow - own.still) * float(1.0 - std::exp(-seconds / SwingOutS));
     const float rest = 1.0f - std::exp(-RestRate * std::clamp(float(own.calm_s) - 0.8f, 0.0f, 1.0f) * step);
     // Pressed together there is too much of it, which would buckle to and fro.
@@ -643,7 +649,9 @@ bool Cloth::advance(double seconds, std::span<const Transform> joints, const Mot
                 const float shape = (1.0f - 0.8f * own.softness[k]) * own.hold[k];
                 vertex.mVelocity += 0.8f * jerk + follow * (air - vertex.mVelocity)
                     + step * shape * (pull_back * std::lerp(own.material.shape_rate, own.material.still_shape_rate, own.still) * back + pull_back * own.material.spread_rate * std::max(0.0f, back.Dot(outwards)) * outwards);
-                vertex.mVelocity *= squeezed;
+                // Not against the air but against the figure, or it would wind itself up in it.
+                const JPH::Vec3 along(turning * vertex.mPosition.GetZ(), 0.0f, -turning * vertex.mPosition.GetX());
+                vertex.mVelocity = along + squeezed * (vertex.mVelocity - along);
                 if (own.hold[k] < 1.0f) vertex.mVelocity -= rest * (1.0f - own.hold[k]) * vertex.mVelocity;
             }
         }

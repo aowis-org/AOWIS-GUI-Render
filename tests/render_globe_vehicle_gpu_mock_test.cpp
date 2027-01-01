@@ -574,6 +574,91 @@ int main(int argc, char **argv)
     }
     bgfx::mock::reset();
     {
+        // The graphics card moves the vertices: only matrices and simulated cloth are sent.
+        MapBgfxFigurePosing posing;
+        expect(posing.initialize([](const char *vertex, const char *) {
+            return bgfx::ProgramHandle{std::uint16_t(QString::fromLatin1(vertex) == QStringLiteral("vs_globe_vehicle_posed") ? 71 : 72)}; }) && posing.ready(),
+            "posing programs");
+        MapGlobeVehicleAsset figure;
+        MapGlobeVehiclePrimitive body;
+        body.vertices = {{{0,1,0},{0,1,0},{}},{{1,0,0},{0,1,0},{}},{{0,0,2},{0,0,1},{}}};
+        body.indices = {0,1,2};
+        body.joints = {{0,1,0,0},{0,0,0,0},{1,0,0,0}};
+        body.weights = {{.5f,.5f,0,0},{1,0,0,0},{1,0,0,0}};
+        body.material = 0;
+        MapGlobeVehiclePrimitive coat = body, strands = body;
+        coat.clothFreedom = {0,.1f,.2f};
+        // Ten strands of a triangle each around one middle line of three points.
+        strands.vertices.clear();
+        strands.indices.clear();
+        strands.joints.clear();
+        strands.weights.clear();
+        for (int i = 0; i < 30; ++i) {
+            strands.vertices.append({{float(i),0,0},{0,1,0},{}});
+            strands.indices.append(quint32(i));
+            strands.joints.push_back({0,0,0,0});
+            strands.weights.push_back({1,0,0,0});
+            strands.fibrePoint.push_back(float(i%3));
+        }
+        strands.material = 1;
+        figure.materials.resize(2);
+        figure.materials[1].fibres = true;
+        figure.materials[1].alphaMode = QStringLiteral("MASK");
+        figure.meshes = {{body,coat,strands}};
+        for (int i = 0; i < 2; ++i) {
+            MapGlobeVehicleNode node;
+            node.mesh = i == 0 ? 0 : -1;
+            figure.nodes.append(node);
+            figure.skin.nodes.push_back(i);
+        }
+        figure.skin.fibres.resize(3);
+        figure.skin.fibreLengths = {3};
+        MapBgfxGlobeVehicleGpu gpu;
+        gpu.poseWith(&posing);
+        expect(gpu.upload(figure,false) && gpu.posedByCard(),"upload for the graphics card");
+        expect(bgfx::mock::created_static_vertex_buffers == 3 && bgfx::mock::created_vertex_buffers == 1,"resting vertices stay, only cloth is sent");
+        QMatrix4x4 still, moved;
+        moved.translate(0,4,2);
+        const std::array<QMatrix4x4,2> joints{still,moved};
+        std::vector<MapBgfxGlobeVehicleGpu::PosedVertex> loose(33,{{7,8,9},{0,1,0}});
+        const std::array<MapBgfxGlobeVehicleGpu::Bend,3> bends{{{1,0,0,10, 0,1,0,20, 0,0,1,30},{},{}}};
+        gpu.pose(joints,loose,bends);
+        expect(bgfx::mock::vertex_update_history.size() == 1 && bgfx::mock::vertex_update_history.back().bytes.size() == 3*36,"cloth only");
+        expect(bgfx::mock::texture_updates.size() == 1 && bgfx::mock::texture_updates.back().width == 192
+            && bgfx::mock::texture_updates.back().height == 1,"one row of matrices");
+        std::vector<float> rows(bgfx::mock::texture_updates.back().bytes.size()/sizeof(float));
+        std::memcpy(rows.data(),bgfx::mock::texture_updates.back().bytes.data(),rows.size()*sizeof(float));
+        // Joint 1 and then, after both joints, the first bend: up and forward swapped.
+        expect(rows[12+3] == 0 && rows[12+7] == 2 && rows[12+11] == 4,"joint in GPU axes");
+        expect(rows[24+3] == 10 && rows[24+7] == 30 && rows[24+11] == 20,"bend in GPU axes");
+        const std::function<std::vector<std::uint16_t>(bool)> programs = [&gpu](bool head) {
+            bgfx::mock::submissions.clear();
+            gpu.draw(0,{1},{2},{3},QMatrix4x4{},nullptr,{4},QVector3D(0,0,1),BGFX_INVALID_HANDLE,{},nullptr,{},false,head);
+            std::vector<std::uint16_t> result;
+            for (const bgfx::mock::Submission &one : bgfx::mock::submissions) result.push_back(one.program);
+            return result;
+        };
+        expect(programs(false) == std::vector<std::uint16_t>({72,1,72}),"simulated cloth is drawn as it was sent");
+        gpu.poseAgain(joints);
+        expect(bgfx::mock::vertex_update_history.size() == 1 && bgfx::mock::texture_updates.size() == 2,"again without cloth");
+        gpu.setFibreShare(.3f);
+        programs(false);
+        expect(bgfx::mock::last_index_count == 9,"three of ten strands");
+        gpu.pose(joints);
+        expect(programs(false) == std::vector<std::uint16_t>({72,72,72}) && bgfx::mock::vertex_update_history.size() == 1,"carried by the skeleton");
+        {
+            MapBgfxGlobeVehicleGpu twin;
+            expect(twin.uploadLike(gpu) && twin.posedByCard() && bgfx::mock::created_static_vertex_buffers == 3,"a twin shares the vertices");
+            gpu.clear();
+            expect(bgfx::mock::destroyed_static_vertex_buffers == 0,"which outlive the first one");
+        }
+        expect(bgfx::mock::destroyed_static_vertex_buffers == 3 && bgfx::mock::destroyed_textures == bgfx::mock::created_textures
+            && bgfx::mock::destroyed_vertex_buffers == bgfx::mock::created_vertex_buffers,"all released");
+        posing.release();
+        expect(bgfx::mock::destroyed_programs == 2 && bgfx::mock::destroyed_uniforms == 2,"posing released");
+    }
+    bgfx::mock::reset();
+    {
         // A photo-textured figure: colour and detail (relief, roughness, skin)
         // with all smaller sizes, the detail on its own stage.
         MapGlobeVehicleAsset photo;

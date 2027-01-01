@@ -89,6 +89,8 @@ public:
     };
     struct Motion {
         Vector velocity;        // of the figure over the ground [m/s]
+        // How fast it turns about the vertical through the origin, from +z to +x [rad/s].
+        double turning = 0;
         bool grounded = true;
         // The ground: a point on it and the unit vector away from it.
         Point ground{0.0f, 0.0f, 0.0f};

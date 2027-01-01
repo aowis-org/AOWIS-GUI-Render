@@ -244,6 +244,7 @@ struct MapGlobeCharacterCloth::Impl
     QVector3D origin, next_origin;
     QVector3D up{0, 1, 0};
     std::optional<Axes> axes; // of the last call
+    std::optional<double> heading_deg;
     bool tumbling = false, tumbled = false;
     std::optional<Ground> ground;
     bool advanceCloth(double seconds, std::span<const Cloth::Transform> joints, Cloth::Motion motion);
@@ -272,6 +273,8 @@ struct MapGlobeCharacterCloth::Impl
         float along = -1.0f;
     };
     std::vector<Strand> strands;
+    std::vector<Bend> bends;
+    bool others_bend = false;
 
     void showCloth(const Axes &axes);
     void showFibres(const Axes &axes, std::span<const QMatrix4x4> skin);
@@ -302,6 +305,16 @@ std::span<const MapGlobeCharacterCloth::Vertex> MapGlobeCharacterCloth::vertices
 }
 
 #ifdef AOWIS_RENDER_HAS_PHYSICS
+std::span<const MapGlobeCharacterCloth::Bend> MapGlobeCharacterCloth::fibreBends() const
+{
+    return this->impl->bends;
+}
+
+void MapGlobeCharacterCloth::leaveFibresToOthers(bool leave)
+{
+    this->impl->others_bend = leave;
+}
+
 void MapGlobeCharacterCloth::build(const MapGlobeVehicleAsset &asset)
 {
     clear();
@@ -645,7 +658,8 @@ void MapGlobeCharacterCloth::Impl::showFibres(const Axes &axes, std::span<const 
     }
     // From the place where the skeleton carries a point's surroundings to
     // where they are: turned with the strand, about the point.
-    std::vector<Rows> bend(count);
+    std::vector<Bend> &bend = this->bends;
+    bend.assign(count, {});
     for (std::size_t i = 0; i < count; ++i)
     {
         const std::size_t before = i == 0 || this->tip[i - 1] ? i : i - 1;
@@ -658,6 +672,8 @@ void MapGlobeCharacterCloth::Impl::showFibres(const Axes &axes, std::span<const 
             bend[i][std::size_t(4 * row + 3)] = to[i][row] - turn(row, 0) * from[i].x() - turn(row, 1) * from[i].y() - turn(row, 2) * from[i].z();
         }
     }
+    if (this->others_bend)
+        return;
     // The vertices of a ring around a strand share their transform.
     const Strand *ring = nullptr;
     Rows transform{};
@@ -747,6 +763,9 @@ void MapGlobeCharacterCloth::advance(double seconds, std::span<const QMatrix4x4>
         motion.upwards = axes.into(upwards);
     }
     motion.crouch = std::clamp(crouch_share, 0.0, 1.0);
+    if (!own.begin && !own.tumbling && own.heading_deg && seconds > 0.0)
+        motion.turning = std::remainder(heading_deg - *own.heading_deg, 360.0) * std::numbers::pi / 180.0 / seconds;
+    own.heading_deg = heading_deg;
     motion.restart = own.begin;
     std::vector<Cloth::Support> supports;
     if (own.seated)
@@ -795,6 +814,8 @@ void MapGlobeCharacterCloth::advance(double seconds, std::span<const QMatrix4x4>
         own.showFibres(axes, skin);
 }
 #else
+std::span<const MapGlobeCharacterCloth::Bend> MapGlobeCharacterCloth::fibreBends() const { return {}; }
+void MapGlobeCharacterCloth::leaveFibresToOthers(bool) {}
 void MapGlobeCharacterCloth::build(const MapGlobeVehicleAsset &) {}
 void MapGlobeCharacterCloth::sit(bool, bool, std::span<const Support>) {}
 void MapGlobeCharacterCloth::lie(bool) {}

@@ -26,6 +26,8 @@
 #define BGFX_SAMPLER_MIN_ANISOTROPIC (std::uint64_t(1) << 28)
 #define BGFX_SAMPLER_MIN_POINT (std::uint64_t(1) << 20)
 #define BGFX_SAMPLER_MAG_POINT (std::uint64_t(1) << 21)
+#define BGFX_SAMPLER_MIP_POINT (std::uint64_t(1) << 29)
+#define BGFX_SAMPLER_POINT (BGFX_SAMPLER_MIN_POINT | BGFX_SAMPLER_MAG_POINT | BGFX_SAMPLER_MIP_POINT)
 #define BGFX_STATE_WRITE_RGB (std::uint64_t(1) << 0)
 #define BGFX_STATE_WRITE_A (std::uint64_t(1) << 1)
 #define BGFX_STATE_MSAA (std::uint64_t(1) << 2)
@@ -53,17 +55,17 @@ struct Attrib
     enum Enum { Position, Normal, Color0, TexCoord0, TexCoord1, TexCoord2,
                 TexCoord3, TexCoord4, TexCoord5 };
 };
-struct AttribType { enum Enum { Float }; };
+struct AttribType { enum Enum { Uint8, Int16, Float }; };
 struct VertexLayout
 {
     struct Attribute { Attrib::Enum id; std::uint8_t components; };
     std::vector<Attribute> attributes;
     std::uint16_t stride = 0;
     VertexLayout &begin() { attributes.clear(); stride = 0; return *this; }
-    VertexLayout &add(Attrib::Enum id, std::uint8_t components, AttribType::Enum)
+    VertexLayout &add(Attrib::Enum id, std::uint8_t components, AttribType::Enum type, bool = false)
     {
         attributes.push_back({id, components});
-        stride += static_cast<std::uint16_t>(components * sizeof(float));
+        stride += static_cast<std::uint16_t>(components * (type == AttribType::Uint8 ? 1 : type == AttribType::Int16 ? 2 : 4));
         return *this;
     }
     VertexLayout &skip(std::uint8_t bytes) { stride += bytes; return *this; }
@@ -73,7 +75,7 @@ struct VertexLayout
 struct ViewMode { enum Enum { Sequential }; };
 struct Caps { bool originBottomLeft = false; bool homogeneousDepth = false; };
 struct TransientVertexBuffer { std::uint8_t *data = nullptr; std::uint32_t size = 0; };
-struct TextureFormat { enum Enum { RGBA8, D16 }; };
+struct TextureFormat { enum Enum { RGBA8, RGBA32F, D16 }; };
 struct UniformType { enum Enum { Mat4, Vec4, Sampler }; };
 struct Memory { std::vector<std::uint8_t> bytes; };
 
@@ -102,6 +104,7 @@ inline std::vector<TextureBinding> texture_bindings;
 inline unsigned int texture_calls = 0;
 inline std::uint16_t last_uniform_array_count = 0;
 inline unsigned int index_calls = 0;
+inline std::uint32_t last_index_count = 0;
 inline unsigned int created_vertex_buffers = 0;
 inline unsigned int created_static_vertex_buffers = 0;
 inline unsigned int destroyed_static_vertex_buffers = 0;
@@ -377,6 +380,12 @@ inline void setVertexBuffer(std::uint8_t, const TransientVertexBuffer *)
 inline void setVertexBuffer(std::uint8_t, DynamicVertexBufferHandle handle, std::uint32_t = 0, std::uint32_t = 0xffffffffu)
 {
     mock::current_vertex = handle.idx;
+}
+inline void setIndexBuffer(IndexBufferHandle, std::uint32_t, std::uint32_t count)
+{
+    ++mock::index_calls;
+    mock::current_indexed = true;
+    mock::last_index_count = count;
 }
 inline void setIndexBuffer(IndexBufferHandle)
 {

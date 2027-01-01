@@ -101,6 +101,18 @@ inline bgfx::ShaderHandle loadShader(const char *name)
     return shader;
 }
 
+// For MapBgfxFigurePosing. bgfx does not name the formats of vertex shaders for
+// OpenGL, where 3.3, ES 3.0 and WebGL 2 all have it.
+inline bool vertexShadersReadFloatTextures()
+{
+    const bgfx::Caps *const caps = bgfx::getCaps();
+    if (caps == nullptr)
+        return false;
+    const std::uint32_t format = caps->formats[bgfx::TextureFormat::RGBA32F];
+    const bool open_gl = caps->rendererType == bgfx::RendererType::OpenGL || caps->rendererType == bgfx::RendererType::OpenGLES;
+    return (format & BGFX_CAPS_FORMAT_TEXTURE_2D) != 0 && (open_gl || (format & BGFX_CAPS_FORMAT_TEXTURE_VERTEX) != 0);
+}
+
 // Program from loadShader(); invalid (with a warning) when either shader is
 // missing or rejected, or bgfx refuses to link the pair. The shaders are
 // owned by the program (destroyShaders = true).

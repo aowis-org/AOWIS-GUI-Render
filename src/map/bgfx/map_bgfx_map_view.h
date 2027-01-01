@@ -821,6 +821,10 @@ private:
         const std::vector<MapBgfxGlobeVehicleDrawPose> &poses, const MapBgfxGlobeGpu::Input &resources);
     MapBgfxGlobeVehicleLighting vehicle_lighting;
     bool vehicle_lighting_attempted = false;
+    MapBgfxFigurePosing figure_posing;
+    bool figure_posing_attempted = false;
+    // Null where the graphics card cannot do it.
+    const MapBgfxFigurePosing *figurePosing();
     // A figure being read and prepared in a thread of its own. The view only
     // looks at `figure` and `prepared` once that has `finished`.
     struct FigureLoad
@@ -848,7 +852,14 @@ private:
         MapGlobeCharacterCloth cloth;
         MapGlobeCharacterFace face;
         MapGlobeCharacterEyes eyes;
-        double cloth_seconds = 0.0; // since the cloth moved last
+        double cloth_seconds = 0.0; // since he was shown last
+        // Hair and loose clothes: how they are to be shown now. Far away they are
+        // simulated less often, and farther still the skeleton carries them.
+        enum class Loose { Moved, AsBefore, Carried };
+        Loose loose = Loose::Moved;
+        double loose_seconds = 0.0; // since they were simulated last
+        void advanceLoose(std::span<const QMatrix4x4> matrices, double heading_deg, const QVector3D &moving_mps, bool airborne,
+                          double crouch, double distance_m);
         double up_mps = 0.0;
         QVector3D carried_mps; // wind for hair and clothes of whoever is carried
         std::shared_ptr<const MapGlobeFigureSurface> surface;

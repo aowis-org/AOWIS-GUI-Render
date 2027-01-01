@@ -1051,6 +1051,36 @@ MapGlobeWalkingStep MapBgfxMapView::advanceWalkingPhysics(
     return camera_mode_changed || eyes_moved ? MapGlobeWalkingStep::Moved : step;
 }
 
+void MapBgfxMapView::PlayerFigure::advanceLoose(std::span<const QMatrix4x4> matrices, double heading_deg, const QVector3D &moving_mps,
+                                                bool airborne_now, double crouch, double distance_m)
+{
+    constexpr double CarriedM = 30.0, MarginM = 2.0;
+    constexpr double SeldomM = 8.0, SeldomS = 1.0 / 30.0;
+    constexpr double AllStrandsM = 5.0, FewestStrands = 0.2;
+    this->gpu.setFibreShare(float(std::clamp(AllStrandsM / std::max(distance_m, 0.1), FewestStrands, 1.0)));
+    this->loose_seconds += this->cloth_seconds;
+    this->cloth_seconds = 0.0;
+    if (distance_m > (this->loose == Loose::Carried ? CarriedM - MarginM : CarriedM + MarginM))
+    {
+        if (this->loose != Loose::Carried)
+            this->cloth.restart(); // where it is the next time
+        this->loose = Loose::Carried;
+        this->loose_seconds = 0.0;
+        return;
+    }
+    // A little early rather than a whole picture late.
+    if (distance_m > SeldomM && this->loose != Loose::Carried && this->loose_seconds > 0.0 && this->loose_seconds < 0.8 * SeldomS)
+    {
+        this->loose = Loose::AsBefore;
+        return;
+    }
+    this->cloth.leaveFibresToOthers(this->gpu.posedByCard());
+    this->cloth.advance(this->loose_seconds, matrices, heading_deg, double(moving_mps.x()), double(moving_mps.y()), double(moving_mps.z()),
+                        airborne_now, crouch);
+    this->loose = Loose::Moved;
+    this->loose_seconds = 0.0;
+}
+
 void MapBgfxMapView::PlayerFigure::clear()
 {
     this->gpu.clear();
@@ -1562,6 +1592,17 @@ void MapBgfxMapView::finishFigureLoad(PlayerFigure &figure)
     figure.ready = true;
 }
 
+const MapBgfxFigurePosing *MapBgfxMapView::figurePosing()
+{
+    if (!this->figure_posing_attempted)
+    {
+        this->figure_posing_attempted = true;
+        if (!MapBgfxBackend::vertexShadersReadFloatTextures() || !this->figure_posing.initialize(&MapBgfxBackend::loadProgram))
+            qInfo() << "People are moved without the graphics card";
+    }
+    return this->figure_posing.ready() ? &this->figure_posing : nullptr;
+}
+
 void MapBgfxMapView::advanceFigureLoads()
 {
     // More at once would be seen as a stutter.
@@ -1580,6 +1621,7 @@ void MapBgfxMapView::advanceFigureLoads()
         if (load.finished && !uploaded)
         {
             uploaded = true;
+            figure->gpu.poseWith(figurePosing());
             const MapBgfxGlobeVehicleGpu::Upload state = load.prepared
                 ? figure->gpu.uploadPart(*load.prepared, MostBytesPerFrame) : MapBgfxGlobeVehicleGpu::Upload::Failed;
             if (state == MapBgfxGlobeVehicleGpu::Upload::Done)
@@ -2219,11 +2261,12 @@ bool MapBgfxMapView::placeOwnEyes(MapGlobeWalking &walking, const std::optional<
 
 void MapBgfxMapView::showPlayerFigure(PlayerFigure &figure, const std::vector<QMatrix4x4> &matrices)
 {
-    std::vector<MapBgfxGlobeVehicleGpu::PosedVertex> cloth_vertices;
-    cloth_vertices.reserve(figure.cloth.vertices().size());
-    for (const MapGlobeCharacterCloth::Vertex &vertex : figure.cloth.vertices())
-        cloth_vertices.push_back({vertex.position, vertex.normal});
-    figure.gpu.pose(matrices, cloth_vertices);
+    if (figure.loose == PlayerFigure::Loose::Carried)
+        figure.gpu.pose(matrices);
+    else if (figure.loose == PlayerFigure::Loose::AsBefore && figure.gpu.posedByCard())
+        figure.gpu.poseAgain(matrices);
+    else
+        figure.gpu.pose(matrices, figure.cloth.vertices(), figure.cloth.fibreBends());
 }
 
 void MapBgfxMapView::appendSeatedFigures(const MapGlobeVehiclePlacement &vehicle, std::vector<MapBgfxGlobeVehicleDrawPose> &poses)
@@ -2305,8 +2348,8 @@ void MapBgfxMapView::appendSeatedFigure(PlayerFigure &figure, const MapGlobeSeat
         figure.face.advance(figure.cloth_seconds, matrices, camera, figure.exertion.level(), figure.exertion.breath());
     const double east = std::sin(heading) * moving.y() + std::cos(heading) * moving.x();
     const double north = std::cos(heading) * moving.y() - std::sin(heading) * moving.x();
-    figure.cloth.advance(figure.cloth_seconds, matrices, heading * 180.0 / std::numbers::pi, east, north, moving.z(), false);
-    figure.cloth_seconds = 0.0;
+    figure.advanceLoose(matrices, heading * 180.0 / std::numbers::pi, QVector3D(float(east), float(north), moving.z()), false, 0.0,
+                        camera ? double(camera->length()) : 0.0);
     showPlayerFigure(figure, matrices);
     figure.seated_bounds.minimum = {seat.hip.x() - 0.9, seat.hip.y() - 1.0, seat.hip.z() - 1.0};
     figure.seated_bounds.maximum = {seat.hip.x() + 0.9, seat.hip.y() + 1.2, seat.hip.z() + 1.3};
@@ -2427,12 +2470,10 @@ void MapBgfxMapView::appendFiguresOnFoot(std::vector<MapBgfxGlobeVehicleDrawPose
     const std::function<void(Step &)> hang = [this](Step &step)
     {
         PlayerFigure &figure = *step.figure;
-        figure.cloth.advance(figure.cloth_seconds, step.matrices, figure.animator.headingDeg(),
-                             figure.animator.eastMps() + double(figure.carried_mps.x()),
-                             figure.animator.northMps() + double(figure.carried_mps.y()),
-                             figure.up_mps + double(figure.carried_mps.z()), figure.airborne,
-                             std::max(figure.animator.crouchShare(), figure.animator.posture().low()));
-        figure.cloth_seconds = 0.0;
+        figure.advanceLoose(step.matrices, figure.animator.headingDeg(),
+                            figure.carried_mps + QVector3D(float(figure.animator.eastMps()), float(figure.animator.northMps()), float(figure.up_mps)),
+                            figure.airborne, std::max(figure.animator.crouchShare(), figure.animator.posture().low()),
+                            step.own_look ? 0.0 : double(step.camera.length()));
     };
 #ifndef Q_OS_WASM
     const std::function<void(const std::function<void(Step &)> &)> each = [this, &steps](const std::function<void(Step &)> &act)
@@ -2836,6 +2877,8 @@ void MapBgfxMapView::releaseGpuResources()
         one.second->clear();
     this->figure_templates.clear();
     this->player_figure.clear();
+    this->figure_posing.release();
+    this->figure_posing_attempted = false;
     this->hud.setFigureLoading(std::nullopt);
     this->globe_network.release();
     this->globe_network_ready = false;
