@@ -32,6 +32,7 @@
 #include <cfloat>
 #include <cmath>
 #include <map>
+#include <optional>
 #include <functional>
 #include <unordered_map>
 #include <utility>
@@ -59,6 +60,8 @@ public:
 };
 bool valid(Vector v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z) && std::abs(v.x) < 1e6 && std::abs(v.y) < 1e6 && std::abs(v.z) < 1e6; }
 }
+// Marks the bodies of addTerrainMesh().
+constexpr JPH::uint64 TerrainUserData = 1;
 struct World::Impl {
     JoltRuntime runtime;
     Layers layers;
@@ -78,6 +81,8 @@ struct World::Impl {
         bool motorcycle = false;
         bool buggy = false;
         BuggyDriver buggyDriver;
+        std::optional<JPH::RVec3> standsAt; // held there by the handbrake
+        bool handbrakeOn = false; // left by its driver, until somebody drives it again
         MotorbikeRider rider;
         double wheelbaseM = 1.6;
         double massCentreHeightM = 0.7; // above the ground, standing upright
@@ -270,11 +275,67 @@ struct World::Impl {
         controller.setAllowSleep(vehicle.driver.holding());
         if (!vehicle.driver.holding()) interface.ActivateBody(id);
     }
+    // The tyre models let a braked vehicle creep or slide off a slope. With
+    // the handbrake on, and hardly moving, the wheels that touch the
+    // ground hold it by friction alone.
+    void holdParkedVehicle(Body handle, VehicleRecord &vehicle, double seconds) {
+        JPH::BodyInterface &interface = this->system.GetBodyInterface();
+        const JPH::BodyID id = this->bodies.at(handle);
+        if (!vehicle.handbrakeOn) {
+            vehicle.standsAt.reset();
+            return;
+        }
+        if (!interface.IsActive(id)) return;
+        JPH::Vec3 normal = JPH::Vec3::sZero();
+        JPH::Vec3 ground = JPH::Vec3::sZero();
+        unsigned touching = 0;
+        for (std::size_t i = 0; i < vehicle.wheelCount(); ++i) {
+            const JPH::Wheel &wheel = *vehicle.constraint->GetWheel(static_cast<JPH::uint>(i));
+            if (!wheel.HasContact()) continue;
+            normal += wheel.GetContactNormal();
+            ground += wheel.GetContactPointVelocity();
+            ++touching;
+        }
+        if (touching < (vehicle.motorcycle ? 1u : 2u) || normal.LengthSq() < .01f) return;
+        normal = normal.Normalized();
+        JPH::Vec3 moving = interface.GetLinearVelocity(id) - ground / static_cast<float>(touching);
+        moving -= normal * moving.Dot(normal);
+        if (moving.Length() > ParkedHoldMps) {
+            vehicle.standsAt.reset();
+            return;
+        }
+        const JPH::Vec3 gravity = this->system.GetGravity();
+        const float pressing = -gravity.Dot(normal);
+        if (pressing <= 0) return;
+        const JPH::Vec3 downhill = gravity + normal * pressing;
+        JPH::Vec3 wanted = -downhill - moving * static_cast<float>(.5 / seconds);
+        // At rest it also keeps its place, unless it is pushed away.
+        const JPH::RVec3 position = interface.GetPosition(id);
+        JPH::Vec3 away = vehicle.standsAt ? JPH::Vec3(position - *vehicle.standsAt) : JPH::Vec3::sZero();
+        away -= normal * away.Dot(normal);
+        if (ground.LengthSq() > 1.0e-6f || away.Length() > .15f) vehicle.standsAt.reset();
+        else if (vehicle.standsAt) wanted -= away * 60.0f;
+        else if (moving.Length() < .15f) vehicle.standsAt = position;
+        const float strongest = ParkedGrip * pressing;
+        if (wanted.Length() > strongest) wanted *= strongest / wanted.Length();
+        double mass = 0;
+        {
+            const JPH::BodyLockRead lock(this->system.GetBodyLockInterface(), id);
+            if (!lock.Succeeded()) return;
+            mass = 1.0 / lock.GetBody().GetMotionProperties()->GetInverseMass();
+        }
+        interface.AddForce(id, wanted * static_cast<float>(mass), JPH::EActivation::DontActivate);
+    }
+    static constexpr float ParkedHoldMps = 5.0f;
+    static constexpr float ParkedGrip = 1.0f; // holds on 45 degrees
     void advanceVehicleDrivers(double seconds) {
-        for (std::pair<const Body, VehicleRecord> &entry : this->vehicles)
+        for (std::pair<const Body, VehicleRecord> &entry : this->vehicles) {
             advanceVehicleDriver(entry.first, entry.second, seconds);
+            holdParkedVehicle(entry.first, entry.second, seconds);
+        }
     }
     void parkVehicle(Body handle, VehicleRecord &vehicle) {
+        vehicle.handbrakeOn = true;
         if (vehicle.motorcycle)
         {
             const bool wasParked = vehicle.rider.parked();
@@ -804,6 +865,7 @@ bool World::setVehicleDriveInput(Body body, VehicleDriverInput input) {
     const std::unordered_map<Body, Impl::VehicleRecord>::iterator it = this->impl->vehicles.find(body);
     if (!validVehicleDriverInput(input) || it == this->impl->vehicles.end()) return false;
     it->second.requested = input;
+    if (!vehicleDriverIdle(input)) it->second.handbrakeOn = false;
     return true;
 }
 
@@ -817,6 +879,13 @@ bool World::vehicleDriveState(Body body, VehicleDriveState &result) const {
     result.drivelineMps = controller.drivelineSpeed();
     result.leftMps = controller.sideSpeed(0);
     result.rightMps = controller.sideSpeed(1);
+    return true;
+}
+
+bool World::parkVehicle(Body body) {
+    const std::unordered_map<Body, Impl::VehicleRecord>::iterator it = this->impl->vehicles.find(body);
+    if (it == this->impl->vehicles.end()) return false;
+    this->impl->parkVehicle(it->first, it->second);
     return true;
 }
 
@@ -851,6 +920,7 @@ World::Body World::addTerrainMesh(Vector origin, const std::vector<Vector> &vert
     JPH::BodyCreationSettings settings(shape.Get().GetPtr(), JPH::RVec3(origin.x, origin.y, origin.z),
                                        JPH::Quat::sIdentity(), JPH::EMotionType::Static, 0);
     settings.mFriction = VehicleGroundFriction;
+    settings.mUserData = TerrainUserData;
     JPH::BodyInterface &interface = this->impl->system.GetBodyInterface();
     const JPH::BodyID id = interface.CreateAndAddBody(settings, JPH::EActivation::DontActivate);
     if (id.IsInvalid()) return 0;
@@ -872,7 +942,7 @@ bool World::remove(Body body) {
     this->impl->vehicleContactsDirty = true;
     return true;
 }
-double World::cameraCastFraction(Vector start, Vector end, double radius, Body ignored) const {
+double World::cameraCastFraction(Vector start, Vector end, double radius, Body ignored, bool terrain) const {
     if (!valid(start) || !valid(end) || !std::isfinite(radius) || radius <= 0.0 || radius > 2.0)
         return 0.0;
     const JPH::Vec3 direction(static_cast<float>(end.x-start.x), static_cast<float>(end.y-start.y),
@@ -887,7 +957,14 @@ double World::cameraCastFraction(Vector start, Vector end, double radius, Body i
     settings.mBackFaceModeTriangles = JPH::EBackFaceMode::CollideWithBackFaces;
     JPH::ClosestHitCollisionCollector<JPH::CastShapeCollector> collector;
     const std::unordered_map<Body, JPH::BodyID>::iterator it = this->impl->bodies.find(ignored);
-    const JPH::IgnoreSingleBodyFilter filter(it == this->impl->bodies.end() ? JPH::BodyID() : it->second);
+    class Filter final : public JPH::IgnoreSingleBodyFilter {
+    public:
+        Filter(const JPH::BodyID &ignored, bool terrain) : JPH::IgnoreSingleBodyFilter(ignored), terrain(terrain) {}
+        bool ShouldCollideLocked(const JPH::Body &body) const override { return this->terrain || body.GetUserData() != TerrainUserData; }
+    private:
+        bool terrain;
+    };
+    const Filter filter(it == this->impl->bodies.end() ? JPH::BodyID() : it->second, terrain);
     this->impl->system.GetNarrowPhaseQuery().CastShape(cast, settings, origin, collector,
         this->impl->system.GetDefaultBroadPhaseLayerFilter(1),
         this->impl->system.GetDefaultLayerFilter(1), filter);

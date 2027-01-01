@@ -38,6 +38,9 @@ inline Vector fromModel(const BodyState &body,const MapGlobeVehicleBounds &bound
     return {origin.x+offset.x,origin.y+offset.y,origin.z+offset.z};
 }
 
+// On a slope, or with a wheel on a rock, the ground beside a vehicle is well
+// above or below the plane it stands on.
+inline constexpr double ApproachHeightM = .95;
 inline bool frontApproach(Vector feet,const MapGlobeVehicleBounds &bounds)
 {
     if (!finite(feet)) return false;
@@ -46,9 +49,9 @@ inline bool frontApproach(Vector feet,const MapGlobeVehicleBounds &bounds)
     // or on top of a tire is not in the sector.
     const double forward = feet.z-bounds.maximum.z;
     const double halfWidth = (bounds.maximum.x-bounds.minimum.x)*.5;
-    return forward >= -.025 && forward <= 2.05
-        && std::abs(feet.x-.05) <= std::min(halfWidth,.75+.35*std::max(0.0,forward))
-        && feet.y >= bounds.minimum.y-.45 && feet.y <= bounds.minimum.y+.45;
+    return forward >= -.15 && forward <= 2.60
+        && std::abs(feet.x-.05) <= std::min(halfWidth+.20,1.0+.40*std::max(0.0,forward))
+        && std::abs(feet.y-bounds.minimum.y) <= ApproachHeightM;
 }
 
 inline bool rearApproach(Vector feet,const MapGlobeVehicleBounds &bounds)
@@ -56,9 +59,9 @@ inline bool rearApproach(Vector feet,const MapGlobeVehicleBounds &bounds)
     if (!finite(feet)) return false;
     const double behind = bounds.minimum.z-feet.z;
     const double halfWidth = (bounds.maximum.x-bounds.minimum.x)*.5;
-    return behind >= -.025 && behind <= 2.05
-        && std::abs(feet.x) <= std::min(halfWidth,.75+.35*std::max(0.0,behind))
-        && feet.y >= bounds.minimum.y-.45 && feet.y <= bounds.minimum.y+.45;
+    return behind >= -.15 && behind <= 2.60
+        && std::abs(feet.x) <= std::min(halfWidth+.20,1.0+.40*std::max(0.0,behind))
+        && std::abs(feet.y-bounds.minimum.y) <= ApproachHeightM;
 }
 
 // Only a sector with an articulated entrance is eligible. No side or
@@ -71,17 +74,25 @@ inline std::optional<MapGlobeEntranceSide> boardingSide(Vector feet,
     return std::nullopt;
 }
 
-// The animated approach requires a stable vehicle; a tilted/rolling
-// vehicle is never a moving target.
+// On its wheels, on a slope of up to 45 degrees.
+inline bool standing(const BodyState &body)
+{
+    return finite(body.center) && finite(body.axisY) && body.axisY.y >= .70;
+}
+// The animated approach requires a vehicle that hardly moves.
 inline bool stable(const BodyState &body)
 {
-    return finite(body.center) && finite(body.axisY) && body.axisY.y >= .94
-        && length(body.linearVelocity) <= .25 && length(body.angularVelocity) <= .25;
+    return standing(body) && length(body.linearVelocity) <= .50 && length(body.angularVelocity) <= .50;
+}
+// Slow enough to get on or off a vehicle that is still rolling.
+inline bool slow(const BodyState &body)
+{
+    return length(body.linearVelocity) <= 3.5 && length(body.angularVelocity) <= 1.5;
 }
 inline bool stayedNear(const BodyState &first,const BodyState &body)
 {
-    return length(subtract(first.center,body.center)) <= .40
-        && dot(first.axisY,body.axisY) >= .985 && dot(first.axisZ,body.axisZ) >= .985;
+    return length(subtract(first.center,body.center)) <= .80
+        && dot(first.axisY,body.axisY) >= .96 && dot(first.axisZ,body.axisZ) >= .96;
 }
 
 struct Camera
@@ -341,12 +352,14 @@ inline double exitDoorDuration(bool rear)
     return rear ? MapGlobeRearEntranceSeconds : MapGlobeEntranceTimes.back();
 }
 
+// The eye is upright above the ground, not above the tilted floor: on a slope
+// it is up to 1.3 m off, seen from the vehicle.
 inline bool validExitLanding(Camera target,bool rear)
 {
     const double forward = rear ? -target.eye.z : target.eye.z;
     return finite(target.eye) && std::isfinite(target.yaw) && std::isfinite(target.pitch)
-        && forward >= (rear ? 2.70 : 2.45) && forward <= (rear ? 3.65 : 3.40)
-        && std::abs(target.eye.x-(rear ? 0.0 : EntranceX)) <= .50;
+        && forward >= 1.55 && forward <= 4.60
+        && std::abs(target.eye.x-(rear ? 0.0 : EntranceX)) <= 1.50;
 }
 
 // Try the front first. A failed candidate must leave walking and physics

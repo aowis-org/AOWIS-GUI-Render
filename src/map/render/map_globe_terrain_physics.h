@@ -88,6 +88,14 @@ public:
         if (!this->boarding) return std::nullopt;
         return this->boarding->sample();
     }
+    // Asked to leave while still rolling, the driver brakes first. True once,
+    // when the vehicle has come to rest: call toggleDriving() again.
+    bool readyToLeave()
+    {
+        const bool ready = this->ready_to_leave;
+        this->ready_to_leave = false;
+        return ready && this->occupied_vehicle_id != 0 && !this->boarding;
+    }
     bool takeBoardingInterrupted()
     {
         const bool interrupted = this->boarding_interrupted;
@@ -210,6 +218,9 @@ private:
     MapGlobeWalkingStep advanceBoarding(MapGlobeWalking &walking, double seconds);
     std::optional<BoardingSession> boarding;
     bool boarding_interrupted = false;
+    static constexpr double LeavingSeconds = 3.0;
+    double leaving_seconds = 0.0; // left to come to rest, 0: not leaving
+    bool ready_to_leave = false;
     struct Impl;
     std::unique_ptr<Impl> impl;
     bool initialization_failed = false;

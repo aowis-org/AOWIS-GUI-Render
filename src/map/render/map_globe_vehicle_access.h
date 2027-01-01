@@ -149,13 +149,16 @@ inline double mapGlobeChaseTerrainDistance(double distance, double clearance,
     return distance;
 }
 
+// A motorbike stands upright across a slope: the ground beside it is that much
+// higher or lower.
+inline constexpr double MapGlobeSideApproachHeightM = 1.20;
 // Side access for the expedition motorcycle. Coordinates are authored in
 // the GLB model's right/up/forward metres, not world compass direction.
 inline constexpr aowis::physics::Vector MapGlobeMotorbikeEye{0,1.64,-.145};
 inline bool mapGlobeMotorbikeApproach(aowis::physics::Vector feet)
 {
-    return MapGlobeBoarding::finite(feet) && std::abs(feet.x)>=.38 && std::abs(feet.x)<=1.65
-        && feet.z>=-.92 && feet.z<=.06 && std::abs(feet.y)<=.55;
+    return MapGlobeBoarding::finite(feet) && std::abs(feet.x)>=.30 && std::abs(feet.x)<=2.30
+        && feet.z>=-1.70 && feet.z<=1.00 && std::abs(feet.y)<=MapGlobeSideApproachHeightM;
 }
 
 // Side access between the front and rear wheels, beside the low sill.
@@ -164,8 +167,8 @@ inline constexpr aowis::physics::Vector MapGlobeBuggyEye{-.34,1.52,-.12};
 inline constexpr aowis::physics::Vector MapGlobeDesertBuggyEye{-.31,1.29,-.325};
 inline bool mapGlobeBuggyApproach(aowis::physics::Vector feet)
 {
-    return MapGlobeBoarding::finite(feet) && std::abs(feet.x)>=.81 && std::abs(feet.x)<=1.80
-        && feet.z>=-.65 && feet.z<=.40 && std::abs(feet.y)<=.55;
+    return MapGlobeBoarding::finite(feet) && std::abs(feet.x)>=.70 && std::abs(feet.x)<=2.40
+        && feet.z>=-1.70 && feet.z<=1.25 && std::abs(feet.y)<=MapGlobeSideApproachHeightM;
 }
 
 // Driver eye in the asset's metric coordinates; for the SHERP the left seat,

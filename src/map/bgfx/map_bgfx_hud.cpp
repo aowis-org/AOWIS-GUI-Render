@@ -749,9 +749,9 @@ QString MapBgfxHud::walkingHints() const
         }
     }
     if (this->driving_active && this->vehicle_interaction_failed)
-        return this->motorcycle_active ? tr("Dismount unavailable — stop and clear space on either side")
-            : this->buggy_active ? tr("Exit unavailable — stop and clear space on either side")
-            : tr("Exit unavailable — stop and clear space at the front or rear");
+        return this->motorcycle_active ? tr("Dismount unavailable — slow down and clear space on either side")
+            : this->buggy_active ? tr("Exit unavailable — slow down and clear space on either side")
+            : tr("Exit unavailable — slow down and clear space at the front or rear");
     if (this->placing && this->placing_failed)
         return tr("Could not be placed here");
     QStringList hints;
@@ -768,7 +768,7 @@ QString MapBgfxHud::walkingHints() const
         return hints.join(HintSeparator);
     }
     if (!this->driving_active && this->vehicle_interaction_failed)
-        return tr("Cannot board or exit — stop and approach a SHERP entrance or the side of a motorbike or buggy");
+        return tr("Cannot board or exit — approach a SHERP entrance or the side of a motorbike or buggy");
 
     QStringList move_keys;
     for (const QString &key : {keys.forward, keys.left, keys.backward, keys.right})

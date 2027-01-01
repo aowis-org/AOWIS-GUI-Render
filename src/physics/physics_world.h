@@ -125,7 +125,10 @@ public:
     bool setVehicleDriveInput(Body body, VehicleDriverInput input);
     // Skid-steer lever diagnostics are only applicable to SHERP.
     bool vehicleDriveState(Body body, VehicleDriveState &result) const;
-    // Full brakes on every vehicle at once (on an input/coverage/session interruption).
+    // Pulls the handbrake of a vehicle nobody sits in. It stays on, also
+    // while the vehicle is still rolling, until the next nonzero request.
+    bool parkVehicle(Body body);
+    // The same for every vehicle at once (on an input/coverage/session interruption).
     void parkVehicles();
     // Static triangle mesh, local metres relative to origin; winding faces the collidable side.
     Body addTerrainMesh(Vector origin, const std::vector<Vector> &vertices,
@@ -134,7 +137,8 @@ public:
     bool position(Body body, Vector &result) const;
     // Fraction of a swept sphere's path before the first solid obstacle.
     // One means clear; zero means blocked or invalid input.
-    double cameraCastFraction(Vector start, Vector end, double radius, Body ignored = 0) const;
+    // Without terrain only boxes and vehicles count.
+    double cameraCastFraction(Vector start, Vector end, double radius, Body ignored = 0, bool terrain = true) const;
     // Virtual walking characters, at most 16. They are solid to each other.
     // Feet are the bottom of the upright capsule (not its center or the camera);
     // height is total height. Returns 0 on invalid dimensions or position.

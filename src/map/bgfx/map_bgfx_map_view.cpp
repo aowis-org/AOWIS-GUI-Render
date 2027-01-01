@@ -1028,6 +1028,8 @@ MapGlobeWalkingStep MapBgfxMapView::advanceWalkingPhysics(
                 vehicle.entranceMotion(previousBoarding && previousBoarding->rear).setOpen(false,now);
         }
     }
+    if (this->terrain_physics.readyToLeave())
+        toggleVehicleDriving(walking);
     if (this->terrain_physics.takeBoardingInterrupted())
         this->hud.setVehicleInteractionFailed(true);
     if (boarding || boardingBefore != 0)
@@ -6222,7 +6224,7 @@ bool MapBgfxMapView::vehicleInteractionPossible()
         return this->vehicle_in_reach;
     for (const MapGlobeVehiclePlacement &vehicle : this->vehicles)
         if (vehicle.id == this->terrain_physics.occupiedVehicleId() && vehicle.physical_state
-            && mapGlobeVehicleAccessStopped(*vehicle.physical_state))
+            && MapGlobeBoarding::slow(*vehicle.physical_state))
             return true;
     // Neither brakes nor lets go of the keys, as a real attempt would.
     showInteractionFailed();

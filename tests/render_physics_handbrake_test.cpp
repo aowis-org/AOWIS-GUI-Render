@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <optional>
 
 using namespace aowis::physics;
 
@@ -73,7 +74,7 @@ struct Drive
     BodyState state;
     VehicleWheelStates wheels;
 
-    Drive(const VehicleCollisionShape &shape, double mass, double slope_degrees = 0.0)
+    Drive(const VehicleCollisionShape &shape, double mass, double slope_degrees = 0.0, std::optional<double> parked_yaw = {})
     {
         constexpr double size = 1500.0;
         const double rise = size * std::tan(slope_degrees / Degrees);
@@ -81,7 +82,16 @@ struct Drive
                                         {size, -rise, size}, {size, rise, -size}}, {0, 1, 2, 0, 2, 3});
         BodyState initial;
         initial.center = {0, 1.2, 0};
+        if (parked_yaw)
+        {
+            const double yaw = *parked_yaw / Degrees;
+            initial.center.y = 1.2 + 2.0 * std::tan(slope_degrees / Degrees);
+            initial.axisX = {std::cos(yaw), 0, -std::sin(yaw)};
+            initial.axisZ = {std::sin(yaw), 0, std::cos(yaw)};
+        }
         this->body = this->world.addDynamicVehicleBody(shape, initial, mass);
+        if (parked_yaw)
+            this->world.parkVehicle(this->body);
         run({}, 2.0);
     }
     void run(const VehicleDriverInput &input, double seconds)
@@ -137,6 +147,20 @@ void testHoldsOnSlope(const char *name, const VehicleCollisionShape &shape, doub
     check(moved < (shape.motorcycle ? .20 : .05), name, "handbrake holds on a 15 degree slope", moved);
 }
 
+// Dropped onto a slope with nobody in it, in any direction.
+void testStaysWhereItIsPut(const char *name, const VehicleCollisionShape &shape, double mass)
+{
+    for (const double slope : {10.0, 20.0, 30.0})
+        for (const double yaw : {0.0, 45.0, 90.0, 180.0})
+        {
+            Drive drive(shape, mass, slope, yaw);
+            const Vector before = drive.state.center;
+            drive.run({}, 10.0);
+            const double moved = std::hypot(drive.state.center.x - before.x, drive.state.center.z - before.z);
+            check(moved < (shape.motorcycle ? .40 : .05), name, "stays on a slope", moved);
+        }
+}
+
 void testParkedWhileRolling(const char *name, const VehicleCollisionShape &shape, double mass, double speed)
 {
     Drive drive(shape, mass);
@@ -178,6 +202,10 @@ int main()
     testHoldsOnSlope("desert buggy", desertBuggyShape(), 900);
     testHoldsOnSlope("motorbike", motorbikeShape(), 320);
     testHoldsOnSlope("SHERP", sherpShape(), 1500);
+    testStaysWhereItIsPut("buggy", buggyShape(), 900);
+    testStaysWhereItIsPut("desert buggy", desertBuggyShape(), 900);
+    testStaysWhereItIsPut("motorbike", motorbikeShape(), 320);
+    testStaysWhereItIsPut("SHERP", sherpShape(), 1500);
     testParkedWhileRolling("buggy", buggyShape(), 900, 16.0);
     testParkedWhileRolling("desert buggy", desertBuggyShape(), 900, 16.0);
     testParkedWhileRolling("motorbike", motorbikeShape(), 320, 14.0);

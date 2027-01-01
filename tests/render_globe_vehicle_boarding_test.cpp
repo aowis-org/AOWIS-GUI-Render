@@ -75,15 +75,19 @@ int main()
     CHECK(frontApproach(toModel(body,bounds,fromModel(body,bounds,front)),bounds));
     CHECK(stable(body));
     BodyState moved = body;
-    moved.center.x += .41;
+    moved.center.x += .81;
     CHECK(!stayedNear(body,moved));
     moved = body;
-    moved.linearVelocity.x = .3;
-    CHECK(!stable(moved));
+    moved.linearVelocity.x = .6;
+    CHECK(!stable(moved) && slow(moved));
+    moved.linearVelocity.x = 4.0;
+    CHECK(!slow(moved));
     moved = body;
     moved.axisY = {0,.8,.6};
-    CHECK(!stable(moved));
+    CHECK(stable(moved));
     CHECK(!stayedNear(body,moved));
+    moved.axisY = {0,.6,.8};
+    CHECK(!standing(moved) && !stable(moved));
 
     const Camera initial{{.30,1.7,3.40},-179,12};
     for (double initialDoor : {0.0,1.0,MapGlobeEntranceTimes.back()})
@@ -305,9 +309,9 @@ int main()
     const Camera rearLanding{{.02,1.72,-3.12},-45,2};
     CHECK(validExitLanding(rearLanding,true) && !validExitLanding(rearLanding,false));
     CHECK(validExitLanding(landing,false) && !validExitLanding(landing,true));
-    CHECK(!validExitLanding({{1,1.72,-3.12},-45,2},true));
-    CHECK(!validExitLanding({{0,1.72,-1.7},-45,2},true));
-    CHECK(!validExitLanding({{0,1.72,-4.0},-45,2},true));
+    CHECK(!validExitLanding({{1.8,1.72,-3.12},-45,2},true));
+    CHECK(!validExitLanding({{0,1.72,-1.4},-45,2},true));
+    CHECK(!validExitLanding({{0,1.72,-5.0},-45,2},true));
     for (double initialDoor : {0.0,1.0,MapGlobeRearEntranceSeconds})
     {
         ExitPath path(seated,rearLanding,initialDoor,true);

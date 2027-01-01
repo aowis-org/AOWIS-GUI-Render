@@ -213,7 +213,7 @@ pose and velocities are retained across rebases; wheel contacts and
 spring solver state are rebuilt in the new world. The desktop host calls
 `toggleVehicleDriving(walking)` for a click if `vehicleInteractionPossible()`, with the
 spawn menu closed. A picture replaces the crosshair there (`setHudInteractionImage()`). This
-boards the nearest stopped upright vehicle within 2 m of its approximate
+boards the nearest slow upright vehicle within 2.6 m of its approximate
 bounds. During driving the character capsule is removed and the ordinary
 walking navigation tick instead mixes the same configurable movement
 actions into skid-steer drive commands. The eye follows an elevated
@@ -227,9 +227,12 @@ coverage the solver supplements its casts with retained surface-height
 samples; unknown height does not imply flat terrain. Automatic emergency
 transitions interpolate only when the intermediate pose and movement path
 pass clearance checks; otherwise they cut to the accepted destination.
-A click dismounts only once stopped and from a clear, articulated front
-or rear entrance. Clearance checks validate the terrain, walking capsule
-and animated access path before reserving an exit.
+Everything works on slopes of up to 45 degrees and below 3.5 m/s: motorbike and
+buggies are left at once, a SHERP brakes to rest first and then opens
+(`readyToLeave()`). Clearance checks look for other bodies around the walking
+capsule and along the animated access path before reserving an exit; the ground
+itself is no obstacle as long as it is at most 0.95 m above or below the vehicle's
+own ground at the landing.
 Escape still returns directly to orbit. No driver state is persisted. Coverage interruption, focus loss and opening the
 spawn HUD park all vehicles; recreated bodies also start parked. A
 rejected input is not queued for a later body.
@@ -462,8 +465,8 @@ eye anchor. The rear rig has its own timing at the existing 2x boarding
 rate; front previews and closing animations do not drive the rear hinges.
 Assets without a complete split rear rig cannot be boarded from the rear.
 
-A click while seated first attempts the front exit on a stopped SHERP.
-If its staging terrain, walking capsule, lower ladder corridor, nearby
+A click while seated first attempts the front exit of a SHERP.
+If its staging ground, walking capsule, lower ladder corridor, nearby
 vehicle clearance, or full camera path fails the preflight, the same
 click tries the rear entrance instead. Both routes require their
 complete articulated rigs. If neither validates, the player remains
@@ -811,6 +814,12 @@ on foot. The throttle closes while it is pulled. Buggy and motorcycle brake
 their rear wheels only, so the buggy can swing its tail around; the SHERP has
 no separate handbrake and applies the brakes of both sides.
 `aowis-render-physics-handbrake` checks all vehicles.
+
+A vehicle nobody sits in has its handbrake on, from the moment it is placed
+(`World::parkVehicle()`). Its wheels then hold it by static friction, which the
+tyre models lack, on slopes of up to about 40 degrees until somebody drives it.
+`aowis-render-globe-vehicle-slope` places, enters and leaves all vehicles on
+hillsides.
 
 The HUD hides the centre crosshair in the chase camera
 (`MapBgfxHud::setChaseCamera()`), because there it only covers the vehicle.

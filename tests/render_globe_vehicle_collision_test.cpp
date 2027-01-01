@@ -264,8 +264,8 @@ int main()
     CHECK(mapGlobeMotorbikeApproach({.85,.05,-.4}));
     CHECK(mapGlobeMotorbikeApproach({-.85,.05,-.4}));
     CHECK(!mapGlobeMotorbikeApproach({0,.05,1.3}));
-    CHECK(!mapGlobeMotorbikeApproach({0,1.1,-.4}));
-    CHECK(!mapGlobeMotorbikeApproach({2,.05,-.4}));
+    CHECK(!mapGlobeMotorbikeApproach({1,1.3,-.4}));
+    CHECK(!mapGlobeMotorbikeApproach({2.6,.05,-.4}));
     const MapGlobeVehicleBounds buggyBounds{{-1.149,-.003,-1.971},{1.149,2.141,2.030}};
     const auto buggyBox = mapGlobeVehicleCollisionBox(*frame,origin,0,0,0,buggyBounds);
     CHECK(buggyBox);
@@ -282,7 +282,7 @@ int main()
     CHECK(mapGlobeBuggyApproach({1.15,.05,.10}));
     CHECK(!mapGlobeBuggyApproach({1.15,.05,1.30}));
     CHECK(!mapGlobeBuggyApproach({.55,.05,0}));
-    CHECK(!mapGlobeBuggyApproach({2.0,.05,0}));
+    CHECK(!mapGlobeBuggyApproach({2.6,.05,0}));
     const auto buggyTravel = aowis::physics::vehicleWheelSuspension(.438,true);
     const auto normalTravel = aowis::physics::vehicleWheelSuspension(.438);
     CHECK(buggyTravel.maxLength-buggyTravel.minLength > 2*(normalTravel.maxLength-normalTravel.minLength));
