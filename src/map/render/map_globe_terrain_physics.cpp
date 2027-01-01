@@ -35,6 +35,8 @@ constexpr double VehicleSimulationRadiusM = MapGlobeWalkCoverage::RadiusM - 50.0
 constexpr double VehicleClearanceM = 0.15;
 // What the camera looks at while somebody falls and lies.
 constexpr double FallPivotAboveHipsM = 0.35;
+// From the key to the ground left behind when jumping on the spot.
+constexpr double JumpPreparationS = 0.12;
 constexpr double VehicleMassKg = 1500.0; // Provisional suspended-body mass, not a vehicle specification.
 
 bool liftNewVehicleAboveTerrain(const MapGlobeSurfacePreparation &surface,
@@ -1527,6 +1529,7 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advancePlayerFall(const MapGlobeSurf
     using Step = MapGlobeWalkingStep;
     Fall &fall = this->falls.at(Player);
     walking.takeJumpRequest();
+    this->player_jump_in_s = 0.0;
     parkVehicles();
     if (!this->impl->world.advance(seconds))
         return Step::Waiting;
@@ -1859,7 +1862,14 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advancePlayer(
                                             walking.takenStance());
     bool crouching = walking.advanceCrouch(fitting.crouched, seconds);
     crouching = walking.advancePosture(fitting.stance, seconds) || crouching;
-    if (walking.takeJumpRequest() && !fitting.crouched && fitting.stance == MapGlobeStance::Upright)
+    const bool upright = !fitting.crouched && fitting.stance == MapGlobeStance::Upright;
+    const bool asked = walking.takeJumpRequest();
+    const bool preparing = this->player_jump_in_s > 0.0;
+    if (preparing)
+        this->player_jump_in_s = upright && !motion ? std::max(0.0, this->player_jump_in_s - seconds) : 0.0;
+    else if (asked && upright && !motion && !this->player_airborne)
+        this->player_jump_in_s = JumpPreparationS;
+    if (upright && (preparing || asked) && this->player_jump_in_s <= 0.0)
         this->impl->world.requestCharacterJump(this->impl->character);
     if (!this->impl->world.setCharacterVelocity(this->impl->character, velocity) ||
         !this->impl->world.advance(seconds))
@@ -1880,7 +1890,7 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advancePlayer(
     this->player_airborne = state.ground == aowis::physics::CharacterGroundState::InAir;
     const Vector normal = this->impl->frame.toEcefDirection(state.groundNormal);
     this->player_ground_normal = QVector3D(float(normal.x), float(normal.y), float(normal.z));
-    bool moved = walking.setFeetPosition({ecef.x, ecef.y, ecef.z}) || crouching;
+    bool moved = walking.setFeetPosition({ecef.x, ecef.y, ecef.z}) || crouching || this->player_jump_in_s > 0.0;
     moved = followPlayer(walking, state.shownFeet, seconds) || moved;
     knockOver(walking);
     if (walking.falling())
@@ -2326,6 +2336,7 @@ bool MapGlobeTerrainPhysics::toggleDriving(const MapGlobeSurfacePreparation &sur
             if (!path || !this->impl->world.setCharacterVelocity(this->impl->character,{}))
                 return false;
             walking.takeJumpRequest();
+            this->player_jump_in_s = 0.0;
             walking.beginBoardingCamera();
             this->boarding = BoardingSession{selected,bounds,*path,initialBody,0.0};
             return true;
@@ -2593,8 +2604,18 @@ std::size_t MapGlobeTerrainPhysics::vehicleColliderCount() const
     return 0;
 }
 
+double MapGlobeTerrainPhysics::playerJumpPreparation() const
+{
+#ifdef AOWIS_RENDER_HAS_PHYSICS
+    return this->player_jump_in_s > 0.0 ? 1.0 - this->player_jump_in_s / JumpPreparationS : 0.0;
+#else
+    return 0.0;
+#endif
+}
+
 void MapGlobeTerrainPhysics::reset()
 {
+    this->player_jump_in_s = 0.0;
     // World owns and destroys all remaining bodies, including cached terrain.
     this->impl.reset();
     this->falls.clear();

@@ -11,7 +11,9 @@
 
 // Turns the player's movement over the ground into a pose of the walking
 // figure: which way it faces and how its clips "idle", "walk", "run" and "air"
-// are blended. "crawl" (hands and knees) and "prone" (flat on the ground) are
+// are blended. "jump" (on the spot), "leap" (out of a run, off the left foot)
+// and "leap_mirrored" are optional; without "jump" the figure jumps as it falls,
+// in "air". "crawl" (hands and knees) and "prone" (flat on the ground) are
 // optional; without them the figure crouches. Independent of physics, input and the GPU.
 class MapGlobeCharacterAnimator
 {
@@ -23,14 +25,17 @@ public:
     static constexpr double CrawlStrideM = 0.61;
     static constexpr double ProneStrideM = 1.22;
 
-    // Strides of the figure's own clips where it names them. Survives reset().
+    // Strides of the figure's own clips where it names them, and whether it has
+    // clips for jumping. Survives reset().
     void useStridesOf(const MapGlobeVehicleAsset &asset);
     // Standing still, looking this way.
     void reset(double heading_deg);
     // Not in step with others who started at the same time.
     void startLater(double seconds) { this->clock_s = seconds; this->step_phase = seconds - std::floor(seconds); }
-    // Horizontal distance actually covered since the last call.
-    void advance(double seconds, double east_m, double north_m, bool airborne);
+    // Horizontal distance actually covered since the last call, and how fast he rises.
+    void advance(double seconds, double east_m, double north_m, bool airborne, double up_mps = 0.0);
+    // Bends the knees for a jump on the spot: 0 not at all, 1 about to take off.
+    void prepareJump(double share) { this->jump_preparation = std::clamp(share, 0.0, 1.0); }
 
     double headingDeg() const { return this->heading_deg; }
     double speedMps() const;
@@ -54,15 +59,38 @@ public:
     static constexpr double LookTwistDeg = 55.0; // most between body and view
     // Position in the step, 0 to 1; the right heel lands at 0.
     double phase() const { return this->step_phase; }
-    // Share of the running clip in the gait, and of the jump in the whole.
+    // Share of the running clip in the gait, of falling and of the jump in the whole.
     double runShare() const;
     double airShare() const { return this->air_share; }
+    double jumpShare() const { return this->jump.share; }
+    // -1 to 0 before he takes off, 0 to 1 in the air, 1 to 2 landing.
+    double jumpProgress() const { return this->jump.progress; }
 
     // One matrix per slot of the skin, from the rest position to the current
     // one in the model's (GLB) axes. Empty if a clip or the skeleton is missing.
     std::vector<QMatrix4x4> skinMatrices(const MapGlobeVehicleAsset &asset) const;
 
 private:
+    struct Jump
+    {
+        enum class Stage { None, Preparing, Flying, Landing, Ending };
+        Stage stage = Stage::None;
+        double progress = 0.0;
+        double behind = 0.0; // of the progress against where it should be, soon made up for
+        double landed = 0.0;
+        double seconds = 0.0; // since it began
+        double waiting = 0.0; // ready, until the feet leave the ground
+        double leap = 0.0; // share of the jump out of a run
+        bool mirrored = false;
+        double share = 0.0;
+    };
+    void advanceJump(double seconds, bool airborne, double up_mps);
+    void beginJump(Jump::Stage stage, double progress);
+    bool jumps = false;
+    Jump jump;
+    Jump jump_before; // seen until the next one has begun
+    double jump_preparation = 0.0;
+    double rise_mps = 0.0;
     double walk_stride_m = WalkStrideM;
     double run_stride_m = RunStrideM;
     double crawl_stride_m = CrawlStrideM;

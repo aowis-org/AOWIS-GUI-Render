@@ -319,7 +319,8 @@ bool mapGlobeLoadVehicleAsset(const QByteArray &bytes, MapGlobeVehicleAsset &ass
         const QJsonArray samplers=animation.value("samplers").toArray();
         MapGlobeVehicleClip clip;
         clip.name = animation.value("name").toString();
-        clip.stride = std::clamp(float(animation.value("extras").toObject().value("strideM").toDouble()),0.0f,20.0f);
+        const QJsonObject described = animation.value("extras").toObject();
+        clip.stride = std::clamp(float(described.value("strideM").toDouble()),0.0f,20.0f);
         float first = std::numeric_limits<float>::max(), last = 0;
         for (const QJsonValue &entry : animation.value("channels").toArray()) {
             const QJsonObject channel=entry.toObject(), target=channel.value("target").toObject();
@@ -357,6 +358,11 @@ bool mapGlobeLoadVehicleAsset(const QByteArray &bytes, MapGlobeVehicleAsset &ass
         for (MapGlobeVehicleClipChannel &channel : clip.channels)
             for (float &seconds : channel.times) seconds -= first;
         clip.duration = last-first;
+        const float takeoff = float(described.value("takeoffS").toDouble()), landing = float(described.value("landingS").toDouble());
+        if (takeoff > 0.0f && landing > takeoff && landing < clip.duration) {
+            clip.takeoff = takeoff;
+            clip.landing = landing;
+        }
         result.clips.push_back(std::move(clip));
     }
     asset=std::move(result); error.clear(); return true;

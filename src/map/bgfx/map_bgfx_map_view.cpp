@@ -1075,8 +1075,8 @@ void MapBgfxMapView::movePlayerFigure(PlayerFigure &figure, const GeoWgs84Ellips
     const GeoWgs84Ellipsoid::LocalFrame frame = GeoWgs84Ellipsoid::localFrameAtGeodetic(longitude, latitude, 0.0);
     const QVector3D moved(float(feet.x - figure.feet->x), float(feet.y - figure.feet->y),
                           float(feet.z - figure.feet->z));
-    figure.animator.advance(seconds, QVector3D::dotProduct(moved, frame.east),
-                            QVector3D::dotProduct(moved, frame.north), airborne);
+    figure.animator.advance(seconds, QVector3D::dotProduct(moved, frame.east), QVector3D::dotProduct(moved, frame.north),
+                            airborne, double(QVector3D::dotProduct(moved, frame.up)) / seconds);
     figure.airborne = airborne;
     if (figure.ground_normal.isNull())
         figure.ground_normal = frame.up;
@@ -1108,6 +1108,7 @@ void MapBgfxMapView::advancePlayerFigure(const MapGlobeWalking &walking, double 
     figure.animator.setLook(own ? std::optional<double>(walking.headingDeg()) : std::nullopt);
     figure.animator.setCrouch(walking.crouchShare());
     figure.animator.setPosture(walking.posture());
+    figure.animator.prepareJump(this->terrain_physics.playerJumpPreparation());
     if (!figure.visible)
     {
         figure.feet.reset();
@@ -1995,38 +1996,6 @@ void MapBgfxMapView::advancePlacing(const MapGlobeWalking &walking, double secon
         this->hud.setPlacing(false);
     }
     requestRedraw();
-}
-
-void MapBgfxMapView::appendPlacingRing(const GlobeProjector &projector)
-{
-    constexpr double RadiusM = 0.42;
-    constexpr int Parts = 36;
-    constexpr double WidthPx = 2.5;
-    double longitude = 0.0, latitude = 0.0;
-    if (!this->placing || !GeoWgs84Ellipsoid::ecefToGeodetic(this->placing->feet, &longitude, &latitude))
-        return;
-    const double north_deg = qRadiansToDegrees(RadiusM / GeoWgs84Ellipsoid::EquatorialRadiusM);
-    const double east_deg = north_deg / std::max(0.01, std::cos(qDegreesToRadians(latitude)));
-    const quint32 color = this->placing->room ? 0xe6ffffffu : 0xffe53935u;
-    std::array<std::optional<QPointF>, Parts + 1> points;
-    for (int i = 0; i <= Parts; ++i)
-    {
-        const double angle = 2.0 * std::numbers::pi * (i % Parts) / Parts;
-        QPointF point;
-        if (projector(longitude + east_deg * std::sin(angle), latitude + north_deg * std::cos(angle), &point, nullptr))
-            points[std::size_t(i)] = point;
-    }
-    for (int i = 0; i < Parts; ++i)
-    {
-        const std::optional<QPointF> &from = points[std::size_t(i)], &to = points[std::size_t(i) + 1];
-        if (!from || !to)
-            continue;
-        const double angle = 2.0 * std::numbers::pi * (i + 0.5) / Parts;
-        // Each part lies on the slope where it is.
-        this->overlay_canvas.beginGroundMark(longitude + east_deg * std::sin(angle), latitude + north_deg * std::cos(angle));
-        this->overlay_canvas.line(from->x(), from->y(), to->x(), to->y(), WidthPx, color);
-    }
-    this->overlay_canvas.endGroundMark();
 }
 
 bool MapBgfxMapView::finishPlacingPerson(bool confirmed)
@@ -4153,7 +4122,7 @@ void MapBgfxMapView::drawGlobeTerrainLines(const QSizeF &logical, const MapBgfxT
 
 void MapBgfxMapView::renderGlobeOverlay(const QSizeF &logical)
 {
-    if ((!this->globe_overlay_builder && !this->placing) || !this->overlay_gpu.ready())
+    if (!this->globe_overlay_builder || !this->overlay_gpu.ready())
         return;
     const qreal ratio = viewDevicePixelRatio();
     const QScreen *overlay_screen = viewScreen();
@@ -4324,11 +4293,9 @@ void MapBgfxMapView::renderGlobeOverlay(const QSizeF &logical)
     const std::uint64_t unavailable_reuses_before = this->globe_overlay_height_cache.unavailableReuses();
     const std::uint64_t evictions_before = this->globe_overlay_height_cache.evictionCount();
     MapBgfxOverlayGlyphs glyphs = beginOverlayGlyphs();
-    if (this->globe_overlay_builder)
-        this->globe_overlay_builder(&this->overlay_canvas, &this->overlay_text_cache, &glyphs,
-                                    projector, elevated_projector, logical, frustum);
+    this->globe_overlay_builder(&this->overlay_canvas, &this->overlay_text_cache, &glyphs,
+                                projector, elevated_projector, logical, frustum);
     this->overlay_canvas.endGroundMark();
-    appendPlacingRing(projector);
     this->globe_height_above_ground_projector = {};
     MapRenderDiagnostics::add(MapRenderDiagnostics::Counter::GlobeTerrainHeightCacheHit,
                               quint64(this->globe_overlay_height_cache.hits() - cache_hits_before));
@@ -5334,7 +5301,7 @@ void MapBgfxMapView::renderFrameAt(double elapsed_seconds)
     // hidden, while green/brown selection rectangles must remain visible.
     const MapBgfxLayerVisibility layers = mapBgfxLayerVisibility(
         this->distribution_network_visible, bool(this->overlay_builder),
-        bool(this->globe_overlay_builder) || this->placing.has_value());
+        bool(this->globe_overlay_builder));
     if (this->camera_state.mode == MapViewMode::TwoD) {
         // Imagery first (opaque), network on top; the view is Sequential.
         renderImagery(logical, camera_moved);

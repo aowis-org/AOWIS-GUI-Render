@@ -109,6 +109,8 @@ struct MapGlobeVehicleClip {
     QString name;
     float duration = 0;
     float stride = 0; // ground covered by one loop of a gait [m], 0 if unknown
+    float takeoff = 0; // when a jump leaves the ground and touches it again [s], 0 if unknown
+    float landing = 0;
     std::vector<MapGlobeVehicleClipChannel> channels;
 };
 struct MapGlobeVehicleAsset {

@@ -38,7 +38,7 @@ QQuaternion mix(const QQuaternion &a, const QQuaternion &b, float share)
     return (a * (1.0f - share) + b * (share * sign)).normalized();
 }
 
-Pose sampleClip(const MapGlobeVehicleAsset &asset, const MapGlobeVehicleClip &clip, double phase)
+Pose sampleClipAt(const MapGlobeVehicleAsset &asset, const MapGlobeVehicleClip &clip, float time)
 {
     Pose pose(std::size_t(asset.nodes.size()));
     for (std::size_t i = 0; i < pose.size(); ++i)
@@ -46,7 +46,6 @@ Pose sampleClip(const MapGlobeVehicleAsset &asset, const MapGlobeVehicleClip &cl
         const MapGlobeVehicleNode &node = asset.nodes.at(qsizetype(i));
         pose[i] = {node.translation, node.rotation, node.scale};
     }
-    const float time = float(phase - std::floor(phase)) * clip.duration;
     for (const MapGlobeVehicleClipChannel &channel : clip.channels)
     {
         const std::size_t after = std::size_t(std::upper_bound(channel.times.begin(), channel.times.end(), time)
@@ -68,6 +67,27 @@ Pose sampleClip(const MapGlobeVehicleAsset &asset, const MapGlobeVehicleClip &cl
     return pose;
 }
 
+Pose sampleClip(const MapGlobeVehicleAsset &asset, const MapGlobeVehicleClip &clip, double phase)
+{
+    return sampleClipAt(asset, clip, float(phase - std::floor(phase)) * clip.duration);
+}
+
+// Progress as in MapGlobeCharacterAnimator::jumpProgress().
+Pose sampleJump(const MapGlobeVehicleAsset &asset, const MapGlobeVehicleClip &clip, double progress)
+{
+    const double within = std::clamp(progress, -1.0, 2.0);
+    const double time = within < 0.0 ? (1.0 + within) * double(clip.takeoff)
+        : within < 1.0 ? std::lerp(double(clip.takeoff), double(clip.landing), within)
+                       : std::lerp(double(clip.landing), double(clip.duration), within - 1.0);
+    return sampleClipAt(asset, clip, float(time));
+}
+
+double smooth(double from, double to, double value)
+{
+    const double share = std::clamp((value - from) / (to - from), 0.0, 1.0);
+    return share * share * (3.0 - 2.0 * share);
+}
+
 void blend(Pose &pose, const Pose &other, double share)
 {
     const float s = float(std::clamp(share, 0.0, 1.0));
@@ -78,6 +98,13 @@ void blend(Pose &pose, const Pose &other, double share)
         pose[i].scale += (other[i].scale - pose[i].scale) * s;
     }
 }
+
+// Upwards at the start of a jump, as in physics.
+constexpr double TakeoffMps = 4.5;
+constexpr double GravityMps2 = 9.81;
+// Until he stands again after landing, and until he runs on [s].
+constexpr double RecoverS = 0.60;
+constexpr double RunOnS = 0.25;
 
 // Steps are shorter by this share while crouching.
 constexpr double CrouchedStep = 0.35;
@@ -251,12 +278,16 @@ void MapGlobeCharacterAnimator::useStridesOf(const MapGlobeVehicleAsset &asset)
     const MapGlobeVehicleClip *const prone = findClip(asset, QStringLiteral("prone"));
     this->crawl_stride_m = crawl && crawl->stride > 0.1f ? double(crawl->stride) : CrawlStrideM;
     this->prone_stride_m = prone && prone->stride > 0.1f ? double(prone->stride) : ProneStrideM;
+    const MapGlobeVehicleClip *const jump_clip = findClip(asset, QStringLiteral("jump"));
+    this->jumps = jump_clip && jump_clip->takeoff > 0.0f;
 }
 
 void MapGlobeCharacterAnimator::reset(double heading)
 {
     const std::array<double, 4> strides{this->walk_stride_m, this->run_stride_m, this->crawl_stride_m, this->prone_stride_m};
+    const bool can_jump = this->jumps;
     *this = {};
+    this->jumps = can_jump;
     this->walk_stride_m = strides[0];
     this->run_stride_m = strides[1];
     this->crawl_stride_m = strides[2];
@@ -280,7 +311,94 @@ double MapGlobeCharacterAnimator::runShare() const
     return std::clamp((speedMps() - WalkSpeedMps) / (RunSpeedMps - WalkSpeedMps), 0.0, 1.0);
 }
 
-void MapGlobeCharacterAnimator::advance(double seconds, double east_m, double north_m, bool airborne)
+void MapGlobeCharacterAnimator::beginJump(Jump::Stage stage, double progress)
+{
+    if (this->jump.share > this->jump_before.share)
+        this->jump_before = this->jump;
+    this->jump = {};
+    this->jump.stage = stage;
+    this->jump.progress = progress;
+}
+
+void MapGlobeCharacterAnimator::advanceJump(double seconds, bool airborne, double up_mps)
+{
+    using Stage = Jump::Stage;
+    constexpr double SettleS = 0.03;
+    const double rose = this->rise_mps;
+    this->rise_mps += (std::clamp(up_mps, -60.0, 12.0) - this->rise_mps) * (1.0 - std::exp(-seconds / SettleS));
+    Jump &now = this->jump;
+    const double speed = speedMps();
+    const bool grounded = now.stage != Stage::Flying;
+    if (grounded && airborne && up_mps > 3.2)
+    {
+        // Prepared or not, he pushes himself off in the first moment of the flight.
+        if (now.stage != Stage::Preparing)
+            beginJump(Stage::Flying, -0.35);
+        now.stage = Stage::Flying;
+        now.behind = now.progress;
+        now.leap = this->backwards ? 0.0 : smooth(0.8, 3.2, speed);
+        // The right foot is on the ground in the first half of the step.
+        now.mirrored = this->step_phase < 0.5;
+        this->rise_mps = TakeoffMps;
+    }
+    else if (grounded && !airborne && this->jump_preparation > 0.0)
+    {
+        if (now.stage != Stage::Preparing)
+            beginJump(Stage::Preparing, -1.0);
+    }
+    else if (now.stage == Stage::Preparing)
+    {
+        now.waiting += seconds;
+        if (now.waiting > 0.12)
+            now.stage = Stage::Ending;
+    }
+    else if (now.stage == Stage::Flying && !airborne)
+    {
+        now.stage = Stage::Landing;
+        now.behind = now.progress - 1.0;
+        now.landed = 0.0;
+        // Runs on with the foot he lands on.
+        if (now.leap > 0.3)
+            this->step_phase = now.mirrored ? 0.5 : 0.0;
+    }
+    else if (grounded && !airborne && this->air_seconds > 0.0 && rose < -3.0)
+        beginJump(Stage::Landing, 1.0);
+    now.behind *= std::exp(-seconds / 0.05);
+    now.seconds += seconds;
+    const double begun = std::max(now.share, smooth(0.0, 0.14, now.seconds));
+    if (now.stage == Stage::Preparing)
+    {
+        const double ready = now.waiting > 0.0 ? 1.0 : this->jump_preparation;
+        now.progress = std::lerp(-0.95, -0.25, ready);
+        now.share = smooth(0.0, 1.0, ready);
+    }
+    else if (now.stage == Stage::Flying)
+    {
+        const double rise = this->rise_mps - GravityMps2 * SettleS;
+        // Further down than where he took off he waits for the ground.
+        now.progress = std::clamp((TakeoffMps - rise) / (2.0 * TakeoffMps), 0.0, 0.95) + now.behind;
+        now.share = begun;
+    }
+    else if (now.stage == Stage::Landing)
+    {
+        const double moving = std::clamp(speed / 1.5, 0.0, 1.0);
+        now.landed += seconds * std::lerp(1.0 + 1.5 * moving, 1.0, now.leap) / std::lerp(RecoverS, RunOnS, now.leap);
+        now.progress = 1.0 + now.landed + now.behind;
+        now.share = std::min(begun, 1.0 - smooth(std::lerp(0.35, 0.0, std::max(now.leap, moving)), 1.0, now.landed));
+        if (now.landed >= 1.0)
+            now.stage = Stage::Ending;
+    }
+    else
+        now.share *= std::exp(-seconds / 0.08);
+    if (now.stage == Stage::Ending && now.share < 0.002)
+        now = {};
+    if (now.share > 0.99)
+        this->jump_before = {};
+    else
+        this->jump_before.share *= std::exp(-seconds / 0.2);
+}
+
+void MapGlobeCharacterAnimator::advance(double seconds, double east_m, double north_m, bool airborne, double up_mps)
 {
     if (!std::isfinite(seconds) || seconds <= 0.0 || !std::isfinite(east_m) || !std::isfinite(north_m))
         return;
@@ -328,13 +446,18 @@ void MapGlobeCharacterAnimator::advance(double seconds, double east_m, double no
     const double stride = std::lerp(
         std::lerp(this->walk_stride_m, this->run_stride_m, runShare()) * (1.0 - CrouchedStep * this->crouch_share),
         std::lerp(this->crawl_stride_m, this->prone_stride_m, this->current_posture.flatness()), this->current_posture.low());
+    if (this->jumps && std::isfinite(up_mps))
+        advanceJump(seconds, airborne, up_mps);
+    const bool flying = this->jump.stage == Jump::Stage::Flying;
     // Barely any steps in the air.
-    this->step_phase += (this->backwards && speed > 0.25 ? -1.0 : 1.0) * std::max(speed, steppingMps()) * seconds / stride * (1.0 - 0.8 * this->air_share);
+    this->step_phase += (this->backwards && speed > 0.25 ? -1.0 : 1.0) * std::max(speed, steppingMps()) * seconds / stride
+        * (1.0 - 0.8 * std::max(this->air_share, flying ? this->jump.share : 0.0));
     this->step_phase -= std::floor(this->step_phase);
     this->clock_s = std::fmod(this->clock_s + seconds, 3600.0);
     // Small bumps lift the feet for a moment without being a jump.
     this->air_seconds = airborne ? this->air_seconds + seconds : 0.0;
-    const double air = this->air_seconds > 0.08 ? 1.0 : 0.0;
+    // A jump only turns into a fall where it goes down a long way.
+    const double air = flying ? smooth(5.5, 8.5, -this->rise_mps) : this->air_seconds > 0.08 ? 1.0 : 0.0;
     this->air_share += (air - this->air_share) * (1.0 - std::exp(-seconds / 0.07));
 }
 
@@ -354,6 +477,17 @@ std::vector<QMatrix4x4> MapGlobeCharacterAnimator::skinMatrices(const MapGlobeVe
         if (runShare() > 0.001)
             blend(gait, sampleClip(asset, *run, this->step_phase), runShare());
         blend(pose, gait, moving);
+    }
+    const MapGlobeVehicleClip *const jumping = findClip(asset, QStringLiteral("jump"));
+    for (const Jump &one : {this->jump_before, this->jump})
+    {
+        if (one.share <= 0.001 || !jumping || !(jumping->takeoff > 0.0f))
+            continue;
+        Pose jumped = sampleJump(asset, *jumping, one.progress);
+        const MapGlobeVehicleClip *const leap = findClip(asset, one.mirrored ? QStringLiteral("leap_mirrored") : QStringLiteral("leap"));
+        if (one.leap > 0.001 && leap && leap->takeoff > 0.0f)
+            blend(jumped, sampleJump(asset, *leap, one.progress), one.leap);
+        blend(pose, jumped, one.share);
     }
     if (this->air_share > 0.001)
         blend(pose, sampleClip(asset, *air, this->clock_s / air->duration), this->air_share);
@@ -390,6 +524,8 @@ std::vector<QMatrix4x4> MapGlobeCharacterAnimator::skinMatrices(const MapGlobeVe
         if (!this->look_deg)
             lookAround(asset, world, this->clock_s, float(down * (1.0 - moving)));
     }
+    if (this->jump.share > 0.001 && this->jump.stage != Jump::Stage::Flying)
+        keepAboveGround(asset, world);
     std::vector<QMatrix4x4> result;
     result.reserve(asset.skin.nodes.size());
     for (std::size_t i = 0; i < asset.skin.nodes.size(); ++i)

@@ -133,6 +133,61 @@ int main()
     check(near(height(low, crawler), 9.0, 1e-4), "prone");
     // A figure without these clips crouches; here it has no legs to do so.
     check(low.skinMatrices(asset).size() == 1, "clips on the ground are optional");
+    // Jumping: the clips are followed from taking off to landing, whatever the flight is like.
+    MapGlobeVehicleAsset jumper = asset;
+    for (const std::pair<const char *, float> &entry : {std::pair<const char *, float>{"jump", 20.0f}, {"leap", 30.0f}, {"leap_mirrored", 40.0f}})
+    {
+        MapGlobeVehicleClip clip = asset.clips[1];
+        clip.name = QString::fromLatin1(entry.first);
+        clip.duration = 1.0f;
+        clip.takeoff = 0.3f;
+        clip.landing = 0.7f;
+        for (QVector4D &value : clip.channels[0].values)
+            value.setY(entry.second);
+        jumper.clips.push_back(clip);
+    }
+    const std::function<double(double, double, double)> fly = [&](double speed, double north_phase, double floor_m) {
+        MapGlobeCharacterAnimator one;
+        one.useStridesOf(jumper);
+        one.reset(0.0);
+        walk(one, 1.0, 0.0, speed);
+        for (int i = 0; i < 200 && speed > 0.0 && std::abs(std::remainder(one.phase() - north_phase, 1.0)) > 0.06; ++i)
+            walk(one, 1.0 / 60, 0.0, speed);
+        double highest = 0.0, up = 4.5, at = 0.0, last = -1.0, shown = 0.0;
+        bool onwards = true;
+        for (int i = 0; i < 180; ++i)
+        {
+            const bool airborne = at > floor_m || up > 0.0;
+            one.advance(1.0 / 60, 0.0, speed / 60, airborne, airborne ? up : 0.0);
+            at += up / 60;
+            up -= 9.81 / 60;
+            if (airborne)
+            {
+                onwards = onwards && one.jumpProgress() >= last - 1e-9;
+                last = one.jumpProgress();
+                if (one.jumpShare() > 0.99 && one.airShare() < 0.01)
+                    shown = height(one, jumper);
+            }
+            highest = std::max(highest, one.airShare());
+        }
+        check(onwards && last > 0.9 && last < 1.0, "the flight is followed to its end");
+        check((floor_m < -5.0) == (highest > 0.9), "a deep fall is no jump any more");
+        check(one.jumpShare() == 0.0 && near(height(one, jumper), height(one, asset), 1e-4), "landed and goes on");
+        return shown;
+    };
+    check(near(fly(0.0, 0.0, 0.0), 20.0, 0.1), "jumps on the spot");
+    check(near(fly(RunSpeedMps, 0.25, 0.0), 40.0, 0.1), "off the right foot");
+    check(near(fly(RunSpeedMps, 0.75, 0.0), 30.0, 0.1), "off the left foot");
+    fly(RunSpeedMps, 0.25, -20.0);
+    MapGlobeCharacterAnimator ready;
+    ready.useStridesOf(jumper);
+    ready.reset(0.0);
+    ready.prepareJump(0.5);
+    ready.advance(1.0 / 60, 0.0, 0.0, false);
+    check(ready.jumpShare() > 0.3 && ready.jumpProgress() < 0.0, "bends his knees first");
+    ready.prepareJump(0.0);
+    walk(ready, 1.5, 0.0, 0.0);
+    check(ready.jumpShare() == 0.0, "and straightens up if nothing comes of it");
     // A figure with other clips brings its own strides.
     MapGlobeVehicleAsset taller = asset;
     taller.clips[1].stride = 2.4f;

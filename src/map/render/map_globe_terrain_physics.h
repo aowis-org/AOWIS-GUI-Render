@@ -179,6 +179,8 @@ public:
     const std::vector<Companion> &companions() const { return this->player_companions; }
     // The walking player jumps or falls, as of the last step.
     bool playerAirborne() const { return this->player_airborne; }
+    // Standing, he bends his knees for a moment before he jumps: 0 to 1, about to take off.
+    double playerJumpPreparation() const;
     // Of the ground below him, a unit vector in ECEF; null before the first step.
     QVector3D playerGroundNormal() const { return this->player_ground_normal; }
     void clearVehicleColliders();
@@ -279,6 +281,7 @@ private:
     // Keep the published player position across a physics-frame rebase.
     bool walking_started = false;
     bool player_airborne = false;
+    double player_jump_in_s = 0.0; // 0 if he is not about to jump
     QVector3D player_ground_normal;
     // Keep occupancy across a local physics-frame rebuild, not across
     // a walk-mode reset. IDs refer to the stable Render placements.

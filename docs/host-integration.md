@@ -300,8 +300,17 @@ of `walk` and `run` is the landing right heel. Their strides are
 `WalkStrideM` and `RunStrideM` in `map_globe_character.h`; that class blends
 the clips by the distance actually covered. The GUI's figure is derived from the
 Microsoft Rocketbox Avatar Library (MIT) and carries its licence text. A figure may
-name its own strides as `"extras": {"strideM": 1.79}` of the clip. Without the file the camera still
-follows, but shows nobody.
+name its own strides as `"extras": {"strideM": 1.79}` of the clip.
+
+Jumping takes three more clips, all optional: `jump` on the spot, `leap` out of a run, off the left foot
+and onto the right one, and `leap_mirrored`. Each runs once, from bending the knees to standing or running
+again, without the height of the flight, and names when the feet leave the ground and touch it:
+`"extras": {"takeoffS": 0.3, "landingS": 0.9}`. In the air the vertical speed tells how far it is, so the
+legs are ready when the ground comes; `jump` and `leap` are mixed by the pace. Standing, the player bends
+his knees for 0.12 s before the feet leave the ground (`playerJumpPreparation()`); moving, he jumps at once.
+A long fall goes over into `air`, which is also what a figure without `jump` shows all the time.
+
+Without the file the camera still follows, but shows nobody.
 
 `setPlayerFigureSource()` lets the host offer another GLB of this kind instead;
 the built-in one is used if that is unusable.
@@ -355,8 +364,8 @@ facing him, a click opens his menu (`openPersonMenu()`, `closePersonMenu()`, `Ac
   passenger seat (`mapGlobePassengerSeat()`); the others, and all of them with the motorbike, run along, stay
   behind and are back after getting off.
 - *Remove*.
-- *Place*: his hips go to the middle of the view, at most 15 m away, with his feet on the ground below and a ring
-  around them that is red where there is no room (`placingPerson()`). The nearest he comes is where the meshes of the
+- *Place*: his hips go to the middle of the view, at most 15 m away, with his feet on the ground below
+  (`placingPerson()`). The nearest he comes is where the meshes of the
   two figures would touch (`MapGlobeFigureSurface`), and his hair and clothes swing on the way; the host passes the mouse wheel to
   `turnPlacedPerson()` and a click or Esc to `finishPlacingPerson()`. Put down, he stands there; otherwise he is
   back where he was.

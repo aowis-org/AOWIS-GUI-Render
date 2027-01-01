@@ -768,8 +768,6 @@ private:
     void measurePlacing(const MapGlobeWalking &walking, const GeoWgs84Ellipsoid::LocalFrame &frame, const QVector2D &direction);
     bool roomForPlaced() const;
     bool placingGroundHeight(double longitude_deg, double latitude_deg, double *height_m) const;
-    // A ring on the ground around whoever is being placed.
-    void appendPlacingRing(const GlobeProjector &projector);
     void updateInteraction(const MapGlobeWalking &walking);
     void showInteractionFailed();
     std::function<WalkingKey(const QKeyEvent &)> walking_key_resolver;
