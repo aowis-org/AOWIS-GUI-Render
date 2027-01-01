@@ -278,14 +278,14 @@ int main()
     check(near(followed.followDistanceM(), MapGlobeWalking::FollowDistanceM, 1e-9), "camera returns fully");
     followed.zoomChaseCamera(100.0);
     followed.advanceCamera(10.0);
-    check(near(followed.followDistanceM(), 0.5, 1e-9), "nearest zoom");
+    check(near(followed.followDistanceM(), 0.51, 1e-3), "nearest zoom");
     {
         // Close it is to the right of the player.
         const MapGlobeEyePose close = followed.eyePose();
         const GeoWgs84Ellipsoid::EcefPositionD middle = followed.followPivot();
         const QVector3D away(float(close.eye.x - middle.x), float(close.eye.y - middle.y), float(close.eye.z - middle.z));
         const double aside = double(QVector3D::dotProduct(away, close.orientation.rotatedVector(QVector3D(1, 0, 0))));
-        check(aside > 0.30 && near(away.length(), 0.5, 1e-3), "beside the player");
+        check(aside > 0.30 && near(away.length(), 0.51, 1e-3), "beside the player");
     }
     check(followed.playerFigureVisible(), "still seen from there");
     followed.zoomChaseCamera(-100.0);
@@ -368,34 +368,53 @@ int main()
         turned.resetChaseCamera();
     turned.advanceCamera(10.0);
         check(near(separation(turned.followPivot(), first), 0.0, 1e-9), "pivot reset");
-        // Sideways by the wheel. Then the distance only moves it on one straight
-        // line, in and out again the same way.
+        // Sideways by the wheel. Then the distance only moves it straight along
+        // its view, in and out again.
         const std::function<std::array<double, 2>()> seat = [&turned]()
         {
             const MapGlobeEyePose pose = turned.eyePose();
             const GeoWgs84Ellipsoid::EcefPositionD pivot = turned.followPivot();
             const QVector3D away(float(pose.eye.x - pivot.x), float(pose.eye.y - pivot.y), float(pose.eye.z - pivot.z));
-            return std::array<double, 2>{double(QVector3D::dotProduct(away, pose.orientation.rotatedVector(QVector3D(1, 0, 0)))), double(away.length())};
+            return std::array<double, 2>{double(QVector3D::dotProduct(away, pose.orientation.rotatedVector(QVector3D(1, 0, 0)))),
+                                         double(QVector3D::dotProduct(away, pose.orientation.rotatedVector(QVector3D(0, 0, 1))))};
         };
-        for (const double steps : {-15.0, 40.0})
+        const std::function<void(double)> settle = [&turned](double clicks)
         {
-            turned.shiftFollowCamera(steps);
+            turned.zoomChaseCamera(clicks);
             turned.advanceCamera(10.0);
             turned.resolveFollowDistance(100.0, 10.0);
-            const double angle = seat()[0] / seat()[1];
-            check(steps < 0.0 ? angle < -0.2 : angle > 0.2, "to the side asked for");
+        };
+        for (const double steps : {-8.0, 4.0})
+        {
+            settle(8.0); // near first, as somebody does who looks over a shoulder
+            turned.shiftFollowCamera(steps);
+            settle(0.0);
+            const double side = seat()[0];
+            check(steps < 0.0 ? side < -0.05 : side > 0.2, "to the side asked for");
             double least = 100.0, most = 0.0, off = 0.0;
-            for (int i = 0; i < 600; ++i)
+            for (int i = 0; i < 900; ++i)
             {
                 if (i % 20 == 0)
-                    turned.zoomChaseCamera(i < 300 ? 1.0 : -1.0);
+                    turned.zoomChaseCamera(i < 460 ? -1.0 : 1.0);
                 turned.advanceCamera(1.0 / 60.0);
                 turned.resolveFollowDistance(100.0, 1.0 / 60.0);
-                off = std::max(off, std::abs(seat()[0] / seat()[1] - angle));
+                if (std::abs(side) < seat()[1] - 1e-4)
+                    off = std::max(off, std::abs(seat()[0] - side));
                 least = std::min(least, seat()[1]);
                 most = std::max(most, seat()[1]);
             }
-            check(least < 1.0 && most > 3.0 && off < 1e-3, "zooms along one line");
+            check(least < 1.1 && most > 15.0 && off < 1e-3, "zooms straight along its view");
+            // From far aside it comes closer only to keep the player in the picture, and goes back out there.
+            settle(-25.0);
+            turned.shiftFollowCamera(20.0);
+            settle(0.0);
+            const double wide = seat()[0];
+            settle(24.0);
+            check(near(seat()[0], MapGlobeWalking::FollowSideMost * seat()[1], 1e-3), "the player stays in the picture");
+            settle(-24.0);
+            check(wide > 2.0 && near(seat()[0], wide, 1e-3), "as far aside as before");
+            turned.resetChaseCamera();
+            settle(0.0);
         }
         turned.resetChaseCamera();
         turned.advanceCamera(10.0);

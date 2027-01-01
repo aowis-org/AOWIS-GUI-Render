@@ -6,6 +6,8 @@
 #include "map/render/map_globe_posture.h"
 #include "map/render/map_globe_walking_motion.h"
 
+#include <cmath>
+
 // Distinguish a build without physics from an enabled simulation waiting
 // for collision coverage. Waiting must never fall back to kinematic motion.
 enum class MapGlobeWalkingStep { Unavailable, Waiting, Unchanged, Moved };
@@ -124,15 +126,15 @@ public:
     // forward to the shoulder, from 0 behind to 1 there. No effect elsewhere.
     void setEyesShare(double share) { this->eyes_share = std::clamp(share, 0.0, 1.0); }
     static constexpr double FollowDistanceM = 3.4;
-    // Mouse wheel: 0.5 to 60 m on foot, up to 12 times as far as usual in a vehicle.
-    static constexpr double FollowNearestScale = 0.50 / FollowDistanceM;
+    // Mouse wheel: 0.38 to 60 m behind on foot, up to 12 times as far as usual in a vehicle.
+    static constexpr double FollowNearestScale = 0.38 / FollowDistanceM;
     static constexpr double FollowFarthestScale = 60.0 / FollowDistanceM;
     static constexpr double ChaseFarthestScale = 12.0;
     // Coming close it moves over to the player's right by itself, up to this far,
     // and is there as near as it can be without being in the figure.
-    static constexpr double FollowAsideM = 0.42;
+    static constexpr double FollowAsideM = 0.34;
     static constexpr double FollowAsideFromM = 1.9;
-    static constexpr double FollowAsideAtM = 0.7;
+    static constexpr double FollowAsideAtM = 0.6;
     static constexpr double FollowPivotHeightM = 1.50;
     static constexpr double FollowPivotLowestM = 0.35;
     static constexpr double FollowPivotHighestM = 2.40;
@@ -143,12 +145,11 @@ public:
     static constexpr double FollowShoulderAsideM = 0.32;
     // The camera looks at the pivot between the player's shoulders. Distance
     // without obstacles, and as limited by the last query for obstacles.
-    double followRequestedDistanceM() const { return FollowDistanceM * this->follow_scale; }
+    double followRequestedDistanceM() const { return std::hypot(followBehindM(), followSideM()); }
     double followDistanceM() const;
     GeoWgs84Ellipsoid::EcefPositionD followPivot() const;
     // Direction from the camera to the pivot, a unit vector in ECEF. The camera
-    // looks past the pivot if it stands to its right or left; whatever the
-    // distance, it stays on this line.
+    // looks past the pivot if it stands to its right or left.
     QVector3D followDirection() const;
     // In at once, out again smoothly. Never at a distance in `people`; the
     // player's own body reaches up to own_m. Then the camera may be somewhat
@@ -157,8 +158,9 @@ public:
     bool resolveFollowDistance(double permitted_m, double seconds,
                                const std::vector<MapGlobeCameraClearance::Range> &people = {}, double own_m = 0.0);
     void raiseFollowPivot(double steps);
-    // Moves the camera to the right or left. From then on it stays at this angle
-    // from the line behind the player, near and far, until it is reset.
+    // Moves the camera to the right or left. From then on it stays this many metres
+    // aside until it is reset: the wheel moves it straight forwards and back, as
+    // it looks. Only where the player would leave the picture it comes closer.
     void shiftFollowCamera(double steps);
     static constexpr double FollowSideMost = 1.0; // metres aside per metre behind
     // Held by the driver; has no effect on foot.
@@ -225,9 +227,10 @@ private:
     double follow_beyond_m = 0.0;
     double follow_pivot_offset_m = 0.0;
     double follow_pivot_offset_wanted_m = 0.0;
-    // Metres aside per metre behind: by itself, and what the player added.
-    double followSideByItself() const;
-    double followSide() const { return this->follow_side_chosen ? this->follow_side : followSideByItself() + this->follow_side; }
+    double followBehindM() const { return FollowDistanceM * this->follow_scale; }
+    // Metres to the right: by itself, and what the player chose.
+    double followSideByItselfM() const;
+    double followSideM() const;
     bool follow_side_chosen = false;
     double follow_side = 0.0;
     double follow_side_wanted = 0.0;
