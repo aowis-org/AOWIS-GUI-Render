@@ -74,7 +74,7 @@ Every host:
   `mapViewPalette()`, `mapViewLayoutDirection()`, `mapViewFocusNavigationInput()`, and the area's logical
   size, device pixel ratio, screen, global position and cursor where the view
   has no window of its own (WASM, host context);
-- forwards `handleHostShown()`, `handleHostHidden()`, `handleHostResized()`,
+- forwards `handleHostShown()`, `handleHostHidden(minimized)` (true: the whole window, and a walk goes on afterwards), `handleHostResized()`,
   `handleHostChange(type)` (language, layout direction, palette, font) and, where the host owns
   the keyboard, `handleKeyPress()`, `handleKeyRelease()`, `handleFocusOut()`;
 - gives every pointer event to the HUD first (`handleHudMouseEvent()`,

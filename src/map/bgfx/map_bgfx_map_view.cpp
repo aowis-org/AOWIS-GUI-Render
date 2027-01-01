@@ -4551,11 +4551,14 @@ void MapBgfxMapView::beginInitialization()
     });
 }
 
-void MapBgfxMapView::handleHostHidden()
+void MapBgfxMapView::handleHostHidden(bool minimized)
 {
-    for (MapGlobeVehiclePlacement &vehicle : this->vehicles)
-        vehicle.resetEntrances();
-    this->terrain_physics.reset();
+    if (!minimized || !walkingOnGround())
+    {
+        for (MapGlobeVehiclePlacement &vehicle : this->vehicles)
+            vehicle.resetEntrances();
+        this->terrain_physics.reset();
+    }
     finishGlobeBenchmark(QStringLiteral("map hidden"));
     stopFrameLoop();
 #if defined(Q_OS_LINUX) && !defined(Q_OS_WASM)

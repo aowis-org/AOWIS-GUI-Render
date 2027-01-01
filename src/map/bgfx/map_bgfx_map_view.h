@@ -199,7 +199,8 @@ public:
     void setGlobeHudStateProvider(GlobeHudStateProvider provider);
     // The host's events. Key handlers return true when consumed.
     void handleHostShown();
-    void handleHostHidden();
+    // minimized: with the whole window, and a walk goes on afterwards.
+    void handleHostHidden(bool minimized = false);
     void handleHostResized();
     // Palette, font and language changes restyle the HUD: present a frame.
     void handleHostChange(QEvent::Type type);
