@@ -108,6 +108,8 @@ public:
         SetPlayerFigure,
         // Another outfit for somebody in the menu: Command::group is his index, value that of Person::variants.
         SetPersonVariant,
+        // The same with something that he can take off: value is that of Person::options.
+        TogglePersonOption,
         // What the person the player talks to shall do: Command::value is a PersonChoice.
         ChoosePerson,
         // "Remove all" in the menu: every vehicle and person placed.
@@ -304,6 +306,8 @@ public:
         bool player = false; // the player looks like this one
         QStringList variants; // names of his outfits if there is a choice
         int variant = 0;
+        QStringList options; // what he can take off, whatever he wears
+        unsigned options_off = 0; // one bit each
     };
     void setPeople(const QVector<Person> &people) { this->people = people; }
     // A figure is on its way, this far from 0 to 1.
@@ -555,6 +559,7 @@ private:
         PersonSpawn,
         PersonVariants, // opens the small menu
         PersonVariant, // and in it
+        PersonOption,
         PlayerFigure, // in the small menu of somebody there
         RemovePlaced,
         PersonChoice,

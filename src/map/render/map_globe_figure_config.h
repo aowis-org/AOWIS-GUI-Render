@@ -34,8 +34,8 @@ struct MapGlobeFigureConfig
 };
 
 // `clips` are the names of the figure's clips and how long they take [s]. What cannot
-// be used is left out and told in `problems`; the rest counts. `variant`: the id of one
-// of the figure's variants (MapGlobeFigureVariant), which may have an "idle" of its own.
+// be used is left out and told in `problems`; the rest counts. `variant`: one of the
+// figure's variants (MapGlobeFigureVariant::base), which may have an "idle" of its own.
 struct MapGlobeFigureClip
 {
     QString name;

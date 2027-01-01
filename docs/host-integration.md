@@ -371,7 +371,8 @@ the vertices and images on the graphics card, whatever he wears (`MapGlobeFigure
     { "id": "winter", "name": "Winter" },
     { "id": "summer", "name": "Summer", "without": ["coat", "scarf"], "colors": { "shirt": "#a03020" },
       "idle": { "rest": { "clips": ["arms_down"] } } }
-  ]
+  ],
+  "options": [{ "id": "hat", "name": "Hat", "parts": ["hat", "hat band"] }]
 ```
 
 - `id`: letters, digits, `-` and `_`; what the host remembers. The first one counts if there is none of that id.
@@ -380,6 +381,8 @@ the vertices and images on the graphics card, whatever he wears (`MapGlobeFigure
   that is left out is not simulated either.
 - `colors`: another colour for a part. Light and dark places of its image stay, and it is as bright as this on average.
 - `idle`: instead of the one for all.
+- `options`: what can be taken off, whatever he wears; at first it is on. Up to three, since each doubles the number of
+  looks that are prepared. The id of a look without it ends in `.no-hat`.
 
 The names are those of the clips in the GLB. What is wrong is left out and named in the log. Everybody has his own
 order (`MapGlobeIdling`), and stops as soon as he walks, turns, crouches, lies down, jumps, is out of breath, is carried
@@ -399,7 +402,7 @@ Other people are placed from the walk-mode menu, up to twelve, by a click on the
 `setFigureModelSource()`; these are read, and their pictures drawn (`mapGlobeFigurePreview()`), in another thread
 when the menu is first opened. `FigureModel::picture` and `keep_picture` let the host keep these pictures; the
 explorer's is `:/characters/explorer-preview.png`. Who comes in several outfits (`FigureModel::config`) has a button
-below his card to choose one (`Action::SetPersonVariant` → `setFigureVariant()`) for whom is placed next. A right click on somebody offers to make him the player character
+below his card to choose one (`Action::SetPersonVariant` → `setFigureVariant()`, `Action::TogglePersonOption` → `toggleFigureOption()`) for whom is placed next. A right click on somebody offers to make him the player character
 (`Action::SetPlayerFigure` → `setPlayerFigure()`); the host remembers the ids given to
 `setPlayerFigureChosenHandler()`. All who look alike share the images on the graphics card. Close to somebody and
 facing him, a click opens his menu (`openPersonMenu()`, `closePersonMenu()`, `Action::ChoosePerson` →

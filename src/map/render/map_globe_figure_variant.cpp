@@ -42,9 +42,10 @@ float luminance(QRgb pixel)
 }
 }
 
-std::vector<MapGlobeFigureVariant> mapGlobeReadFigureVariants(const QByteArray &json, QStringList &problems)
+MapGlobeFigureVariants mapGlobeReadFigureVariants(const QByteArray &json, QStringList &problems)
 {
-    std::vector<MapGlobeFigureVariant> result;
+    MapGlobeFigureVariants result;
+    std::vector<MapGlobeFigureVariant> variants;
     // mapGlobeReadFigureConfig() tells what is wrong with the whole.
     const QJsonObject root = QJsonDocument::fromJson(json).object();
     if (root.value(QStringLiteral("version")).toInt(1) != 1)
@@ -59,12 +60,12 @@ std::vector<MapGlobeFigureVariant> mapGlobeReadFigureVariants(const QByteArray &
         MapGlobeFigureVariant variant;
         variant.id = object.value(QStringLiteral("id")).toString();
         if (!Id.match(variant.id).hasMatch()
-            || std::any_of(result.begin(), result.end(), [&variant](const MapGlobeFigureVariant &one) { return one.id == variant.id; }))
+            || std::any_of(variants.begin(), variants.end(), [&variant](const MapGlobeFigureVariant &one) { return one.id == variant.id; }))
         {
             problems.append(QStringLiteral("a variant needs an \"id\" of its own of letters, digits, - and _, not \"%1\"").arg(variant.id));
             continue;
         }
-        variant.name = object.value(QStringLiteral("name")).toString(variant.id);
+        variant.base = variant.id;
         for (const QJsonValue &part : object.value(QStringLiteral("without")).toArray())
             variant.without.append(part.toString());
         const QJsonObject colors = object.value(QStringLiteral("colors")).toObject();
@@ -76,8 +77,49 @@ std::vector<MapGlobeFigureVariant> mapGlobeReadFigureVariants(const QByteArray &
             else
                 problems.append(QStringLiteral("the colour of \"%1\" is not like \"#802030\"").arg(part));
         }
-        result.push_back(variant);
+        variants.push_back(variant);
+        result.names.append(object.value(QStringLiteral("name")).toString(variant.id));
     }
+    struct Option
+    {
+        QString id;
+        QStringList parts;
+    };
+    std::vector<Option> options;
+    constexpr std::size_t MostOptions = 3; // each doubles the number of looks
+    for (const QJsonValue &item : root.value(QStringLiteral("options")).toArray())
+    {
+        const QJsonObject object = item.toObject();
+        Option option;
+        option.id = object.value(QStringLiteral("id")).toString();
+        for (const QJsonValue &part : object.value(QStringLiteral("parts")).toArray())
+            option.parts.append(part.toString());
+        if (!Id.match(option.id).hasMatch() || option.parts.isEmpty() || options.size() == MostOptions
+            || std::any_of(options.begin(), options.end(), [&option](const Option &one) { return one.id == option.id; }))
+        {
+            problems.append(QStringLiteral("the option \"%1\" needs an \"id\" of its own and \"parts\", and there can be three").arg(option.id));
+            continue;
+        }
+        options.push_back(option);
+        result.options.append(object.value(QStringLiteral("name")).toString(option.id));
+    }
+    if (variants.empty() && !options.empty())
+    {
+        variants.emplace_back();
+        result.names.append(QString());
+    }
+    for (const MapGlobeFigureVariant &variant : variants)
+        for (unsigned off = 0; off < (1u << options.size()); ++off)
+        {
+            MapGlobeFigureVariant one = variant;
+            for (std::size_t i = 0; i < options.size(); ++i)
+                if (off & (1u << i))
+                {
+                    one.id += QStringLiteral(".no-") + options[i].id;
+                    one.without += options[i].parts;
+                }
+            result.all.push_back(one);
+        }
     return result;
 }
 

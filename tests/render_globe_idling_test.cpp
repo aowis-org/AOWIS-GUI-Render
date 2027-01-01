@@ -176,15 +176,27 @@ void variants()
              "idle": {"rest": {"clips": ["nod"]}, "playerAfterS": 3}},
             {"id": "summer"}, {"id": "../x"}]})";
     QStringList problems;
-    const std::vector<MapGlobeFigureVariant> list = mapGlobeReadFigureVariants(json, problems);
+    const std::vector<MapGlobeFigureVariant> list = mapGlobeReadFigureVariants(json, problems).all;
     check(list.size() == 2 && problems.size() == 3, "two of them, and what is wrong is told", double(problems.size()));
     check(mapGlobeFigureVariant(list, "summer") == &list[1] && mapGlobeFigureVariant(list, "gone") == &list[0]
         && !mapGlobeFigureVariant({}, "coat"), "by id, or the first");
-    check(mapGlobeReadFigureVariants("{}", problems).empty() && mapGlobeReadFigureVariants({}, problems).empty(), "without any");
+    check(mapGlobeReadFigureVariants("{}", problems).all.empty() && !mapGlobeReadFigureVariants({}, problems).choice(), "without any");
     check(mapGlobeReadFigureConfig(json, Clips, problems, "coat").rests.size() == 1
         && Clips[std::size_t(mapGlobeReadFigureConfig(json, Clips, problems, "coat").rests[0].clip)].name == "wave", "idles like all");
     const MapGlobeFigureConfig own = mapGlobeReadFigureConfig(json, Clips, problems, "summer");
     check(own.rests.size() == 1 && Clips[std::size_t(own.rests[0].clip)].name == "nod" && own.player_after_s == 3.0, "or in a way of its own");
+
+    QStringList wrong;
+    const MapGlobeFigureVariants more = mapGlobeReadFigureVariants(R"({"variants": [{"id": "a", "name": "A", "without": ["x"]}, {"id": "b"}],
+        "options": [{"id": "hat", "name": "Hat", "parts": ["hat"]}, {"id": "hat", "parts": ["y"]}, {"id": "bag", "parts": ["bag", "strap"]}]})", wrong);
+    check(more.all.size() == 8 && more.names == QStringList({"A", "b"}) && more.options == QStringList({"Hat", "bag"}) && wrong.size() == 1,
+          "every variant with every choice", double(more.all.size()));
+    const MapGlobeFigureVariant &bare = more.all[std::size_t(more.index(0, 3))];
+    check(bare.id == "a.no-hat.no-bag" && bare.base == "a" && bare.without == QStringList({"x", "hat", "bag", "strap"}) && more.all[4].id == "b",
+          "what is taken off besides");
+    check(more.variantOf(6) == 1 && more.offOf(6) == 2, "and back");
+    const MapGlobeFigureVariants single = mapGlobeReadFigureVariants(R"({"options": [{"id": "hat", "parts": ["hat"]}]})", wrong);
+    check(single.choice() && single.all.size() == 2 && single.all[0].id.isEmpty() && single.all[1].id == ".no-hat", "options alone");
 
     MapGlobeVehicleAsset asset;
     asset.materials.resize(3);

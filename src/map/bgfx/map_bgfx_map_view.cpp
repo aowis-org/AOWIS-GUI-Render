@@ -1512,7 +1512,7 @@ bool MapBgfxMapView::readFigure(FigureLoad &load, const FigureFile &file, QStrin
     for (const MapGlobeVehicleClip &clip : load.asset.clips)
         clips.push_back({clip.name, double(clip.duration)});
     QStringList problems;
-    std::vector<MapGlobeFigureVariant> variants = mapGlobeReadFigureVariants(file.config, problems);
+    std::vector<MapGlobeFigureVariant> variants = mapGlobeReadFigureVariants(file.config, problems).all;
     if (variants.empty())
         variants.emplace_back();
     load.variant = mapGlobeFigureVariant(variants, file.variant)->id;
@@ -1532,7 +1532,7 @@ bool MapBgfxMapView::readFigure(FigureLoad &load, const FigureFile &file, QStrin
         FigureLook look;
         look.variant = variant;
         look.outfit = mapGlobeFigureOutfit(load.asset, variant, &problems);
-        look.config = mapGlobeReadFigureConfig(file.config, clips, problems, variant.id);
+        look.config = mapGlobeReadFigureConfig(file.config, clips, problems, variant.base);
         MapGlobeVehicleAsset worn = load.asset;
         mapGlobeLeaveOut(worn, look.outfit.without);
         const std::shared_ptr<MapGlobeFigureSurface> surface = std::make_shared<MapGlobeFigureSurface>();
@@ -1754,10 +1754,23 @@ void MapBgfxMapView::setPlayerFigure(int index)
 
 void MapBgfxMapView::setFigureVariant(int index, int variant)
 {
-    if (index < 0 || std::size_t(index) >= this->figure_offers.size() || variant < 0
-        || std::size_t(variant) >= this->figure_offers[std::size_t(index)].variants.size())
+    if (index < 0 || std::size_t(index) >= this->figure_offers.size() || variant < 0)
         return;
-    this->figure_offers[std::size_t(index)].variant = variant;
+    FigureOffer &offer = this->figure_offers[std::size_t(index)];
+    if (variant >= int(offer.variants.names.size()))
+        return;
+    offer.chosen = offer.variants.index(variant, offer.variants.offOf(offer.chosen));
+    showPeople();
+}
+
+void MapBgfxMapView::toggleFigureOption(int index, int option)
+{
+    if (index < 0 || std::size_t(index) >= this->figure_offers.size() || option < 0)
+        return;
+    FigureOffer &offer = this->figure_offers[std::size_t(index)];
+    if (option >= int(offer.variants.options.size()))
+        return;
+    offer.chosen = offer.variants.index(offer.variants.variantOf(offer.chosen), offer.variants.offOf(offer.chosen) ^ (1u << option));
     showPeople();
 }
 
@@ -1858,11 +1871,11 @@ void MapBgfxMapView::prepareFigureModels()
             offer.variants = mapGlobeReadFigureVariants(model.config, problems);
             std::optional<MapGlobeVehicleAsset> asset;
             bool usable = true;
-            for (std::size_t i = 0; usable && i < std::max<std::size_t>(1, offer.variants.size()); ++i)
+            for (std::size_t i = 0; usable && i < std::max<std::size_t>(1, offer.variants.all.size()); ++i)
             {
-                const MapGlobeFigureVariant variant = offer.variants.empty() ? MapGlobeFigureVariant() : offer.variants[i];
+                const MapGlobeFigureVariant variant = offer.variants.all.empty() ? MapGlobeFigureVariant() : offer.variants.all[i];
                 if (!variant.id.isEmpty() && variant.id == model.variant)
-                    offer.variant = int(i);
+                    offer.chosen = int(i);
                 QImage picture = model.picture ? model.picture(variant.id) : QImage();
                 if (picture.isNull())
                 {
@@ -1896,8 +1909,6 @@ void MapBgfxMapView::prepareFigureModels()
                 qWarning() << "The figure" << model.name << "is unusable:" << error;
                 continue;
             }
-            if (offer.variants.size() < 2)
-                offer.variant = 0;
             models.push_back(model);
             offers.push_back(offer);
         }
@@ -1930,12 +1941,13 @@ void MapBgfxMapView::showPeople()
         MapBgfxHud::Person person;
         person.key = model.id + QLatin1Char('#') + offer.variantId();
         person.name = figureName(model.id);
-        person.picture = offer.pictures[std::min(std::size_t(offer.variant), offer.pictures.size() - 1)];
+        person.picture = offer.pictures[std::min(std::size_t(offer.chosen), offer.pictures.size() - 1)];
         person.player = playerLooksLike(model, this->player_model) && offer.variantId() == this->player_variant;
-        if (offer.variants.size() > 1)
-            for (const MapGlobeFigureVariant &one : offer.variants)
-                person.variants.append(one.name);
-        person.variant = offer.variant;
+        if (offer.variants.names.size() > 1)
+            person.variants = offer.variants.names;
+        person.variant = offer.variants.variantOf(offer.chosen);
+        person.options = offer.variants.options;
+        person.options_off = offer.variants.offOf(offer.chosen);
         people.append(person);
     }
     this->hud.setPeople(people);

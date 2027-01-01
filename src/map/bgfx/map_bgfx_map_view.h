@@ -295,6 +295,8 @@ public:
     void setPlayerFigure(int index);
     // MapBgfxHud::Action::SetPersonVariant: who is placed or chosen from now on looks like this.
     void setFigureVariant(int index, int variant);
+    // MapBgfxHud::Action::TogglePersonOption: the same with something that can be taken off.
+    void toggleFigureOption(int index, int option);
     void setPlayerFigureChosenHandler(std::function<void(const QString &id, const QString &variant)> chosen) { this->player_figure_chosen = std::move(chosen); }
     // MapBgfxHud::Action::SpawnPerson: he stands in front of the player.
     bool spawnPerson(int index, const MapGlobeWalking &walking);
@@ -964,10 +966,10 @@ private:
     // What the menu shows of figure_models.
     struct FigureOffer
     {
-        std::vector<MapGlobeFigureVariant> variants; // none if there is no choice
+        MapGlobeFigureVariants variants;
         std::vector<QImage> pictures; // one each, or the only one
-        int variant = 0;
-        QString variantId() const { return this->variants.empty() ? QString() : this->variants[std::size_t(this->variant)].id; }
+        int chosen = 0;
+        QString variantId() const { return this->variants.all.empty() ? QString() : this->variants.all[std::size_t(this->chosen)].id; }
     };
     std::vector<FigureOffer> figure_offers;
     bool figure_models_requested = false;

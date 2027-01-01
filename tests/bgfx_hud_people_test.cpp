@@ -109,7 +109,15 @@ int main(int argc, char **argv)
     check(summer.x() > 0 && menu.find(Action::SetPersonVariant, 0).y() < summer.y() && menu.find(Action::SetPlayerFigure, 1).y() > summer.y(),
           "both outfits, and the player character below");
     const MapBgfxHud::Command outfit = menu.click(summer);
-    check(outfit.action == Action::SetPersonVariant && outfit.group == 1 && outfit.value == 1 && !menu.hud.popupOpen(), "chosen for him");
+    check(outfit.action == Action::SetPersonVariant && outfit.group == 1 && outfit.value == 1 && menu.hud.popupOpen(), "chosen for him, and the menu stays to go on");
+    people[1].options = {QStringLiteral("Hat"), QStringLiteral("Scarf")};
+    menu.hud.setPeople(people);
+    menu.build();
+    const QPointF scarf = menu.find(Action::TogglePersonOption, 1);
+    check(scarf.y() > menu.find(Action::SetPersonVariant, 1).y() && scarf.y() < menu.find(Action::SetPlayerFigure, 1).y(), "what he can take off in between");
+    const MapBgfxHud::Command taken = menu.click(scarf);
+    check(taken.action == Action::TogglePersonOption && taken.group == 1 && taken.value == 1 && menu.hud.popupOpen(), "taken off");
+    menu.hud.closePopup();
     menu.build();
 
     menu.hud.mousePressRight(guide.x(), guide.y());
