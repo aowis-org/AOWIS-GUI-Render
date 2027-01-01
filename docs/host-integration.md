@@ -337,6 +337,7 @@ the grips bends forwards or rounds the back. This needs the joint names of the b
 `hand`, `finger1`, `finger4`, `thigh`, `calf`, `foot`, `toe`); a figure without them
 walks, but does not show in vehicles. Seated, long clothing such as a coat goes limp, lies over the
 legs and on cushion, floor and frame (`mapGlobeSeatSupports()`, `MapGlobeCharacterCloth::sit()`).
+With a turned handlebar the shoulders turn along; if an arm is still too short, he bends and slides forwards on the saddle.
 On the motorbike it is open between the knees and flutters.
 
 `MapGlobeWalking::setCrouch()` is held down like the handbrake: the capsule shrinks
@@ -413,9 +414,9 @@ facing him, a click opens his menu (`openPersonMenu()`, `closePersonMenu()`, `Ac
   up to others to stay with them for a while.
 - *Follow me* (`MapGlobeCompanion`): walks along the player's track at the player's pace, stops about two
   metres away, keeps apart from the others, steps aside, crouches and crawls with him, jumps where he is stuck
-  and turns up behind the player if he lost touch. In the SHERP and the buggies the first one takes the
-  passenger seat (`mapGlobePassengerSeat()`); the others, and all of them with the motorbike, run along, stay
-  behind and are back after getting off.
+  and turns up behind the player if he lost touch. The first one takes the passenger seat
+  (`mapGlobePassengerSeat()`), on the motorbike the one behind the driver; the others run along, stay behind and
+  are back after getting off.
 - *Remove*.
 - *Place*: his hips go to the middle of the view, at most 15 m away, with his feet on the ground below
   (`placingPerson()`). The nearest he comes is where the bodies of the
@@ -429,7 +430,7 @@ everything is put on the terrain as it is drawn there. While walking those who d
 45 m from the player and drawn up to 400 m. People are solid to each other and to the player; whoever stands is
 not pushed aside. Without physics there are no other people.
 
-Whoever falls off the motorbike, or is hit on foot by a vehicle at 4 m/s or more, is a ragdoll until he lies
+Whoever falls off the motorbike, driver and passenger, or is hit on foot by a vehicle at 4 m/s or more, is a ragdoll until he lies
 still (`World::addRagdoll()`, `MapGlobeTerrainPhysics::fallen()`): sixteen parts with the limits of real joints,
 made from the pose in which he was drawn last (`MapGlobeCharacterRagdoll`). The player stays down until a movement
 key is pressed anew, or may get up after 6 s if he keeps sliding; the others get up by themselves. He rolls onto his

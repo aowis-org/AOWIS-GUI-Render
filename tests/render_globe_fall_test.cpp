@@ -161,6 +161,39 @@ void ride(bool outside)
     check(session.mount() && session.walking.drivingVehicle(), "the second one gets on");
 }
 
+// Somebody behind the driver comes off with him.
+void rideTogether()
+{
+    Session session(0.0);
+    session.place(1, MapGlobeVehicleKind::Motorbike, 1.2, 0.2, 0.0);
+    session.place(2, MapGlobeVehicleKind::Sherp, 1.2, 45.0, 90.0);
+    session.walking.setOutsideView(true);
+    check(session.physics.callCompanion(), "a companion");
+    session.run(2.5);
+    using Place = MapGlobeTerrainPhysics::Companion::Place;
+    const int other = session.physics.companions().front().id;
+    check(session.mount(), "on the motorbike");
+    session.run(0.5);
+    check(session.physics.companions().front().place == Place::Riding, "both");
+    for (int i = 0; i < 900 && !session.fallen(); ++i)
+        session.frame(0, 1);
+    check(session.fallen() && session.physics.fallen(other), "both thrown off");
+    check(session.physics.companions().front().place == Place::OnFoot, "no longer on the seat");
+    double fastest = 0.0;
+    for (int i = 0; i < 60; ++i)
+    {
+        session.frame(0, 0);
+        for (const int who : {int(MapGlobeTerrainPhysics::Player), other})
+            if (const MapGlobeTerrainPhysics::Fallen *const one = session.physics.fallen(who))
+                for (const aowis::physics::BodyState &part : one->parts)
+                    fastest = std::max(fastest, std::hypot(part.linearVelocity.x, part.linearVelocity.y, part.linearVelocity.z));
+    }
+    std::printf("both off the motorbike: %.1f m/s at most\n", fastest);
+    check(fastest < 40.0, "they do not burst apart");
+    session.run(14.0);
+    check(!session.physics.fallen(other) && session.physics.companions().front().place == Place::OnFoot, "the other one gets up by himself");
+}
+
 void runOver()
 {
     Session session(90.0);
@@ -201,6 +234,7 @@ int main()
 {
     ride(true);
     ride(false);
+    rideTogether();
     runOver();
     if (failures == 0)
         std::puts("falls: ok");

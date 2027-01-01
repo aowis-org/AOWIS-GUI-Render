@@ -29,13 +29,14 @@ struct MapGlobeSeat
     QVector3D hip;          // middle between the hip joints
     float lean_deg = 0.0f;  // of the back, forwards positive
     float most_lean_deg = 0.0f; // back, to get under the roof
+    float twist_deg = 0.0f;     // of the shoulders, the right one back positive
     float headroom_y = 10.0f;   // the figure stays below this
     float most_wind_mps = 5.0f;  // behind the screen or in the cabin
     std::array<Hand, 2> hands;
     std::array<Foot, 2> feet;
 };
 MapGlobeSeat mapGlobeSeat(MapGlobeVehicleKind kind);
-// Next to him, if the vehicle has a second seat.
+// Next to him or behind him, if the vehicle has a second seat.
 std::optional<MapGlobeSeat> mapGlobePassengerSeat(MapGlobeVehicleKind kind);
 // Boxes that long clothing lies on or keeps away from, in the same axes: cushion, floor
 // and the room to the sides, or what somebody sits astride.
@@ -47,7 +48,7 @@ struct MapGlobeSeatSupport
 bool mapGlobeSitsAstride(MapGlobeVehicleKind kind);
 std::vector<MapGlobeSeatSupport> mapGlobeSeatSupports(const MapGlobeSeat &seat, MapGlobeVehicleKind kind);
 // The grips of a handlebar turned with it (axis and pivot in GLB axes, angle
-// as in the wheel states of the physics).
+// as in the wheel states of the physics). The shoulders go along a good part of the way.
 void mapGlobeTurnHandlebar(MapGlobeSeat &seat, const QVector3D &pivot, const QVector3D &axis, double steer_radians);
 
 // A figure sitting there. Works for every figure with the joint names of the

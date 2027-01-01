@@ -65,7 +65,7 @@ MapGlobeSeat mapGlobeSeat(MapGlobeVehicleKind kind)
         seat.lean_deg = -19.0f;
         seat.most_lean_deg = -22.0f;
         seat.headroom_y = 1.415f;
-        holdWheel(seat, {-0.31f, 0.920f, 0.105f}, 0.165f, {0.0f, 0.44f, -0.90f});
+        holdWheel(seat, {-0.31f, 0.981f, -0.021f}, 0.165f, {0.0f, 0.44f, -0.90f});
         seat.feet[0] = {{-0.395f, 0.470f, 0.545f}, 45.0f, {-0.25f, 0.85f, 0.40f}};
         seat.feet[1] = {{-0.225f, 0.470f, 0.545f}, 45.0f, {0.25f, 0.85f, 0.40f}};
         break;
@@ -94,6 +94,21 @@ std::vector<MapGlobeSeatSupport> mapGlobeSeatSupports(const MapGlobeSeat &seat, 
 {
     // From the lower to the upper corner, seen from the hips.
     std::vector<MapGlobeSeatSupport> result;
+    if (mapGlobeSitsAstride(kind) && seat.hip.z() < -0.55f)
+    {
+        // Behind the driver, in the model's own axes.
+        const std::function<void(const QVector3D &, const QVector3D &)> part = [&result](const QVector3D &from, const QVector3D &to)
+        {
+            result.push_back({0.5f * (from + to), 0.5f * (to - from)});
+        };
+        part({-0.125f, 0.35f, -0.90f}, {0.125f, seat.hip.y() - 0.105f, -0.50f});     // cushion and frame
+        part({-0.115f, 0.35f, -0.60f}, {0.115f, 0.85f, 0.20f});                      // the driver's saddle
+        part({-0.17f, 0.85f, -0.50f}, {0.17f, 1.45f, 0.0f});                         // and himself
+        part({-0.28f, 0.98f, -1.10f}, {0.28f, 1.21f, -0.85f});                       // luggage on the rack
+        for (const float side : {-1.0f, 1.0f})
+            part({side < 0.0f ? -0.49f : 0.26f, 0.50f, -0.95f}, {side < 0.0f ? -0.26f : 0.49f, 0.865f, -0.50f}); // cases
+        return result;
+    }
     const std::function<void(const QVector3D &, const QVector3D &)> box = [&](const QVector3D &from, const QVector3D &to)
     {
         result.push_back({seat.hip + 0.5f * (from + to), 0.5f * (to - from)});
@@ -120,7 +135,24 @@ std::vector<MapGlobeSeatSupport> mapGlobeSeatSupports(const MapGlobeSeat &seat, 
 std::optional<MapGlobeSeat> mapGlobePassengerSeat(MapGlobeVehicleKind kind)
 {
     if (kind == MapGlobeVehicleKind::Motorbike)
-        return std::nullopt; // the luggage is there
+    {
+        // On the cushion behind the driver, hands at his waist, feet on the rear pegs.
+        MapGlobeSeat seat = mapGlobeSeat(kind);
+        seat.hip = {0.0f, 1.050f, -0.690f};
+        seat.lean_deg = 9.0f;
+        for (std::size_t side = 0; side < 2; ++side)
+        {
+            const float s = side == 0 ? -1.0f : 1.0f;
+            MapGlobeSeat::Hand &hand = seat.hands[side];
+            hand.grip = {s * 0.165f, 1.110f, -0.340f};
+            hand.thumb = QVector3D(-s * 0.25f, 0.95f, -0.20f).normalized();
+            hand.reach = {-s * 0.30f, 0.10f, 0.95f};
+            hand.fist = 0.30f;
+            hand.elbow = {s * 0.85f, -0.45f, -0.20f};
+            seat.feet[side] = {{s * 0.225f, 0.512f, -0.350f}, -4.0f, {s * 0.60f, 0.45f, 0.70f}};
+        }
+        return seat;
+    }
     // The same seat on the right, feet on the floor and hands on the thighs.
     MapGlobeSeat seat = mapGlobeSeat(kind);
     seat.hip.setX(kind == MapGlobeVehicleKind::Sherp ? 0.395f : -seat.hip.x());
@@ -160,6 +192,7 @@ void mapGlobeTurnHandlebar(MapGlobeSeat &seat, const QVector3D &pivot, const QVe
         hand.thumb = turn.rotatedVector(hand.thumb);
         hand.reach = turn.rotatedVector(hand.reach);
     }
+    seat.twist_deg = -0.9f * float(steer_radians * 180.0 / std::numbers::pi);
 }
 
 namespace
@@ -287,12 +320,15 @@ std::vector<QMatrix4x4> mapGlobeSeatedPose(const MapGlobeVehicleAsset &asset, co
 
     // The pelvis tips back on a seat, the back is a little round, and the
     // head stays upright whatever the back does.
+    QVector3D hips = seat.hip;
     const std::function<void(float, float)> sit = [&](float lean, float round) {
         const std::array<float, 6> angle{lean - 8.0f - round, lean - 6.0f - round * 0.6f, lean, lean + 5.0f + round * 0.7f,
                                          lean * 0.55f + 3.0f + round * 0.3f, lean * 0.12f};
-        figure.set(back[0], seat.hip, leaning(angle[0]));
+        // The hips stay, the head looks where he rides.
+        constexpr std::array<float, 6> Twisted{0.0f, 0.30f, 0.65f, 1.0f, 0.55f, 0.15f};
+        figure.set(back[0], hips, leaning(angle[0]));
         for (std::size_t i = 1; i < back.size(); ++i)
-            figure.attach(back[i], back[i - 1], leaning(angle[i]));
+            figure.attach(back[i], back[i - 1], leaning(angle[i]) * QQuaternion::fromAxisAndAngle(0, 1, 0, Twisted[i] * seat.twist_deg));
     };
     const float above_head = std::max(0.0f, figure_height_m - figure.rest(back[5]).y());
     float lean = seat.lean_deg, round = 0.0f;
@@ -317,12 +353,18 @@ std::vector<QMatrix4x4> mapGlobeSeatedPose(const MapGlobeVehicleAsset &asset, co
         return true;
     };
     // Small steps: a turning handlebar must not make the figure jerk.
-    for (int more = 0; more < 104 && !reaches(); ++more)
+    for (int more = 0; more < 160 && !reaches(); ++more)
     {
         if (seat.most_lean_deg < 0.0f && round < 28.0f)
             round += 0.25f;
         else
+        {
             lean += 0.25f;
+            // Far from the grips he also slides towards them on the saddle.
+            constexpr float MostSlideM = 0.085f, FromDeg = 11.0f, OverDeg = 9.0f;
+            const float far = std::clamp((lean - seat.lean_deg - FromDeg) / OverDeg, 0.0f, 1.0f);
+            hips = seat.hip + QVector3D(0.0f, 0.0f, MostSlideM * far * far * (3.0f - 2.0f * far));
+        }
         sit(lean, round);
     }
 
@@ -333,7 +375,7 @@ std::vector<QMatrix4x4> mapGlobeSeatedPose(const MapGlobeVehicleAsset &asset, co
         const MapGlobeSeat::Foot &foot = seat.feet[s];
         const QQuaternion sole = QQuaternion::fromAxisAndAngle(1, 0, 0, -foot.toe_up_deg);
         const QVector3D ball(figure.rest(toes[s]).x(), 0.0f, figure.rest(toes[s]).z());
-        const QVector3D hip = seat.hip + figure.turn(back[0]).rotatedVector(figure.rest(limb.thigh) - figure.rest(back[0]));
+        const QVector3D hip = hips + figure.turn(back[0]).rotatedVector(figure.rest(limb.thigh) - figure.rest(back[0]));
         QVector3D ankle = foot.ball - sole.rotatedVector(ball - figure.rest(limb.foot));
         const QVector3D thigh_rest = figure.rest(limb.calf) - figure.rest(limb.thigh);
         const QVector3D calf_rest = figure.rest(limb.foot) - figure.rest(limb.calf);

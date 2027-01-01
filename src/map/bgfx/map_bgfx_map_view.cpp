@@ -1236,10 +1236,20 @@ MapGlobeCharacterRagdoll::Parts MapBgfxMapView::figureParts(int person)
         return {};
     std::optional<VehiclePose> place;
     std::vector<QMatrix4x4> skin;
-    if (figure == &this->player_figure && this->terrain_physics.drivingVehicle())
+    const std::vector<MapGlobeTerrainPhysics::Companion> &companions = this->terrain_physics.companions();
+    const bool passenger = std::any_of(companions.begin(), companions.end(), [person](const MapGlobeTerrainPhysics::Companion &one)
+        { return one.id == person && one.place == MapGlobeTerrainPhysics::Companion::Place::Riding; });
+    if ((figure == &this->player_figure || passenger) && this->terrain_physics.drivingVehicle())
     {
         MapGlobeSeat seat;
         place = occupiedVehiclePose(&seat);
+        if (passenger)
+        {
+            const std::optional<MapGlobeSeat> second = mapGlobePassengerSeat(this->terrain_physics.occupiedKind());
+            if (!second)
+                return {};
+            seat = *second;
+        }
         skin = mapGlobeSeatedPose(figure->asset, seat, float(figure->bounds.maximum.y));
     }
     else if (figure->visible && figure->feet)
@@ -2326,6 +2336,9 @@ std::optional<MapBgfxMapView::VehiclePose> MapBgfxMapView::occupiedVehiclePose(M
         pose.basis.setColumn(1, QVector4D(float(-state.axisZ.x), float(-state.axisZ.y), float(-state.axisZ.z), 0.0f));
         pose.basis.setColumn(2, QVector4D(float(state.axisY.x), float(state.axisY.y), float(state.axisY.z), 0.0f));
         *seat = mapGlobeSeat(vehicle.kind);
+        if (vehicle.kind == MapGlobeVehicleKind::Motorbike && vehicle.wheel_states && this->motorbike_gpu.wheelRig())
+            mapGlobeTurnHandlebar(*seat, this->motorbike_gpu.wheelRig()->steeringPivot,
+                                  this->motorbike_gpu.wheelRig()->steeringAxis, (*vehicle.wheel_states)[0].steerAngle);
         return pose;
     }
     return std::nullopt;

@@ -96,7 +96,9 @@ int main()
             check(sitting.matrices.size() == std::size_t(asset.skin.nodes.size()), "one matrix per joint", int(kind));
             if (sitting.matrices.empty())
                 continue;
-            check((sitting.at("pelvis") - seat.hip).length() < 1e-4f, "hips on the seat");
+            const QVector3D slid = sitting.at("pelvis") - seat.hip;
+            check(std::abs(slid.x()) + std::abs(slid.y()) < 1e-4f && slid.z() > -1e-4f
+                && slid.z() < (kind == MapGlobeVehicleKind::Motorbike ? 0.09f : 1e-4f), "hips on the seat", slid.z());
             check(sitting.at("head").y() + (Height - 1.57f) * size < seat.headroom_y + 0.02f, "head under the roof", sitting.at("head").y());
             check(sitting.at("head").y() - seat.hip.y() > 0.5f, "sits upright", sitting.at("head").y());
             for (std::size_t s = 0; s < 2; ++s)
@@ -142,7 +144,51 @@ int main()
             check(off > 0.03f && off < 0.17f && palm.y() > hip.y(), "hands on the thighs", off);
         }
     }
-    check(!mapGlobePassengerSeat(MapGlobeVehicleKind::Motorbike), "no passenger on the motorbike");
+    // And behind him.
+    {
+        const MapGlobeVehicleAsset asset = person(1.0f);
+        const std::optional<MapGlobeSeat> seat = mapGlobePassengerSeat(MapGlobeVehicleKind::Motorbike);
+        check(seat.has_value(), "a second seat on the motorbike");
+        const Sitting driver{asset, mapGlobeSeatedPose(asset, mapGlobeSeat(MapGlobeVehicleKind::Motorbike), Height)};
+        const Sitting behind{asset, mapGlobeSeatedPose(asset, *seat, Height)};
+        check(behind.at("spine2").z() < driver.at("spine2").z() - 0.3f && behind.at("head").z() < driver.at("head").z() - 0.3f, "room between them",
+              driver.at("spine2").z() - behind.at("spine2").z());
+        for (const QString side : {"_L", "_R"})
+        {
+            const float outwards = side == "_L" ? -1.0f : 1.0f;
+            const QVector3D palm = 0.5f * (behind.at("finger1" + side) + behind.at("finger4" + side));
+            check((palm - driver.at("spine")).length() < 0.24f && outwards * palm.x() > 0.10f, "hands at his waist", (palm - driver.at("spine")).length());
+            check(outwards * behind.at("calf" + side).x() > 0.16f && behind.at("calf" + side).z() > behind.at("thigh" + side).z() + 0.2f, "knees beside him",
+                  behind.at("calf" + side).x());
+            check(behind.at("foot" + side).y() > driver.at("foot" + side).y() + 0.05f, "on pegs of his own");
+        }
+    }
+
+    // Both hands stay on the grips as far as the handlebar turns, for short arms too, and
+    // the rider goes along without a jerk.
+    for (const float size : {0.94f, 1.0f})
+    {
+        const MapGlobeVehicleAsset asset = person(size, size < 1.0f ? 0.95f : 1.0f);
+        std::optional<QVector3D> before;
+        float farthest = 0.0f, most = 0.0f;
+        for (int step = -55; step <= 55; ++step)
+        {
+            MapGlobeSeat seat = mapGlobeSeat(MapGlobeVehicleKind::Motorbike);
+            mapGlobeTurnHandlebar(seat, {0, 1.145f, .418f}, {0, .902f, -.431f}, step * 0.01);
+            const Sitting sitting{asset, mapGlobeSeatedPose(asset, seat, Height * size)};
+            for (std::size_t s = 0; s < 2; ++s)
+            {
+                const QString side = s == 0 ? "_L" : "_R";
+                farthest = std::max(farthest, (0.5f * (sitting.at("finger1" + side) + sitting.at("finger4" + side)) - seat.hands[s].grip).length());
+            }
+            if (before)
+                most = std::max(most, (sitting.at("head") - *before).length());
+            before = sitting.at("head");
+        }
+        check(farthest < 0.05f, "both hands on a turned handlebar", farthest);
+        check(most < 0.02f, "without a jerk", most);
+        std::printf("handlebar: palm %.3f m from the grip at most, head %.3f m per hundredth\n", double(farthest), double(most));
+    }
 
     // The hands go with the handlebar: to the right, the right one comes back.
     MapGlobeSeat turned = mapGlobeSeat(MapGlobeVehicleKind::Motorbike);

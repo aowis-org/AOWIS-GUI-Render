@@ -1467,6 +1467,13 @@ void MapGlobeTerrainPhysics::fallFromVehicle(MapGlobeWalking &walking)
     const double heading = std::atan2(dot(ahead, vectorOf(frame.east)), dot(ahead, vectorOf(frame.north))) * 180.0 / std::numbers::pi;
     if (!beginFall(Player, feet, heading, velocity, bike))
         return;
+    // Whoever sits behind him as well.
+    for (Companion &own : this->player_companions)
+        if (own.place == Companion::Place::Riding && beginFall(own.id, feet, heading, velocity, bike))
+        {
+            own.place = Companion::Place::OnFoot;
+            own.feet = this->falls.at(own.id).shown.feet;
+        }
     this->occupied_vehicle_id = 0;
     this->occupied_bounds = {};
     this->occupied_kind = MapGlobeVehicleKind::Sherp;

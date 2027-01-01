@@ -646,7 +646,7 @@ int main()
     CHECK(physics.advanceWalking(surface,rider,0,0,1.0/60,false)!=Step::Waiting);
 
     // The companion turns up beside the player, follows and crouches with him.
-    // On the motorbike there is no seat for him, but he is back afterwards.
+    // On the motorbike he sits behind the driver, and he is back on his feet afterwards.
     using Place = MapGlobeTerrainPhysics::Companion::Place;
     const std::function<double()> apart = [&]() {
         const GeoWgs84Ellipsoid::EcefPositionD a = physics.companions()[0].feet, b = rider.feetPosition();
@@ -662,10 +662,10 @@ int main()
     CHECK(walk(30,0,false) && physics.companions().size()==1 && physics.companions()[0].place==Place::OnFoot && physics.companions()[0].arrivals==1);
     CHECK(apart()>1.0 && apart()<3.5 && !physics.companions()[0].airborne);
     CHECK(physics.toggleMotorbikeDriving(surface,rider,bikeBounds,vehicles) && walk(5,0,false));
-    CHECK(physics.companions()[0].place==Place::OnFoot);
+    CHECK(physics.companions()[0].place==Place::Riding);
     for (int i=0;i<60;++i) CHECK(physics.advanceWalking(surface,rider,0,0,1.0/60,false)!=Step::Waiting);
     CHECK(physics.toggleMotorbikeDriving(surface,rider,bikeBounds,vehicles));
-    CHECK(walk(420,1,false) && apart()>1.2 && apart()<4.5 && physics.companions()[0].arrivals==1);
+    CHECK(walk(420,1,false) && apart()>1.2 && apart()<4.5 && physics.companions()[0].place==Place::OnFoot && physics.companions()[0].arrivals==2);
     rider.setCrouch(true);
     CHECK(walk(60,0,false) && rider.crouchShare()==1.0 && physics.companions()[0].crouched);
     const GeoWgs84Ellipsoid::EcefPositionD before = rider.feetPosition();
@@ -694,7 +694,7 @@ int main()
     CHECK(walk(60,0,false) && walk(300,-1,false) && walk(240,0,false));
     for (const MapGlobeTerrainPhysics::Companion &one : physics.companions())
     {
-        CHECK(one.place==Place::OnFoot && one.arrivals==1);
+        CHECK(one.place==Place::OnFoot && one.arrivals==(one.id==physics.companions()[0].id ? 2 : 1));
         const GeoWgs84Ellipsoid::EcefPositionD player = rider.feetPosition();
         CHECK(std::hypot(one.feet.x-player.x,one.feet.y-player.y,one.feet.z-player.z)<9.0);
         for (const MapGlobeTerrainPhysics::Companion &other : physics.companions())
