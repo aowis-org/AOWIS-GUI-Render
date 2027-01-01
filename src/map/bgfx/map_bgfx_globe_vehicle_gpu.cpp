@@ -1,8 +1,10 @@
 #include "map/bgfx/map_bgfx_globe_vehicle_gpu.h"
 #include "map/render/map_globe_character_eyes.h"
 #include "map/render/map_globe_vehicle_wheels.h"
+#include "map/render/map_parallel.h"
 #include "map/render/map_globe_vehicle_color.h"
 #include <array>
+#include <atomic>
 #include <algorithm>
 #include <cmath>
 #include <functional>
@@ -83,9 +85,19 @@ QImage detailImage(const MapGlobeVehicleAsset &asset, const MapGlobeVehicleMater
 }
 // The image and, below photos, every smaller size of it: without them fine
 // patterns flicker as soon as the figure is a few metres away.
-bgfx::TextureHandle createTexture(const QImage &image, bool smaller)
+struct Pixels
 {
-    std::vector<uchar> pixels(image.constBits(),image.constBits()+image.sizeInBytes());
+    std::shared_ptr<std::vector<uchar>> bytes;
+    int width = 0;
+    int height = 0;
+    bool smaller = false;
+};
+Pixels pixelsOf(const QImage &image, bool smaller)
+{
+    Pixels result{std::make_shared<std::vector<uchar>>(),image.width(),image.height(),smaller};
+    std::vector<uchar> &pixels = *result.bytes;
+    pixels.reserve(std::size_t(image.sizeInBytes())*(smaller ? 4 : 3)/3+64);
+    pixels.assign(image.constBits(),image.constBits()+image.sizeInBytes());
     std::size_t from = 0;
     int width = image.width(), height = image.height();
     while (smaller && (width > 1 || height > 1)) {
@@ -107,9 +119,15 @@ bgfx::TextureHandle createTexture(const QImage &image, bool smaller)
         width = half_width;
         height = half_height;
     }
-    return bgfx::createTexture2D(static_cast<uint16_t>(image.width()),static_cast<uint16_t>(image.height()),smaller,1,
-        bgfx::TextureFormat::RGBA8,smaller ? BGFX_SAMPLER_MIN_ANISOTROPIC : 0,
-        bgfx::copy(pixels.data(),static_cast<uint32_t>(pixels.size())));
+    return result;
+}
+std::uint64_t textureFlags(const Pixels &pixels) { return pixels.smaller ? BGFX_SAMPLER_MIN_ANISOTROPIC : 0; }
+// A part of the pixels for bgfx, which reads them later: they stay until then.
+const bgfx::Memory *lend(const Pixels &pixels, std::size_t from, std::size_t size)
+{
+    return bgfx::makeRef(pixels.bytes->data()+from,static_cast<uint32_t>(size),
+        [](void *, void *kept) { delete static_cast<std::shared_ptr<std::vector<uchar>> *>(kept); },
+        new std::shared_ptr<std::vector<uchar>>(pixels.bytes));
 }
 bgfx::VertexLayout vertexLayout()
 {
@@ -121,6 +139,31 @@ bgfx::VertexLayout vertexLayout()
     return layout;
 }
 }
+// A batch without its graphics resources, and what they are made of.
+struct MapBgfxGlobeVehicleGpu::Prepared
+{
+    struct Part
+    {
+        Batch batch;
+        std::vector<Vertex> vertices;
+        std::vector<quint32> indices;
+        std::vector<quint32> headless;
+        Pixels texture;
+        Pixels detail;
+        bool failed = false;
+    };
+    // Where the upload is: a part, one of its images, a size of that and a row.
+    std::vector<Part> parts;
+    std::size_t part = 0;
+    int image = 0;
+    bool begun = false;
+    std::size_t level_start = 0;
+    int level = 0;
+    int row = 0;
+    std::size_t bytes = 0;
+    std::size_t uploaded = 0;
+};
+void MapBgfxGlobeVehicleGpu::PreparedDeleter::operator()(Prepared *prepared) const { delete prepared; }
 MapBgfxGlobeVehicleGpu::Lasting::~Lasting()
 {
     if (bgfx::isValid(this->indices)) bgfx::destroy(this->indices);
@@ -169,13 +212,32 @@ bool MapBgfxGlobeVehicleGpu::upload(const MapGlobeVehicleAsset &asset, bool arti
         this->wheel_rig = mapGlobeMotorbikeWheelRig(asset);
     else if (articulateBuggy)
         this->wheel_rig = mapGlobeBuggyWheelRig(asset);
-    const bgfx::VertexLayout layout = vertexLayout();
+    const PreparedPointer prepared = prepare(asset,this->wheel_rig ? &*this->wheel_rig : nullptr,
+        this->entrance_rig ? &*this->entrance_rig : nullptr,{},nullptr);
+    if (!prepared || uploadPart(*prepared,std::numeric_limits<std::size_t>::max()) != Upload::Done) { clear(); return false; }
+    return true;
+}
+MapBgfxGlobeVehicleGpu::PreparedPointer MapBgfxGlobeVehicleGpu::prepareFigure(MapGlobeVehicleAsset &asset,
+    const std::function<bool(double)> &progress)
+{
+    QImage *const images = asset.images.data();
+    PreparedPointer result = prepare(asset,nullptr,nullptr,progress,images);
+    asset.images.clear();
+    return result;
+}
+MapBgfxGlobeVehicleGpu::PreparedPointer MapBgfxGlobeVehicleGpu::prepare(const MapGlobeVehicleAsset &asset,
+    const MapGlobeVehicleWheelRig *wheels, const MapGlobeVehicleEntranceRig *entrance,
+    const std::function<bool(double)> &progress, QImage *release)
+{
+    PreparedPointer result(new Prepared);
+    std::vector<MapGlobeVehicleMaterial> materials;
     for (qsizetype i = 0; i < asset.nodes.size(); ++i) {
         const MapGlobeVehicleNode &node = asset.nodes.at(i);
         if (node.mesh < 0 || node.mesh >= asset.meshes.size()) continue;
         const QMatrix3x3 normal = node.transform.normalMatrix();
         for (const MapGlobeVehiclePrimitive &primitive : asset.meshes[node.mesh]) {
-            std::vector<Vertex> vertices;
+            Prepared::Part part;
+            std::vector<Vertex> &vertices = part.vertices;
             // A skinned mesh stays indexed and keeps its rest pose here.
             // By the glTF rules its node's own transform does not count.
             const bool skinned = !primitive.joints.empty();
@@ -189,10 +251,10 @@ bool MapBgfxGlobeVehicleGpu::upload(const MapGlobeVehicleAsset &asset, bool arti
                         primitive.joints[std::size_t(k)],primitive.weights[std::size_t(k)]});
                 }
                 for (quint32 index : primitive.indices)
-                    if (index >= vertices.size()) { clear(); return false; }
+                    if (index >= vertices.size()) return {};
             }
             else for (quint32 index : primitive.indices) {
-                if (index >= static_cast<quint64>(primitive.vertices.size())) { clear(); return false; }
+                if (index >= static_cast<quint64>(primitive.vertices.size())) return {};
                 const MapGlobeVehicleVertex &v = primitive.vertices[index];
                 const QVector3D p = enu(node.transform.map(v.position));
                 const QVector3D n = enu(QVector3D(
@@ -202,69 +264,166 @@ bool MapBgfxGlobeVehicleGpu::upload(const MapGlobeVehicleAsset &asset, bool arti
                 vertices.push_back({p.x(),p.y(),p.z(),n.x(),n.y(),n.z(),v.uv.x(),v.uv.y(),0});
             }
             if (vertices.empty()) continue;
+            if (vertices.size()>std::numeric_limits<uint32_t>::max()/sizeof(Vertex)) return {};
             MapGlobeVehicleMaterial material;
             if (primitive.material >= 0 && primitive.material < asset.materials.size()) material = asset.materials[primitive.material];
-            const QImage image = materialImage(asset, material);
-            if (image.isNull() || image.width()>65535 || image.height()>65535 ||
-                image.sizeInBytes()>std::numeric_limits<uint32_t>::max() ||
-                vertices.size()>std::numeric_limits<uint32_t>::max()/sizeof(Vertex)) { clear(); return false; }
-            this->batches.emplace_back();
-            Batch &batch = this->batches.back();
-            batch.lasting = std::make_shared<Lasting>();
-            if (this->wheel_rig)
+            Batch &batch = part.batch;
+            if (wheels)
             {
-                batch.wheel = this->wheel_rig->nodeWheel.at(i);
-                if (!this->wheel_rig->nodeSuspension.isEmpty())
-                    batch.suspension = this->wheel_rig->nodeSuspension.at(i);
-                if (this->wheel_rig->collisionShape.motorcycle)
+                batch.wheel = wheels->nodeWheel.at(i);
+                if (!wheels->nodeSuspension.isEmpty())
+                    batch.suspension = wheels->nodeSuspension.at(i);
+                if (wheels->collisionShape.motorcycle)
                 {
-                    batch.steering = this->wheel_rig->nodeSteering.at(i);
-                    batch.frontSuspension = this->wheel_rig->nodeFrontSuspension.at(i);
+                    batch.steering = wheels->nodeSteering.at(i);
+                    batch.frontSuspension = wheels->nodeFrontSuspension.at(i);
                 }
             }
-            if (this->entrance_rig) batch.entrance_part = this->entrance_rig->nodePart.at(i);
+            if (entrance) batch.entrance_part = entrance->nodePart.at(i);
             batch.blend = material.alphaMode == QStringLiteral("BLEND");
             batch.material.metallic = material.metallic;
             batch.material.roughness = material.roughness;
             batch.material.emission = material.emission;
-            // Our own models carry baked openness (u) and dust (v), looked up
-            // in a small colour ramp (tools/vehicle-models in the GUI).
-            batch.material.baked = material.baseColorImage >= 0 && image.width() <= 64 && image.height() <= 32;
             // Painted metal, as opposed to bare metal, rubber or cloth.
             if (!batch.blend && material.metallic > 0.0f && material.metallic < 0.5f && material.roughness <= 0.6f)
                 batch.material.coat = material.metallic <= 0.2f ? 0.8f : 0.45f;
-            const bgfx::Memory *const vertexMemory = bgfx::copy(vertices.data(),static_cast<uint32_t>(vertices.size()*sizeof(Vertex)));
-            if (skinned) {
-                batch.skin = std::make_shared<const std::vector<SkinVertex>>(std::move(skin));
-                batch.cloth = !primitive.clothFreedom.empty() || !primitive.fibrePoint.empty();
-                batch.skinned_vertices = bgfx::createDynamicVertexBuffer(vertexMemory,layout);
-                batch.lasting->indices = bgfx::createIndexBuffer(bgfx::copy(primitive.indices.constData(),
-                    static_cast<uint32_t>(primitive.indices.size()*sizeof(quint32))),BGFX_BUFFER_INDEX32);
-                const std::vector<quint32> headless = mapGlobeIndicesWithoutHead(asset,primitive);
-                batch.lasting->only_head = headless.empty();
-                if (!headless.empty() && headless.size() < std::size_t(primitive.indices.size())) {
-                    batch.lasting->headless_indices = bgfx::createIndexBuffer(bgfx::copy(headless.data(),
-                        static_cast<uint32_t>(headless.size()*sizeof(quint32))),BGFX_BUFFER_INDEX32);
-                    if (!bgfx::isValid(batch.lasting->headless_indices)) { clear(); return false; }
-                }
-            }
-            else batch.vertices = bgfx::createVertexBuffer(vertexMemory,layout);
-            batch.lasting->texture = createTexture(image,image.width() > 64 || image.height() > 32);
-            const QImage detail = detailImage(asset,material);
-            if (!detail.isNull() && detail.width() <= 65535 && detail.height() <= 65535) {
-                batch.lasting->detail = createTexture(detail,true);
-                batch.material.detailed = bgfx::isValid(batch.lasting->detail);
-            }
             if (material.alphaMode == QStringLiteral("MASK"))
                 batch.material.alpha_cutoff = material.fibres ? std::clamp(material.alphaCutoff,0.05f,0.95f)
                                                             : 0.5f; // the texture is already cut
             batch.material.fibres = material.fibres;
             batch.material.eye = material.eye;
-            if (!(skinned ? bgfx::isValid(batch.skinned_vertices) && bgfx::isValid(batch.lasting->indices) : bgfx::isValid(batch.vertices))
-                || !bgfx::isValid(batch.lasting->texture)) { clear(); return false; }
+            if (skinned) {
+                batch.skin = std::make_shared<const std::vector<SkinVertex>>(std::move(skin));
+                batch.cloth = !primitive.clothFreedom.empty() || !primitive.fibrePoint.empty();
+                part.indices.assign(primitive.indices.cbegin(),primitive.indices.cend());
+                part.headless = mapGlobeIndicesWithoutHead(asset,primitive);
+            }
+            result->parts.push_back(std::move(part));
+            materials.push_back(material);
         }
     }
-    return !this->batches.empty();
+    // The images, each given back after its last use.
+    std::vector<std::atomic<int>> uses(std::size_t(asset.images.size()));
+    const std::function<void(int, int)> count = [&uses](int image, int change) {
+        if (image >= 0 && std::size_t(image) < uses.size()) uses[std::size_t(image)] += change;
+    };
+    for (const MapGlobeVehicleMaterial &material : materials)
+        for (int image : {material.baseColorImage,material.normalImage,material.roughnessImage}) count(image,1);
+    std::atomic<std::size_t> finished{0};
+    std::atomic<bool> wanted{true};
+    mapForEachInParallel(result->parts.size(),[&](std::size_t i) {
+        if (!wanted) return;
+        Prepared::Part &part = result->parts[i];
+        const MapGlobeVehicleMaterial &material = materials[i];
+        const QImage image = materialImage(asset,material);
+        if (image.isNull() || image.width()>65535 || image.height()>65535 ||
+            image.sizeInBytes()>std::numeric_limits<uint32_t>::max()/2) { part.failed = true; return; }
+        // Our own models carry baked openness (u) and dust (v), looked up
+        // in a small colour ramp (tools/vehicle-models in the GUI).
+        part.batch.material.baked = material.baseColorImage >= 0 && image.width() <= 64 && image.height() <= 32;
+        part.texture = pixelsOf(image,image.width() > 64 || image.height() > 32);
+        const QImage detail = detailImage(asset,material);
+        if (!detail.isNull() && detail.width() <= 65535 && detail.height() <= 65535) part.detail = pixelsOf(detail,true);
+        if (release)
+            for (int used : {material.baseColorImage,material.normalImage,material.roughnessImage})
+                if (used >= 0 && std::size_t(used) < uses.size() && --uses[std::size_t(used)] == 0) release[used] = QImage();
+        if (progress && !progress(double(++finished)/double(result->parts.size()))) wanted = false;
+    });
+    if (!wanted || result->parts.empty()) return {};
+    for (const Prepared::Part &part : result->parts) {
+        if (part.failed) return {};
+        result->bytes += part.texture.bytes->size()+(part.detail.bytes ? part.detail.bytes->size() : 0)
+            +part.vertices.size()*sizeof(Vertex)+(part.indices.size()+part.headless.size())*sizeof(quint32);
+    }
+    return result;
+}
+double MapBgfxGlobeVehicleGpu::uploadedShare(const Prepared &prepared)
+{
+    return prepared.bytes == 0 ? 1.0 : std::min(1.0,double(prepared.uploaded)/double(prepared.bytes));
+}
+MapBgfxGlobeVehicleGpu::Upload MapBgfxGlobeVehicleGpu::uploadPart(Prepared &prepared, std::size_t most_bytes)
+{
+    // Images up to this size go at once.
+    constexpr std::size_t small = 3u << 20;
+    const bgfx::VertexLayout layout = vertexLayout();
+    const std::size_t before = prepared.uploaded;
+    const std::function<Upload()> fail = [this]() { clear(); return Upload::Failed; };
+    while (prepared.part < prepared.parts.size()) {
+        if (prepared.uploaded-before >= most_bytes) return Upload::Continues;
+        Prepared::Part &part = prepared.parts[prepared.part];
+        if (!prepared.begun) {
+            this->batches.push_back(part.batch);
+            Batch &batch = this->batches.back();
+            batch.lasting = std::make_shared<Lasting>();
+            const bgfx::Memory *const vertexMemory = bgfx::copy(part.vertices.data(),static_cast<uint32_t>(part.vertices.size()*sizeof(Vertex)));
+            if (batch.skin) {
+                batch.skinned_vertices = bgfx::createDynamicVertexBuffer(vertexMemory,layout);
+                batch.lasting->indices = bgfx::createIndexBuffer(bgfx::copy(part.indices.data(),
+                    static_cast<uint32_t>(part.indices.size()*sizeof(quint32))),BGFX_BUFFER_INDEX32);
+                batch.lasting->only_head = part.headless.empty();
+                if (!part.headless.empty() && part.headless.size() < part.indices.size()) {
+                    batch.lasting->headless_indices = bgfx::createIndexBuffer(bgfx::copy(part.headless.data(),
+                        static_cast<uint32_t>(part.headless.size()*sizeof(quint32))),BGFX_BUFFER_INDEX32);
+                    if (!bgfx::isValid(batch.lasting->headless_indices)) return fail();
+                }
+            }
+            else batch.vertices = bgfx::createVertexBuffer(vertexMemory,layout);
+            if (!(batch.skin ? bgfx::isValid(batch.skinned_vertices) && bgfx::isValid(batch.lasting->indices) : bgfx::isValid(batch.vertices)))
+                return fail();
+            prepared.uploaded += part.vertices.size()*sizeof(Vertex)+(part.indices.size()+part.headless.size())*sizeof(quint32);
+            prepared.begun = true;
+            prepared.image = 0;
+            continue;
+        }
+        Batch &batch = this->batches.back();
+        Pixels &pixels = prepared.image == 0 ? part.texture : part.detail;
+        bgfx::TextureHandle &texture = prepared.image == 0 ? batch.lasting->texture : batch.lasting->detail;
+        bool complete = !pixels.bytes;
+        if (!complete && !bgfx::isValid(texture)) {
+            const std::size_t size = pixels.bytes->size();
+            const bool whole = size <= small || size <= most_bytes-(prepared.uploaded-before);
+            texture = whole
+                ? bgfx::createTexture2D(static_cast<uint16_t>(pixels.width),static_cast<uint16_t>(pixels.height),pixels.smaller,1,
+                      bgfx::TextureFormat::RGBA8,textureFlags(pixels),lend(pixels,0,size))
+                : bgfx::createTexture2D(static_cast<uint16_t>(pixels.width),static_cast<uint16_t>(pixels.height),pixels.smaller,1,
+                      bgfx::TextureFormat::RGBA8,textureFlags(pixels));
+            if (!bgfx::isValid(texture)) {
+                if (prepared.image == 0) return fail();
+                complete = true; // it does without relief
+                prepared.uploaded += size;
+            }
+            else if (whole) {
+                complete = true;
+                prepared.uploaded += size;
+            }
+            prepared.level = prepared.row = 0;
+            prepared.level_start = 0;
+        }
+        else if (!complete) {
+            // Some rows of one of its sizes.
+            const int width = std::max(1,pixels.width >> prepared.level), height = std::max(1,pixels.height >> prepared.level);
+            const std::size_t row_bytes = std::size_t(width)*4, left = most_bytes-(prepared.uploaded-before);
+            const int rows = int(std::min(std::size_t(height-prepared.row),std::max<std::size_t>(1,left/row_bytes)));
+            bgfx::updateTexture2D(texture,0,static_cast<uint8_t>(prepared.level),0,static_cast<uint16_t>(prepared.row),
+                static_cast<uint16_t>(width),static_cast<uint16_t>(rows),
+                lend(pixels,prepared.level_start+std::size_t(prepared.row)*row_bytes,std::size_t(rows)*row_bytes));
+            prepared.uploaded += std::size_t(rows)*row_bytes;
+            prepared.row += rows;
+            if (prepared.row == height) {
+                prepared.level_start += std::size_t(height)*row_bytes;
+                prepared.row = 0;
+                ++prepared.level;
+                complete = prepared.level_start >= pixels.bytes->size();
+            }
+        }
+        if (!complete) continue;
+        if (prepared.image == 0) { prepared.image = 1; pixels = {}; continue; }
+        batch.material.detailed = bgfx::isValid(batch.lasting->detail);
+        part = {};
+        prepared.begun = false;
+        ++prepared.part;
+    }
+    return this->batches.empty() ? Upload::Failed : Upload::Done;
 }
 void MapBgfxGlobeVehicleGpu::pose(std::span<const QMatrix4x4> skinMatrices, std::span<const PosedVertex> cloth)
 {

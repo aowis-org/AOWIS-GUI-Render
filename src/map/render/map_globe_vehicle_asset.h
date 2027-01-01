@@ -3,6 +3,7 @@
 
 #include "map/render/map_globe_vehicle_collision.h"
 
+#include <functional>
 #include <vector>
 #include <array>
 
@@ -162,7 +163,10 @@ MapGlobeVehicleBounds mapGlobeVehicleEntranceBounds(const MapGlobeVehicleBounds 
 // Loads embedded, uncompressed GLB 2.0 triangle meshes. Node transforms are
 // accumulated in asset space; mesh data is shared between node instances.
 bool mapGlobeLoadVehicleAsset(const QString &path, MapGlobeVehicleAsset &asset, QString &error);
-bool mapGlobeLoadVehicleAsset(const QByteArray &glb, MapGlobeVehicleAsset &asset, QString &error);
+// `progress` hears from 0 to 1 how far it is, from several threads, and returns
+// false to give up.
+bool mapGlobeLoadVehicleAsset(const QByteArray &glb, MapGlobeVehicleAsset &asset, QString &error,
+                              const std::function<bool(double)> &progress = {});
 // Exact bounds of the indexed, node-transformed model vertices; unreferenced
 // vertices and non-mesh scene nodes cannot enlarge the collider.
 std::optional<MapGlobeVehicleBounds> mapGlobeVehicleBounds(const MapGlobeVehicleAsset &asset);

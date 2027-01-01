@@ -843,6 +843,8 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
                        0xffffffffu);
     }
 
+    if (this->figure_loading)
+        progressNotice(canvas, cache, inputs, palette, tr("Loading the figure"), {}, *this->figure_loading, NoticePlace::Bottom);
     if (this->walking_active)
     {
         // Walking hides the ordinary map controls. The menus are the only
@@ -1149,26 +1151,25 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
     legendPanel(canvas, cache, inputs, palette);
     comboPopup(canvas, cache, inputs, palette);
     paletteMenu(canvas, cache, inputs, palette);
-    benchmarkNotice(canvas, cache, inputs, palette);
+    if (!inputs.benchmark_title.isEmpty())
+        progressNotice(canvas, cache, inputs, palette, inputs.benchmark_title, inputs.benchmark_detail, inputs.benchmark_progress, NoticePlace::Top);
     tooltipBox(canvas, cache, inputs, palette);
 }
 
-void MapBgfxHud::benchmarkNotice(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
-                                 const FrameInputs &inputs, const Palette &palette)
+void MapBgfxHud::progressNotice(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache, const FrameInputs &inputs, const Palette &palette,
+                                const QString &heading, const QString &line, double progress, NoticePlace place)
 {
-    if (inputs.benchmark_title.isEmpty())
-        return;
     const double available = inputs.viewport.width() - 2.0 * MarginPx - 2.0 * FramePaddingPx;
     if (available < 1.0)
         return;
     const int max_text_width = int(std::floor(available));
     const QString title = QFontMetricsF(this->bold_font).elidedText(
-        inputs.benchmark_title, Qt::ElideRight, max_text_width);
+        heading, Qt::ElideRight, max_text_width);
     const QString detail = QFontMetricsF(this->font).elidedText(
-        inputs.benchmark_detail, Qt::ElideRight, max_text_width);
+        line, Qt::ElideRight, max_text_width);
     const QSizeF title_size = cache->measure(title, this->bold_font);
     const QSizeF detail_size = cache->measure(detail, this->font);
-    const bool has_progress = inputs.benchmark_progress >= 0.0;
+    const bool has_progress = progress >= 0.0;
     const double content_width = std::min(available,
         std::max({title_size.width(), detail_size.width(), has_progress ? 220.0 : 0.0}));
     const double width = std::ceil(content_width + 2.0 * FramePaddingPx);
@@ -1176,8 +1177,10 @@ void MapBgfxHud::benchmarkNotice(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *
         + (detail.isEmpty() ? 0.0 : detail_size.height() + 3.0)
         + (has_progress ? BusyBarHeightPx + 5.0 : 0.0));
     // Reserve the existing top row for map controls and download activity.
-    const double top = MarginPx + buttonHeight(cache)
-        + 2.0 * std::max(FramePaddingPx, DownloadMarginVerticalPx) + PanelSpacingPx;
+    // At the bottom it stays above what lies along that edge.
+    const double top = place == NoticePlace::Bottom ? std::floor(inputs.viewport.height() * 0.88 - height)
+        : MarginPx + buttonHeight(cache)
+            + 2.0 * std::max(FramePaddingPx, DownloadMarginVerticalPx) + PanelSpacingPx;
     const MapBgfxHudRect panel{std::floor((inputs.viewport.width() - width) * 0.5),
                                top, width, height};
     // Informational only; do not create hit boxes or steal navigation input.
@@ -1199,7 +1202,7 @@ void MapBgfxHud::benchmarkNotice(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *
         const MapBgfxHudRect track{panel.x + FramePaddingPx, y + 5.0,
                                    content_width, BusyBarHeightPx};
         canvas->fillRoundedRect(track, 2.0, withAlpha(palette.border, 110));
-        const double fill = track.width * std::clamp(inputs.benchmark_progress, 0.0, 1.0);
+        const double fill = track.width * std::clamp(progress, 0.0, 1.0);
         if (fill > 0.0)
             canvas->fillRoundedRect({track.x, track.y, fill, track.height}, 2.0, palette.highlight);
     }

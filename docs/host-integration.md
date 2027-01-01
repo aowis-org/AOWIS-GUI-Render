@@ -302,6 +302,11 @@ follows, but shows nobody.
 `setPlayerFigureSource()` lets the host offer another GLB of this kind instead;
 the built-in one is used if that is unusable.
 
+A figure is read, decoded and prepared in another thread, so both sources must be safe to call there. Then
+it goes to the graphics card in portions of 12 MB per frame (`MapBgfxGlobeVehicleGpu::prepareFigure()`,
+`uploadPart()`). The map goes on meanwhile; the HUD shows a bar if it takes longer than 0.3 s, and the figure
+appears when it is complete.
+
 In a vehicle's chase view the same figure sits in the driver's seat and moves with
 the simulated body; it is hidden in the cockpit view and when the camera falls back
 to the seat. `mapGlobeSeat()` in `map_globe_character_seat.cpp` gives hips, grips

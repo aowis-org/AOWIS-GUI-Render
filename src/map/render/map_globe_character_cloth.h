@@ -23,7 +23,10 @@ public:
     ~MapGlobeCharacterCloth();
     MapGlobeCharacterCloth(const MapGlobeCharacterCloth &) = delete;
     MapGlobeCharacterCloth &operator=(const MapGlobeCharacterCloth &) = delete;
+    MapGlobeCharacterCloth(MapGlobeCharacterCloth &&other) noexcept;
+    MapGlobeCharacterCloth &operator=(MapGlobeCharacterCloth &&other) noexcept;
 
+    // Works in any thread, as long as only one uses this object.
     void build(const MapGlobeVehicleAsset &asset);
     void clear();
     // Sitting down gathers long clothing around the legs, and there is no ground at

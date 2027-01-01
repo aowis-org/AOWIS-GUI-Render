@@ -4,6 +4,7 @@
 #include "physics/cloth.h"
 #endif
 
+#include <utility>
 #include <QDebug>
 
 #include <algorithm>
@@ -196,6 +197,16 @@ struct MapGlobeCharacterCloth::Impl
 
 MapGlobeCharacterCloth::MapGlobeCharacterCloth() : impl(std::make_unique<Impl>()) {}
 MapGlobeCharacterCloth::~MapGlobeCharacterCloth() = default;
+// What has moved away is empty, not unusable.
+MapGlobeCharacterCloth::MapGlobeCharacterCloth(MapGlobeCharacterCloth &&other) noexcept
+    : impl(std::exchange(other.impl, std::make_unique<Impl>()))
+{
+}
+MapGlobeCharacterCloth &MapGlobeCharacterCloth::operator=(MapGlobeCharacterCloth &&other) noexcept
+{
+    std::swap(this->impl, other.impl);
+    return *this;
+}
 
 void MapGlobeCharacterCloth::clear()
 {

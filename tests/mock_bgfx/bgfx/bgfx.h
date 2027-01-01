@@ -126,6 +126,13 @@ struct BufferUpdate
     std::uint32_t first_element = 0;
     std::vector<std::uint8_t> bytes;
 };
+struct TextureUpdate
+{
+    std::uint16_t handle = 0xffff;
+    unsigned mip = 0, row = 0, width = 0, height = 0;
+    std::vector<std::uint8_t> bytes;
+};
+inline std::vector<TextureUpdate> texture_updates;
 inline std::vector<BufferUpdate> vertex_update_history;
 inline std::vector<BufferUpdate> index_update_history;
 inline unsigned int vertex_updates = 0;
@@ -178,6 +185,7 @@ inline void reset()
     vertex_updates = 0;
     index_updates = 0;
     vertex_update_history.clear();
+    texture_updates.clear();
     index_update_history.clear();
     uploaded_bytes = 0;
     created_uniforms = 0;
@@ -267,6 +275,14 @@ inline const Memory *makeRef(const void *data, std::uint32_t bytes)
         std::memcpy(memory->bytes.data(), data, bytes);
     return memory;
 }
+using ReleaseFn = void (*)(void *data, void *user_data);
+// The mock has used the bytes at once.
+inline const Memory *makeRef(const void *data, std::uint32_t bytes, ReleaseFn release, void *user_data = nullptr)
+{
+    const Memory *memory = makeRef(data, bytes);
+    release(const_cast<void *>(data), user_data);
+    return memory;
+}
 inline IndexBufferHandle createIndexBuffer(const Memory *memory, std::uint16_t = 0)
 {
     ++mock::created_static_index_buffers;
@@ -335,6 +351,12 @@ inline TextureHandle createTexture2D(std::uint16_t, std::uint16_t, bool has_mips
         return {0xffff};
     ++mock::created_textures;
     return {mock::next_handle++};
+}
+inline void updateTexture2D(TextureHandle handle, std::uint16_t, std::uint8_t mip, std::uint16_t, std::uint16_t y,
+                            std::uint16_t width, std::uint16_t height, const Memory *memory, std::uint16_t = UINT16_MAX)
+{
+    mock::texture_updates.push_back({handle.idx, mip, y, width, height, memory->bytes});
+    delete memory;
 }
 inline void destroy(VertexBufferHandle) { ++mock::destroyed_static_vertex_buffers; }
 inline void destroy(FrameBufferHandle) { ++mock::destroyed_frame_buffers; }

@@ -5,6 +5,7 @@
 #include "map/bgfx/map_bgfx_globe_vehicle_lighting.h"
 #include <bgfx/bgfx.h>
 #include <array>
+#include <functional>
 #include <memory>
 #include <span>
 #include <vector>
@@ -22,6 +23,17 @@ public:
     // The same figure again: with its own pose, but the images and everything
     // else that never changes only once on the graphics card.
     bool uploadLike(const MapBgfxGlobeVehicleGpu &other);
+    // The same in two parts, so that a large figure does not stop the map. What takes
+    // long works in any thread and never touches bgfx; `asset` loses its images on the
+    // way. `progress` as in mapGlobeLoadVehicleAsset(). Null if it is unusable.
+    struct Prepared;
+    struct PreparedDeleter { void operator()(Prepared *prepared) const; };
+    using PreparedPointer = std::unique_ptr<Prepared, PreparedDeleter>;
+    static PreparedPointer prepareFigure(MapGlobeVehicleAsset &asset, const std::function<bool(double)> &progress = {});
+    // Then, frame by frame on the render thread, about `most_bytes` at a time.
+    enum class Upload { Continues, Done, Failed };
+    Upload uploadPart(Prepared &prepared, std::size_t most_bytes);
+    static double uploadedShare(const Prepared &prepared);
     void clear();
     // Moves a skinned figure's vertices (one matrix per slot of the asset's
     // skin, GLB axes) before it is drawn in this frame. No effect without skin.
@@ -89,6 +101,9 @@ private:
         bool steering = false;
         bool frontSuspension = false;
     };
+    static PreparedPointer prepare(const MapGlobeVehicleAsset &asset, const MapGlobeVehicleWheelRig *wheels,
+                                   const MapGlobeVehicleEntranceRig *entrance, const std::function<bool(double)> &progress,
+                                   QImage *release);
     std::vector<Batch> batches;
     std::optional<MapGlobeVehicleWheelRig> wheel_rig;
     std::optional<MapGlobeVehicleEntranceRig> entrance_rig;

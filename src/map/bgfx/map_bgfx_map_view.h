@@ -58,6 +58,7 @@
 #include <QTimer>
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -284,7 +285,8 @@ public:
     void removeAllPlaced();
     // A figure of the host's (a GLB as in docs/host-integration.md) for the
     // walking player instead of :/characters/explorer.glb, which remains if
-    // the source returns nothing usable. Asked once, when first needed.
+    // the source returns nothing usable. Asked once, in another thread, when
+    // first needed.
     void setPlayerFigureSource(std::function<QByteArray()> source)
     {
         this->player_figure_source = std::move(source);
@@ -778,6 +780,19 @@ private:
         const std::vector<MapBgfxGlobeVehicleDrawPose> &poses, const MapBgfxGlobeGpu::Input &resources);
     MapBgfxGlobeVehicleLighting vehicle_lighting;
     bool vehicle_lighting_attempted = false;
+    // A figure being read and prepared in a thread of its own. The view only
+    // looks at `figure` and `prepared` once that has `finished`.
+    struct FigureLoad
+    {
+        std::atomic<bool> wanted{true};
+        std::atomic<bool> finished{false};
+        std::atomic<double> progress{0.0}; // of everything, upload included
+        QElapsedTimer since;
+        MapGlobeVehicleAsset asset;
+        MapGlobeVehicleBounds rest;
+        MapGlobeCharacterCloth cloth;
+        MapBgfxGlobeVehicleGpu::PreparedPointer prepared; // null if it is unusable
+    };
     // The player as seen from behind, on foot or in the seat of a vehicle.
     struct PlayerFigure
     {
@@ -800,6 +815,7 @@ private:
         bool upload_attempted = false;
         bool ready = false;
         bool visible = false;
+        std::shared_ptr<FigureLoad> load; // while it is on its way
         void clear();
     };
     PlayerFigure player_figure;
@@ -830,11 +846,21 @@ private:
     void advanceCompanionFigures(const MapGlobeWalking &walking, double seconds);
     void advanceCompanionFigure(CompanionFigure &own, const MapGlobeTerrainPhysics::Companion &companion,
                                 const MapGlobeWalking &walking, double seconds);
-    bool preparePlayerFigure(PlayerFigure &figure, const QByteArray &glb, QString &error);
+    // The first of the sources with a usable figure.
+    using FigureSources = std::vector<std::function<QByteArray()>>;
+    void startFigureLoad(PlayerFigure &figure, const FigureSources &sources);
+    static void readFigure(FigureLoad &load, const FigureSources &sources);
+    static bool readFigure(FigureLoad &load, const QByteArray &glb, QString &error);
+    // Once per frame: takes what has been read to the graphics card, in
+    // portions, and tells the HUD how far everything is.
+    void advanceFigureLoads();
+    void finishFigureLoad(PlayerFigure &figure);
+    // True once it can be drawn; the first call starts loading it.
     bool loadPlayerFigure();
     bool loadCompanionFigure(CompanionFigure &own);
     // What all who look like this copy; the player's own figure if it is his.
-    PlayerFigure &figureTemplate(const QString &model);
+    // Null while it is being loaded.
+    const PlayerFigure *figureTemplate(const QString &model);
     std::map<QString, std::unique_ptr<PlayerFigure>> figure_templates; // by FigureModel::id
     std::function<std::vector<FigureModel>()> figure_model_source;
     std::vector<FigureModel> figure_models; // as in the menu
@@ -864,6 +890,7 @@ private:
     void appendSeatedFigure(PlayerFigure &figure, const MapGlobeSeat &seat, const MapGlobeVehiclePlacement &vehicle,
                             MapBgfxGlobeVehicleDrawPose pose, std::vector<MapBgfxGlobeVehicleDrawPose> &poses);
     QThreadPool figure_model_worker;
+    QThreadPool figure_loader;
     bool vehicle_upload_attempted = false;
     bool vehicle_ready = false;
     mutable MapBgfxGlobeNetwork globe_network;

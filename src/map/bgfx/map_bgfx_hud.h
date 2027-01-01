@@ -21,6 +21,7 @@
 
 #include <array>
 #include <functional>
+#include <optional>
 
 // Native bgfx HUD of the Map Monitor (Phase 1 slices 6a and 6b, globe
 // controls Phase 3 slice 5).
@@ -297,6 +298,8 @@ public:
         QImage picture;
     };
     void setPeople(const QVector<Person> &people) { this->people = people; }
+    // A figure is on its way, this far from 0 to 1.
+    void setFigureLoading(std::optional<double> share) { this->figure_loading = share; }
     // Offers to remove everything.
     void setAnythingPlaced(bool placed) { this->anything_placed = placed; }
     enum class PersonChoice { Stand, Roam, Follow, Remove, Place };
@@ -333,7 +336,7 @@ public:
     bool animating() const
     {
         return this->tiles_active > 0 || this->tiles_queued > 0 || this->terrain_active > 0
-            || this->terrain_queued > 0 || this->tooltip_waiting
+            || this->terrain_queued > 0 || this->tooltip_waiting || this->figure_loading
             || (this->globe.visible && this->globe.mesh_active) || this->mesh_panel_shown
             || (this->help_open && this->help_auto_close_s > 0.0);
     }
@@ -593,8 +596,10 @@ private:
     QString walkingHints() const;
     void buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
                    const FrameInputs &inputs, const Palette &palette);
-    void benchmarkNotice(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
-                         const FrameInputs &inputs, const Palette &palette);
+    // In the middle: a title, a line below it and a bar, each if there is any.
+    enum class NoticePlace { Top, Bottom };
+    void progressNotice(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache, const FrameInputs &inputs, const Palette &palette,
+                        const QString &heading, const QString &line, double progress, NoticePlace place);
     void drawPanel(MapBgfxHudCanvas *canvas, const MapBgfxHudRect &rect, const Palette &palette);
     void drawButton(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
                     const MapBgfxHudRect &rect, const QString &label, const Target &target,
@@ -737,6 +742,7 @@ private:
     Interaction interaction = Interaction::None;
     QVector<Person> people;
     bool anything_placed = false;
+    std::optional<double> figure_loading;
     bool placing = false;
     bool placing_failed = false;
     bool person_menu_open = false;

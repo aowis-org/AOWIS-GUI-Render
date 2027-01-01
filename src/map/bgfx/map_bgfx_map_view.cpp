@@ -466,6 +466,10 @@ MapBgfxMapView::~MapBgfxMapView()
     if (MapRenderDiagnostics::enabled())
         qInfo() << "AOWIS map shutdown: bgfx surface destructor starting";
     stopFrameLoop();
+    // Nobody waits for figures that are still being read.
+    for (const std::pair<const QString, std::unique_ptr<PlayerFigure>> &one : this->figure_templates)
+        one.second->clear();
+    this->player_figure.clear();
 #ifdef Q_OS_WASM
     if (g_bgfx_frame_loop_surface == this)
         g_bgfx_frame_loop_surface = nullptr;
@@ -1046,6 +1050,9 @@ void MapBgfxMapView::PlayerFigure::clear()
     this->cloth.clear();
     this->face.clear();
     this->asset = {};
+    if (this->load)
+        this->load->wanted = false;
+    this->load.reset();
     this->upload_attempted = false;
     this->ready = false;
 }
@@ -1217,30 +1224,86 @@ void MapBgfxMapView::advanceCompanionFigure(CompanionFigure &own, const MapGlobe
     requestRedraw();
 }
 
-bool MapBgfxMapView::preparePlayerFigure(PlayerFigure &figure, const QByteArray &glb, QString &error)
+bool MapBgfxMapView::readFigure(FigureLoad &load, const QByteArray &glb, QString &error)
 {
-    figure.gpu.clear();
-    figure.cloth.clear();
-    figure.ready = false;
-    if (!mapGlobeLoadVehicleAsset(glb, figure.asset, error))
+    // About the time that each part takes; the rest is the upload.
+    const std::function<std::function<bool(double)>(double, double)> part = [&load](double from, double to)
+    {
+        return [&load, from, to](double share)
+        {
+            // Heard from several threads: never backwards.
+            const double now = from + (to - from) * share;
+            double shown = load.progress;
+            while (shown < now && !load.progress.compare_exchange_weak(shown, now))
+            {
+            }
+            return load.wanted.load();
+        };
+    };
+    load.asset = {};
+    if (!mapGlobeLoadVehicleAsset(glb, load.asset, error, part(0.05, 0.35)))
         return false;
-    const std::optional<MapGlobeVehicleBounds> rest = mapGlobeVehicleBounds(figure.asset);
-    figure.animator.useStridesOf(figure.asset);
-    if (!rest || figure.animator.skinMatrices(figure.asset).empty())
+    const std::optional<MapGlobeVehicleBounds> rest = mapGlobeVehicleBounds(load.asset);
+    MapGlobeCharacterAnimator animator;
+    animator.useStridesOf(load.asset);
+    if (!rest || animator.skinMatrices(load.asset).empty())
     {
         error = QStringLiteral("No figure with a skeleton and the clips idle, walk, run and air");
         return false;
     }
-    if (!figure.gpu.upload(figure.asset, false))
+    load.rest = *rest;
+    load.cloth.build(load.asset);
+    load.prepared = MapBgfxGlobeVehicleGpu::prepareFigure(load.asset, part(0.35, 0.80));
+    if (!load.prepared)
+        error = QStringLiteral("Cannot prepare the figure");
+    return load.prepared != nullptr;
+}
+
+void MapBgfxMapView::readFigure(FigureLoad &load, const FigureSources &sources)
+{
+    for (const std::function<QByteArray()> &source : sources)
     {
-        error = QStringLiteral("Cannot upload the figure");
-        return false;
+        const QByteArray glb = load.wanted && source ? source() : QByteArray();
+        QString error;
+        if (glb.isEmpty() || readFigure(load, glb, error))
+        {
+            if (!glb.isEmpty())
+                break;
+            continue;
+        }
+        if (load.wanted)
+            qWarning() << "A figure is unusable:" << error;
     }
-    figure.cloth.build(figure.asset);
+    load.finished = true;
+}
+
+void MapBgfxMapView::startFigureLoad(PlayerFigure &figure, const FigureSources &sources)
+{
+    figure.upload_attempted = true;
+    figure.ready = false;
+    figure.load = std::make_shared<FigureLoad>();
+    figure.load->since.start();
+#ifdef Q_OS_WASM
+    readFigure(*figure.load, sources);
+#else
+    this->figure_loader.setMaxThreadCount(1);
+    this->figure_loader.start([load = figure.load, sources]() { readFigure(*load, sources); });
+#endif
+    requestRedraw();
+}
+
+void MapBgfxMapView::finishFigureLoad(PlayerFigure &figure)
+{
+    FigureLoad &load = *figure.load;
+    figure.asset = std::move(load.asset);
+    figure.cloth = std::move(load.cloth);
+    figure.cloth.restart();
+    figure.cloth_seconds = 0.0;
+    figure.animator.useStridesOf(figure.asset);
     figure.face.bind(figure.asset, 0);
     figure.eyes.bind(figure.asset);
     // Arms and legs reach out of the rest pose, a jump lifts the feet.
-    figure.bounds = *rest;
+    figure.bounds = load.rest;
     figure.bounds.minimum.x -= 0.3;
     figure.bounds.maximum.x += 0.3;
     figure.bounds.minimum.z -= 0.7;
@@ -1249,9 +1312,46 @@ bool MapBgfxMapView::preparePlayerFigure(PlayerFigure &figure, const QByteArray 
     figure.low_bounds = figure.bounds;
     figure.low_bounds.minimum = {std::min(figure.bounds.minimum.x, -0.95), -0.9, -1.6};
     figure.low_bounds.maximum = {std::max(figure.bounds.maximum.x, 0.95), figure.bounds.maximum.y, 1.6};
-    figure.asset.images.clear();
     figure.ready = true;
-    return true;
+}
+
+void MapBgfxMapView::advanceFigureLoads()
+{
+    // More at once would be seen as a stutter.
+    constexpr std::size_t MostBytesPerFrame = 12u << 20;
+    constexpr qint64 ShownAfterMs = 300;
+    std::vector<PlayerFigure *> figures{&this->player_figure};
+    for (const std::pair<const QString, std::unique_ptr<PlayerFigure>> &one : this->figure_templates)
+        figures.push_back(one.second.get());
+    std::optional<double> shown;
+    bool uploaded = false; // one per frame
+    for (PlayerFigure *const figure : figures)
+    {
+        if (!figure->load)
+            continue;
+        FigureLoad &load = *figure->load;
+        if (load.finished && !uploaded)
+        {
+            uploaded = true;
+            const MapBgfxGlobeVehicleGpu::Upload state = load.prepared
+                ? figure->gpu.uploadPart(*load.prepared, MostBytesPerFrame) : MapBgfxGlobeVehicleGpu::Upload::Failed;
+            if (state == MapBgfxGlobeVehicleGpu::Upload::Done)
+                finishFigureLoad(*figure);
+            else if (state == MapBgfxGlobeVehicleGpu::Upload::Failed)
+                qWarning() << "A figure cannot be shown";
+            if (state != MapBgfxGlobeVehicleGpu::Upload::Continues)
+            {
+                figure->load.reset();
+                requestRedraw();
+                continue;
+            }
+            load.progress = 0.80 + 0.20 * MapBgfxGlobeVehicleGpu::uploadedShare(*load.prepared);
+        }
+        if (load.since.elapsed() >= ShownAfterMs)
+            shown = std::min(shown.value_or(1.0), load.progress.load());
+        requestRedraw();
+    }
+    this->hud.setFigureLoading(shown);
 }
 
 namespace
@@ -1270,27 +1370,25 @@ QByteArray explorerFigure()
 }
 }
 
-MapBgfxMapView::PlayerFigure &MapBgfxMapView::figureTemplate(const QString &model)
+const MapBgfxMapView::PlayerFigure *MapBgfxMapView::figureTemplate(const QString &model)
 {
     const std::vector<FigureModel>::const_iterator found = std::find_if(this->figure_models.begin(), this->figure_models.end(),
         [&model](const FigureModel &one) { return one.id == model; });
-    if (found == this->figure_models.end() || found->player)
+    if (found != this->figure_models.end() && !found->player)
     {
-        loadPlayerFigure();
-        return this->player_figure;
+        std::unique_ptr<PlayerFigure> &figure = this->figure_templates[model];
+        if (!figure)
+        {
+            figure = std::make_unique<PlayerFigure>();
+            startFigureLoad(*figure, {found->load});
+        }
+        if (figure->load)
+            return nullptr;
+        if (figure->ready)
+            return figure.get();
     }
-    std::unique_ptr<PlayerFigure> &figure = this->figure_templates[model];
-    if (!figure)
-    {
-        figure = std::make_unique<PlayerFigure>();
-        QString error;
-        if (!preparePlayerFigure(*figure, found->load(), error))
-            qWarning() << "The figure" << found->name << "is unusable:" << error;
-    }
-    if (figure->ready)
-        return *figure;
     loadPlayerFigure();
-    return this->player_figure;
+    return this->player_figure.load ? nullptr : &this->player_figure;
 }
 
 bool MapBgfxMapView::loadCompanionFigure(CompanionFigure &own)
@@ -1298,17 +1396,19 @@ bool MapBgfxMapView::loadCompanionFigure(CompanionFigure &own)
     PlayerFigure &figure = own.figure;
     if (!figure.upload_attempted)
     {
-        const PlayerFigure &from = figureTemplate(own.model);
+        const PlayerFigure *const from = figureTemplate(own.model);
+        if (!from)
+            return false;
         figure.upload_attempted = true;
-        if (from.ready)
+        if (from->ready)
         {
-            figure.asset = from.asset;
-            figure.bounds = from.bounds;
-            figure.low_bounds = from.low_bounds;
+            figure.asset = from->asset;
+            figure.bounds = from->bounds;
+            figure.low_bounds = from->low_bounds;
             figure.animator.useStridesOf(figure.asset);
             figure.cloth.build(figure.asset);
             figure.face.bind(figure.asset, ++this->faces_bound);
-            figure.ready = figure.gpu.uploadLike(from.gpu);
+            figure.ready = figure.gpu.uploadLike(from->gpu);
         }
     }
     return figure.ready;
@@ -1542,22 +1642,9 @@ bool MapBgfxMapView::finishPlacingPerson(bool confirmed)
 
 bool MapBgfxMapView::loadPlayerFigure()
 {
-    PlayerFigure &figure = this->player_figure;
-    if (!figure.upload_attempted)
-    {
-        figure.upload_attempted = true;
-        QString error;
-        const QByteArray own = this->player_figure_source ? this->player_figure_source() : QByteArray();
-        if (!own.isEmpty() && !preparePlayerFigure(figure, own, error))
-            qWarning() << "The player figure of the host is unusable:" << error;
-        if (!figure.ready)
-        {
-            const QByteArray explorer = explorerFigure();
-            if (!explorer.isEmpty() && !preparePlayerFigure(figure, explorer, error))
-                qWarning() << "Player figure failed:" << error;
-        }
-    }
-    return figure.ready;
+    if (!this->player_figure.upload_attempted)
+        startFigureLoad(this->player_figure, {this->player_figure_source, explorerFigure});
+    return this->player_figure.ready;
 }
 
 namespace
@@ -2172,8 +2259,11 @@ void MapBgfxMapView::releaseGpuResources()
     this->buggy.clear();
     this->desert_buggy.clear();
     this->companion_figures.clear();
+    for (const std::pair<const QString, std::unique_ptr<PlayerFigure>> &one : this->figure_templates)
+        one.second->clear();
     this->figure_templates.clear();
     this->player_figure.clear();
+    this->hud.setFigureLoading(std::nullopt);
     this->globe_network.release();
     this->globe_network_ready = false;
     this->globe_surface->release();
@@ -4758,6 +4848,8 @@ void MapBgfxMapView::renderFrameAt(double elapsed_seconds)
     // Cleared before rendering: whatever asks for a frame from now on
     // (also during this one) gets the next.
     this->redraw_requested = false;
+    // Also while the globe is not shown: what has begun comes to an end.
+    advanceFigureLoads();
     // Set again by this frame's overlay if its text still lacks glyphs; a
     // frame without an overlay (layer hidden, builder removed) never keeps
     // the map animating for it.

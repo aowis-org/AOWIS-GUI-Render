@@ -1780,6 +1780,12 @@ void testWalkingHud()
     hud.build(&canvas, &cache, frameInputs(false), palette);
     req(cache.containsText(QStringLiteral("Walking \u2014 K: camera \u00b7 Caps Lock: own body \u00b7 Tab: vehicles and people \u00b7 Left click: get in \u00b7 Esc: return to map"), bold_font),
         "hints with the configured keys");
+    req(!hud.animating(), "nothing moves");
+    hud.setFigureLoading(0.25);
+    hud.build(&canvas, &cache, frameInputs(false), palette);
+    req(hud.animating() && cache.containsText(QStringLiteral("Loading the figure"), bold_font), "says that a figure is on its way");
+    hud.setFigureLoading(std::nullopt);
+    req(!hud.animating(), "and is quiet afterwards");
     hud.setChaseCamera(true);
     hud.build(&canvas, &cache, frameInputs(false), palette);
     req(cache.containsText(QStringLiteral("Walking \u2014 K: camera \u00b7 Tab: vehicles and people \u00b7 Left click: get in \u00b7 Esc: return to map"), bold_font),

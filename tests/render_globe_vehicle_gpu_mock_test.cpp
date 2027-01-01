@@ -5,6 +5,8 @@
 #include <numbers>
 #include <cstring>
 #include <functional>
+#include <map>
+#include <utility>
 
 namespace {
 int failures = 0;
@@ -99,10 +101,116 @@ unsigned draw(const MapBgfxGlobeVehicleGpu &gpu)
 {
     return gpu.draw(0, {1}, {2}, {3}, QMatrix4x4{});
 }
+// A skinned figure with one large and one small photo, and relief on the large one.
+MapGlobeVehicleAsset photographed()
+{
+    MapGlobeVehicleAsset asset = fixture();
+    const std::function<QImage(int, int, int)> noise = [](int width, int height, int seed)
+    {
+        QImage image(width, height, QImage::Format_RGBA8888);
+        quint32 state = quint32(seed);
+        for (int y = 0; y < height; ++y)
+            for (qsizetype x = 0; x < image.bytesPerLine(); ++x)
+                image.scanLine(y)[x] = uchar((state = state * 1664525u + 1013904223u) >> 24);
+        return image;
+    };
+    asset.images = {noise(1200, 1000, 1), noise(80, 70, 2), noise(1200, 1000, 3)};
+    asset.materials[0].alphaMode = QStringLiteral("OPAQUE");
+    asset.materials[0].baseColorImage = 0;
+    asset.materials[0].normalImage = 2;
+    asset.materials[1].baseColorImage = 1;
+    for (MapGlobeVehiclePrimitive &primitive : asset.meshes[0])
+    {
+        primitive.joints = {{0,0,0,0},{0,0,0,0},{0,0,0,0}};
+        primitive.weights = {{1,0,0,0},{1,0,0,0},{1,0,0,0}};
+    }
+    asset.nodes.resize(1);
+    return asset;
+}
+void uploadInParts()
+{
+    MapGlobeVehicleAsset asset = photographed();
+    bgfx::mock::reset();
+    {
+        MapBgfxGlobeVehicleGpu whole;
+        expect(whole.upload(asset), "a photographed figure at once");
+    }
+    const std::size_t all = bgfx::mock::created_texture_bytes;
+    expect(bgfx::mock::texture_updates.empty() && bgfx::mock::created_textures == 3, "at once without updates");
+    bgfx::mock::reset();
+    {
+        double heard = 0.0;
+        MapBgfxGlobeVehicleGpu::PreparedPointer prepared = MapBgfxGlobeVehicleGpu::prepareFigure(asset,
+            [&heard](double share) { heard = std::max(heard, share); return true; });
+        expect(prepared && heard == 1.0, "prepared, and said so");
+        expect(asset.images.isEmpty(), "the images are given back");
+        expect(bgfx::mock::created_textures == 0 && bgfx::mock::created_vertex_buffers == 0, "preparing leaves the graphics card alone");
+        MapBgfxGlobeVehicleGpu gpu;
+        constexpr std::size_t Most = 1000000;
+        int frames = 0;
+        double share = 0.0;
+        MapBgfxGlobeVehicleGpu::Upload state = MapBgfxGlobeVehicleGpu::Upload::Continues;
+        while (prepared && state == MapBgfxGlobeVehicleGpu::Upload::Continues && frames < 100)
+        {
+            std::size_t before = 0, after = 0;
+            for (const bgfx::mock::TextureUpdate &update : bgfx::mock::texture_updates)
+                before += update.bytes.size();
+            state = gpu.uploadPart(*prepared, Most);
+            for (const bgfx::mock::TextureUpdate &update : bgfx::mock::texture_updates)
+                after += update.bytes.size();
+            expect(after - before <= Most + 4 * 1200, "no frame takes much more than its portion");
+            expect(MapBgfxGlobeVehicleGpu::uploadedShare(*prepared) >= share, "never backwards");
+            share = MapBgfxGlobeVehicleGpu::uploadedShare(*prepared);
+            ++frames;
+        }
+        expect(state == MapBgfxGlobeVehicleGpu::Upload::Done && share == 1.0, "complete in parts");
+        expect(frames > 8, "in many frames");
+        expect(draw(gpu) == 2, "and drawn");
+        // Every size of the large images, without a gap or a row twice.
+        std::size_t updated = 0;
+        std::map<std::pair<std::uint16_t, unsigned>, unsigned> rows;
+        for (const bgfx::mock::TextureUpdate &update : bgfx::mock::texture_updates)
+        {
+            unsigned &next = rows[{update.handle, update.mip}];
+            expect(update.row == next && update.width == std::max(1u, 1200u >> update.mip)
+                       && update.bytes.size() == std::size_t(update.width) * update.height * 4, "row after row");
+            next += update.height;
+            updated += update.bytes.size();
+        }
+        for (const std::pair<const std::pair<std::uint16_t, unsigned>, unsigned> &one : rows)
+            expect(one.second == std::max(1u, 1000u >> one.first.second), "all rows of each size");
+        expect(rows.size() == 2 * 11 && updated + bgfx::mock::created_texture_bytes == all, "the same bytes as at once");
+    }
+    expect(bgfx::mock::destroyed_textures == bgfx::mock::created_textures, "nothing left behind");
+    // Given up on the way, before and after preparing.
+    asset = photographed();
+    expect(!MapBgfxGlobeVehicleGpu::prepareFigure(asset, [](double) { return false; }), "no longer wanted");
+    asset = photographed();
+    bgfx::mock::reset();
+    {
+        const MapBgfxGlobeVehicleGpu::PreparedPointer prepared = MapBgfxGlobeVehicleGpu::prepareFigure(asset);
+        MapBgfxGlobeVehicleGpu gpu;
+        expect(prepared && gpu.uploadPart(*prepared, 100000) == MapBgfxGlobeVehicleGpu::Upload::Continues, "begun");
+    }
+    expect(bgfx::mock::destroyed_textures == bgfx::mock::created_textures, "nothing left of half a figure");
+    asset = photographed();
+    bgfx::mock::reset();
+    bgfx::mock::fail_texture_after = 0;
+    {
+        const MapBgfxGlobeVehicleGpu::PreparedPointer prepared = MapBgfxGlobeVehicleGpu::prepareFigure(asset);
+        MapBgfxGlobeVehicleGpu gpu;
+        MapBgfxGlobeVehicleGpu::Upload state = MapBgfxGlobeVehicleGpu::Upload::Continues;
+        while (prepared && state == MapBgfxGlobeVehicleGpu::Upload::Continues)
+            state = gpu.uploadPart(*prepared, 1000000);
+        expect(state == MapBgfxGlobeVehicleGpu::Upload::Failed && draw(gpu) == 0, "a full graphics card is said");
+    }
+    bgfx::mock::fail_texture_after = -1;
+}
 }
 int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
+    uploadInParts();
     const MapGlobeVehicleAsset asset = fixture();
     bgfx::mock::reset();
     {

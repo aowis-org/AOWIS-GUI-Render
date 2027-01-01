@@ -1,5 +1,7 @@
 #include "map/render/map_globe_vehicle_asset.h"
+#include "map/render/map_parallel.h"
 #include <algorithm>
+#include <atomic>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -12,6 +14,7 @@
 #include <cmath>
 #include <limits>
 #include <utility>
+#include <vector>
 
 namespace {
 quint32 u32(const char *p) { return qFromLittleEndian<quint32>(p); }
@@ -26,7 +29,8 @@ bool mapGlobeLoadVehicleAsset(const QString &path, MapGlobeVehicleAsset &asset, 
     return mapGlobeLoadVehicleAsset(file.readAll(), asset, error);
 }
 
-bool mapGlobeLoadVehicleAsset(const QByteArray &bytes, MapGlobeVehicleAsset &asset, QString &error)
+bool mapGlobeLoadVehicleAsset(const QByteArray &bytes, MapGlobeVehicleAsset &asset, QString &error,
+                              const std::function<bool(double)> &progress)
 {
     const std::function<bool(const QString &)> fail = [&](const QString &message) { error = message; return false; };
     if (bytes.size() < 12 || u32(bytes.constData()) != 0x46546c67 || u32(bytes.constData()+4) != 2 || u32(bytes.constData()+8) != quint64(bytes.size())) return fail(QStringLiteral("Invalid GLB header"));
@@ -66,13 +70,28 @@ bool mapGlobeLoadVehicleAsset(const QByteArray &bytes, MapGlobeVehicleAsset &ass
         a.data=bin.constData()+offset+start; return true;
     };
     MapGlobeVehicleAsset result;
+    std::vector<std::pair<qsizetype,qsizetype>> places;
+    qsizetype encoded=0;
     for (const QJsonValue &item : root.value("images").toArray()) {
         qsizetype offset,length;
         if (!view(item.toObject().value("bufferView").toInt(-1),offset,length)) return fail(QStringLiteral("Unsupported image storage"));
-        QImage image=QImage::fromData(bin.mid(offset,length));
-        if (image.isNull()) return fail(QStringLiteral("Cannot decode vehicle image"));
+        places.emplace_back(offset,length);
+        encoded+=length;
+    }
+    // Decoding them takes nearly all of the time.
+    std::vector<QImage> images(places.size());
+    std::atomic<qsizetype> decoded{0};
+    std::atomic<bool> wanted{true};
+    mapForEachInParallel(places.size(),[&](std::size_t i) {
+        if (!wanted) return;
+        images[i]=QImage::fromData(QByteArrayView(bin.constData()+places[i].first,places[i].second));
+        if (images[i].isNull() || (progress && !progress(double(decoded+=places[i].second)/double(encoded)))) wanted=false;
+    });
+    for (const QImage &image : images) {
+        if (image.isNull()) return fail(QStringLiteral("Cannot decode vehicle image, or no longer wanted"));
         result.images.append(image);
     }
+    if (!wanted) return fail(QStringLiteral("No longer wanted"));
     const QJsonArray textures=root.value("textures").toArray();
     for (const QJsonValue &item : root.value("materials").toArray()) {
         const QJsonObject m=item.toObject(), p=m.value("pbrMetallicRoughness").toObject();
