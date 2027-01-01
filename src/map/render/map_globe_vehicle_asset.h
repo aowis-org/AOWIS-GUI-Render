@@ -43,6 +43,7 @@ struct MapGlobeVehiclePrimitive {
     std::vector<float> fibrePoint;
 };
 struct MapGlobeVehicleMaterial {
+    QString name;
     QVector4D baseColor{1,1,1,1};
     int baseColorImage = -1;
     QString alphaMode = QStringLiteral("OPAQUE");

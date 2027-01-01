@@ -86,6 +86,32 @@ int main(int argc, char **argv)
     check(menu.find(Action::SetPlayerFigure, 0).x() < 0, "the player character already");
     check(menu.hud.closePopup() && !menu.hud.popupOpen(), "can be closed");
 
+    // Somebody in several outfits: a button below his card opens the small menu.
+    people[1].variants = {QStringLiteral("Coat"), QStringLiteral("Summer")};
+    menu.hud.setPeople(people);
+    menu.build();
+    const QPointF there = menu.find(Action::SpawnPerson, 1);
+    check(there.x() > 0 && menu.find(Action::SpawnPerson, 0).x() > 0, "both are still there");
+    bool opened = false;
+    for (double y = there.y(); y < 800 && !opened; y += 4)
+    {
+        Menu probe;
+        probe.hud = menu.hud;
+        probe.hud.mousePress(there.x() + 8, y);
+        opened = probe.hud.popupOpen();
+        if (opened)
+            menu.hud = probe.hud;
+    }
+    check(opened, "a button for the outfits");
+    menu.hud.mouseRelease(there.x() + 8, 700, nullptr, nullptr);
+    menu.build();
+    const QPointF summer = menu.find(Action::SetPersonVariant, 1);
+    check(summer.x() > 0 && menu.find(Action::SetPersonVariant, 0).y() < summer.y() && menu.find(Action::SetPlayerFigure, 1).y() > summer.y(),
+          "both outfits, and the player character below");
+    const MapBgfxHud::Command outfit = menu.click(summer);
+    check(outfit.action == Action::SetPersonVariant && outfit.group == 1 && outfit.value == 1 && !menu.hud.popupOpen(), "chosen for him");
+    menu.build();
+
     menu.hud.mousePressRight(guide.x(), guide.y());
     menu.hud.setVehicleMenu(false, false);
     check(!menu.hud.popupOpen(), "closes with the menu");

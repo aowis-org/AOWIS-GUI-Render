@@ -697,7 +697,13 @@ void MapBgfxHud::personPopup(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cach
         return;
     const Person &person = this->people.at(this->open_person);
     const QString label = person.player ? tr("Is the player character") : tr("Set as player character");
-    const double height = buttonHeight(cache) + 6.0, width = buttonWidth(cache, label) + 16.0;
+    const double button_height = buttonHeight(cache) + 6.0;
+    double width = buttonWidth(cache, label) + 16.0;
+    for (const QString &variant : person.variants)
+        width = std::max(width, buttonWidth(cache, variant) + 16.0);
+    // Somewhat apart: one does something else than the others.
+    const double apart = person.variants.isEmpty() ? 0.0 : 2.0 * ControlsSpacingPx;
+    const double height = double(person.variants.size()) * (button_height + ControlsSpacingPx) + apart + button_height;
     const double outer_width = width + 2.0 * FramePaddingPx, outer_height = height + 2.0 * FramePaddingPx;
     const MapBgfxHudRect menu{
         std::floor(std::clamp(this->open_person_at.x() - (this->right_to_left ? outer_width : 0.0), 0.0,
@@ -707,7 +713,11 @@ void MapBgfxHud::personPopup(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cach
     canvas->fillRoundedRect(menu, ButtonRadiusPx, palette.window);
     canvas->strokeRoundedRect(menu, ButtonRadiusPx, PopupFramePx, palette.border);
     addHitBox(menu, Target{Element::Popup, this->open_person, PopupPersonMenu}, true, Cursor::Arrow);
-    drawButton(canvas, cache, MapBgfxHudRect{menu.x + FramePaddingPx, menu.y + FramePaddingPx, width, height}, label,
+    double y = menu.y + FramePaddingPx;
+    for (int i = 0; i < int(person.variants.size()); ++i, y += button_height + ControlsSpacingPx)
+        drawButton(canvas, cache, MapBgfxHudRect{menu.x + FramePaddingPx, y, width, button_height}, person.variants.at(i),
+                   Target{Element::PersonVariant, -1, i}, true, i == person.variant, palette);
+    drawButton(canvas, cache, MapBgfxHudRect{menu.x + FramePaddingPx, y + apart, width, button_height}, label,
                Target{Element::PlayerFigure, -1, this->open_person}, !person.player, false, palette);
 }
 
@@ -913,6 +923,9 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
         // People below: upright pictures, all of them in two rows at most.
         const double heading_height = title_size.height() + 4.0;
         const int people_count = int(this->people.size());
+        // Who comes in several outfits has a button for that below the card.
+        const bool any_choice = std::any_of(this->people.begin(), this->people.end(), [](const Person &one) { return !one.variants.isEmpty(); });
+        const double choice_height = any_choice ? buttonHeight(cache) + 3.0 : 0.0;
         double person_width = 0.0;
         int people_per_row = 1, people_rows = 0;
         if (cards_visible && people_count > 0)
@@ -923,7 +936,7 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
             {
                 const int per_row = (people_count + rows - 1) / rows;
                 const double fitting = std::floor(std::min({0.62 * card_width, (inner - (per_row - 1.0) * gap) / per_row,
-                    ((room - (rows - 1.0) * gap) / rows - card_label_height - 6.0) * 0.75}));
+                    ((room - (rows - 1.0) * gap) / rows - card_label_height - 6.0 - choice_height) * 0.75}));
                 if (fitting > person_width)
                 {
                     person_width = fitting;
@@ -934,7 +947,7 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
             if (person_width < 28.0)
                 people_rows = 0;
         }
-        const double person_height = std::floor(person_width * 4.0 / 3.0) + card_label_height + 6.0;
+        const double person_height = std::floor(person_width * 4.0 / 3.0) + card_label_height + 6.0 + choice_height;
         const double height = header_height + (cards_visible ? card_height + gap : 0.0)
             + (people_rows > 0 ? heading_height + people_rows * (person_height + gap) : 0.0) + footer_height;
         const MapBgfxHudRect panel{std::floor((viewport_width - width) * 0.5), MarginPx, width, height};
@@ -987,9 +1000,17 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
                     const int column = this->right_to_left ? in_row - 1 - place : place;
                     const double row_width = in_row * person_width + (in_row - 1.0) * gap;
                     const MapBgfxHudRect card{std::floor(panel.x + (width - row_width) * 0.5 + column * (person_width + gap)),
-                                              row_y + row * (person_height + gap), person_width, person_height};
-                    menuCard(canvas, cache, card, card_label_height, QStringLiteral("person-") + this->people.at(i).key,
-                             this->people.at(i).picture, personName(this->people.at(i).name), Target{Element::PersonSpawn, -1, i}, palette);
+                                              row_y + row * (person_height + gap), person_width, person_height - choice_height};
+                    const Person &person = this->people.at(i);
+                    menuCard(canvas, cache, card, card_label_height, QStringLiteral("person-") + person.key,
+                             person.picture, personName(person.name), Target{Element::PersonSpawn, -1, i}, palette);
+                    if (person.variants.isEmpty())
+                        continue;
+                    const QString arrow = QStringLiteral(" \u25be");
+                    const double room = card.width - 8.0 - cache->measure(arrow, this->font).width();
+                    drawButton(canvas, cache, MapBgfxHudRect{card.x, card.y + card.height + 3.0, card.width, choice_height - 3.0},
+                               QFontMetricsF(this->font).elidedText(person.variants.value(person.variant), Qt::ElideRight, std::max(1.0, room)) + arrow,
+                               Target{Element::PersonVariants, -1, i}, true, this->open_person == i, palette, tr("Outfit"));
                 }
                 personPopup(canvas, cache, inputs, palette);
             }
@@ -2549,6 +2570,10 @@ bool MapBgfxHud::hitBoxLive(const HitBox &box) const
         case Element::PersonSpawn:
         case Element::RemovePlaced:
             return this->walking_active && this->vehicle_menu_open && !this->driving_active && !this->boarding_stage;
+        case Element::PersonVariants:
+            return this->walking_active && this->vehicle_menu_open && !this->driving_active && !this->boarding_stage;
+        case Element::PersonVariant:
+            return this->walking_active && this->vehicle_menu_open && this->open_person >= 0;
         case Element::PlayerFigure:
             return this->walking_active && this->vehicle_menu_open && this->open_person == box.target.index;
         case Element::LegendComboItem:
@@ -2622,6 +2647,7 @@ bool MapBgfxHud::isPopupElement(Element element)
         case Element::LegendPaletteFlip:
         case Element::LegendPaletteReset:
         case Element::PlayerFigure:
+        case Element::PersonVariant:
         case Element::Popup:
             return true;
         default:
@@ -2640,6 +2666,7 @@ bool MapBgfxHud::isClickable(Element element)
         case Element::EnterWalkingMode:
         case Element::VehicleSpawn:
         case Element::PersonSpawn:
+        case Element::PersonVariant:
         case Element::PlayerFigure:
         case Element::RemovePlaced:
         case Element::PersonChoice:
@@ -2680,6 +2707,8 @@ MapBgfxHud::Action MapBgfxHud::actionFor(Element element)
             return Action::SpawnVehicle;
         case Element::PersonSpawn:
             return Action::SpawnPerson;
+        case Element::PersonVariant:
+            return Action::SetPersonVariant;
         case Element::PlayerFigure:
             return Action::SetPlayerFigure;
         case Element::RemovePlaced:
@@ -2727,6 +2756,11 @@ MapBgfxHud::Command MapBgfxHud::commandFor(const Target &target)
         if (target.element == Element::GlobeUnderground || target.element == Element::VehicleSpawn
             || target.element == Element::PersonSpawn || target.element == Element::PersonChoice || target.element == Element::PlayerFigure)
             command.value = target.index;
+        if (target.element == Element::PersonVariant)
+        {
+            command.group = this->open_person;
+            command.value = target.index;
+        }
         if (target.element == Element::MapCredit && target.index >= 0 && target.index < int(this->credits.size()))
             command.url = this->credits.at(target.index).url;
         return command;
@@ -2868,6 +2902,11 @@ bool MapBgfxHud::mousePress(double x, double y)
             openPaletteMenu(target.group);
             this->press_consumed = true;
             return true;
+        case Element::PersonVariants:
+            this->open_person = target.index;
+            this->open_person_at = QPointF(x, y);
+            this->press_consumed = true;
+            return true;
         case Element::GlobeSlider:
         {
             // Dragged from the press on: the value follows the pointer.
@@ -2982,7 +3021,7 @@ MapBgfxHud::Action MapBgfxHud::mouseRelease(double x, double y, bool *consumed, 
     if (armed_target.element == Element::CancelTerrain)
         this->terrain_cancel_pending = true;
     Command result = commandFor(armed_target);
-    if (armed_target.element == Element::PlayerFigure)
+    if (armed_target.element == Element::PlayerFigure || armed_target.element == Element::PersonVariant)
         closePopup();
     if (result.action == Action::EnterWalkingMode)
         result.position = QPointF(x, y);

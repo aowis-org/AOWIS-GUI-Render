@@ -2,6 +2,7 @@
 #define MAP_BGFX_GLOBE_VEHICLE_GPU_H
 
 #include "map/render/map_globe_character_cloth.h"
+#include "map/render/map_globe_figure_variant.h"
 #include "map/render/map_globe_vehicle_asset.h"
 #include "map/bgfx/map_bgfx_figure_posing.h"
 #include "map/bgfx/map_bgfx_globe_vehicle_lighting.h"
@@ -26,8 +27,9 @@ public:
     void poseWith(const MapBgfxFigurePosing *card) { this->posing = card; }
     bool upload(const MapGlobeVehicleAsset &asset, bool articulateSherp = true, bool articulateMotorbike = false, bool articulateBuggy = false);
     // The same figure again: with its own pose, but the images and everything
-    // else that never changes only once on the graphics card.
-    bool uploadLike(const MapBgfxGlobeVehicleGpu &other);
+    // else that never changes only once on the graphics card. Parts that this one does
+    // not wear are left out, as mapGlobeLeaveOut() does with its asset.
+    bool uploadLike(const MapBgfxGlobeVehicleGpu &other, const MapGlobeFigureOutfit &outfit = {});
     // The same in two parts, so that a large figure does not stop the map. What takes
     // long works in any thread and never touches bgfx; `asset` loses its images on the
     // way. `progress` as in mapGlobeLoadVehicleAsset(). Null if it is unusable.
@@ -110,6 +112,8 @@ private:
         bool strands = false; // cloth of fibres, its triangles in an order that suits setFibreShare()
         bool simulated = false; // skinned_vertices hold cloth in its current place
         MapBgfxGlobeVehicleLighting::Material material;
+        int asset_material = -1;
+        float mean_luminance = 1.0f; // of the texture
         bool blend = false;
         int wheel = -1;
         int entrance_part = -1;

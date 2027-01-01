@@ -649,6 +649,14 @@ int main(int argc, char **argv)
         {
             MapBgfxGlobeVehicleGpu twin;
             expect(twin.uploadLike(gpu) && twin.posedByCard() && bgfx::mock::created_static_vertex_buffers == 3,"a twin shares the vertices");
+            MapGlobeFigureOutfit outfit;
+            outfit.without = {1};
+            outfit.colors[0] = {.5f,.25f,0};
+            MapBgfxGlobeVehicleGpu other_twin;
+            expect(other_twin.uploadLike(gpu,outfit) && bgfx::mock::created_static_vertex_buffers == 3,"another variant as well");
+            bgfx::mock::submissions.clear();
+            const unsigned parts = other_twin.draw(0,{1},{2},{3},QMatrix4x4{});
+            expect(parts == 2 && bgfx::mock::submissions.size() == 2,"without the part that it does not wear");
             gpu.clear();
             expect(bgfx::mock::destroyed_static_vertex_buffers == 0,"which outlive the first one");
         }

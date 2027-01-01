@@ -127,6 +127,7 @@ public:
         // Counts the times he was placed anew instead of walking there.
         int arrivals = 0;
         QString model; // the host's name for his figure
+        QString variant; // and for the clothes that it wears
         Behaviour behaviour = Behaviour::Follow;
         bool carried = false; // see carryCompanion()
         GeoWgs84Ellipsoid::EcefPositionD home; // where he was told to stay
@@ -138,7 +139,7 @@ public:
     // enough or without physics.
     bool callCompanion(const QString &model = {});
     // One more who stands here. His id, 0 if there are enough or without physics.
-    int addCompanion(const QString &model, const GeoWgs84Ellipsoid::EcefPositionD &feet);
+    int addCompanion(const QString &model, const GeoWgs84Ellipsoid::EcefPositionD &feet, const QString &variant = {});
     bool setCompanionBehaviour(int id, Companion::Behaviour behaviour);
     // Holds him at a place, without a body, until he is released: there to
     // stand, or to do what he did before.

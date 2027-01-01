@@ -44,6 +44,10 @@ public:
         float alpha_cutoff = 0.0f; // of cut-out leaves and fibres, 0 without
         bool fibres = false; // lit as strands along v of the texture
         float eye = 0.0f; // as in MapGlobeVehicleMaterial
+        // Another colour instead of the texture's: linear light by the mean
+        // luminance of the texture (mapGlobeRecolored()).
+        bool recolored = false;
+        QVector3D color;
     };
 
     MapBgfxGlobeVehicleLighting() = default;
@@ -69,6 +73,7 @@ private:
     bgfx::UniformHandle material = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle emission = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle film = BGFX_INVALID_HANDLE;
+    bgfx::UniformHandle color = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle shadow_matrix = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle shadow_cell = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle shadow_sampler = BGFX_INVALID_HANDLE;

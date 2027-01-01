@@ -39,6 +39,7 @@ bool MapBgfxGlobeVehicleLighting::initialize(ProgramLoader load_program)
     this->material = bgfx::createUniform("u_vehicle_material", bgfx::UniformType::Vec4);
     this->emission = bgfx::createUniform("u_vehicle_emission", bgfx::UniformType::Vec4);
     this->film = bgfx::createUniform("u_vehicle_film", bgfx::UniformType::Vec4);
+    this->color = bgfx::createUniform("u_vehicle_color", bgfx::UniformType::Vec4);
     this->shadow_matrix = bgfx::createUniform("u_vehicle_shadow_matrix", bgfx::UniformType::Mat4, MaxShadows);
     this->shadow_cell = bgfx::createUniform("u_vehicle_shadow_cell", bgfx::UniformType::Vec4, MaxShadows);
     this->shadow_sampler = bgfx::createUniform("s_vehicle_shadow", bgfx::UniformType::Sampler);
@@ -63,6 +64,7 @@ bool MapBgfxGlobeVehicleLighting::ready() const
     return bgfx::isValid(this->program) && bgfx::isValid(this->part_matrix) && bgfx::isValid(this->part_normal)
         && bgfx::isValid(this->sun) && bgfx::isValid(this->up) && bgfx::isValid(this->eye)
         && bgfx::isValid(this->material) && bgfx::isValid(this->emission) && bgfx::isValid(this->film)
+        && bgfx::isValid(this->color)
         && bgfx::isValid(this->shadow_matrix) && bgfx::isValid(this->shadow_cell)
         && bgfx::isValid(this->shadow_sampler) && bgfx::isValid(this->no_shadow)
         && bgfx::isValid(this->surface) && bgfx::isValid(this->detail_sampler) && bgfx::isValid(this->no_detail);
@@ -79,6 +81,7 @@ void MapBgfxGlobeVehicleLighting::release()
     destroyHandle(&this->shadow_matrix);
     destroyHandle(&this->emission);
     destroyHandle(&this->film);
+    destroyHandle(&this->color);
     destroyHandle(&this->material);
     destroyHandle(&this->eye);
     destroyHandle(&this->up);
@@ -107,6 +110,8 @@ void MapBgfxGlobeVehicleLighting::bind(const Scene &scene, const Material &surfa
     bgfx::setUniform(this->emission, emission_value);
     const float film_value[4] = {surface.film.x(), surface.film.y(), surface.film.z(), surface.film.w()};
     bgfx::setUniform(this->film, film_value);
+    const float color_value[4] = {surface.color.x(), surface.color.y(), surface.color.z(), surface.recolored ? 1.0f : 0.0f};
+    bgfx::setUniform(this->color, color_value);
     const bool detailed = surface.detailed && bgfx::isValid(detail);
     const float surface_value[4] = {detailed ? 1.0f : 0.0f, surface.alpha_cutoff, surface.fibres ? 1.0f : 0.0f, surface.eye};
     bgfx::setUniform(this->surface, surface_value);

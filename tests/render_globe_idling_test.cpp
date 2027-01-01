@@ -1,4 +1,5 @@
 #include "map/render/map_globe_character.h"
+#include "map/render/map_globe_figure_variant.h"
 #include "map/render/map_globe_idling.h"
 
 #include <cmath>
@@ -163,9 +164,61 @@ void animator()
 }
 }
 
+namespace
+{
+void variants()
+{
+    const QByteArray json = R"({"version": 1,
+        "idle": {"rest": {"clips": ["wave"]}},
+        "variants": [
+            {"id": "coat", "name": "Coat"},
+            {"id": "summer", "name": "Summer", "without": ["cloth", "nothing"], "colors": {"shirt": "#ff0000", "hat": "red?"},
+             "idle": {"rest": {"clips": ["nod"]}, "playerAfterS": 3}},
+            {"id": "summer"}, {"id": "../x"}]})";
+    QStringList problems;
+    const std::vector<MapGlobeFigureVariant> list = mapGlobeReadFigureVariants(json, problems);
+    check(list.size() == 2 && problems.size() == 3, "two of them, and what is wrong is told", double(problems.size()));
+    check(mapGlobeFigureVariant(list, "summer") == &list[1] && mapGlobeFigureVariant(list, "gone") == &list[0]
+        && !mapGlobeFigureVariant({}, "coat"), "by id, or the first");
+    check(mapGlobeReadFigureVariants("{}", problems).empty() && mapGlobeReadFigureVariants({}, problems).empty(), "without any");
+    check(mapGlobeReadFigureConfig(json, Clips, problems, "coat").rests.size() == 1
+        && Clips[std::size_t(mapGlobeReadFigureConfig(json, Clips, problems, "coat").rests[0].clip)].name == "wave", "idles like all");
+    const MapGlobeFigureConfig own = mapGlobeReadFigureConfig(json, Clips, problems, "summer");
+    check(own.rests.size() == 1 && Clips[std::size_t(own.rests[0].clip)].name == "nod" && own.player_after_s == 3.0, "or in a way of its own");
+
+    MapGlobeVehicleAsset asset;
+    asset.materials.resize(3);
+    asset.materials[0].name = "shirt";
+    asset.materials[1].name = asset.materials[2].name = "cloth";
+    asset.meshes.resize(1);
+    for (const int material : {1, 0, 2, 0})
+    {
+        asset.meshes[0].append(MapGlobeVehiclePrimitive());
+        asset.meshes[0].last().material = material;
+    }
+    QStringList missing;
+    const MapGlobeFigureOutfit outfit = mapGlobeFigureOutfit(asset, list[1], &missing);
+    check(outfit.without == std::set<int>({1, 2}) && outfit.colors.size() == 1 && outfit.colors.at(0) == QVector3D(1, 0, 0) && missing.size() == 1,
+          "parts by name");
+    mapGlobeLeaveOut(asset, outfit.without);
+    check(asset.meshes[0].size() == 2 && asset.meshes[0][0].material == 0 && asset.meshes[0][1].material == 0, "left out");
+
+    QImage image(64, 64, QImage::Format_ARGB32);
+    image.fill(qRgb(10, 40, 160));
+    for (int y = 0; y < 32; ++y)
+        for (int x = 0; x < 64; ++x)
+            image.setPixel(x, y, qRgba(30, 90, 250, 128));
+    const QImage red = mapGlobeRecolored(image, {0.3f, 0.02f, 0.02f});
+    check(qRed(red.pixel(5, 5)) > 1.5 * qRed(red.pixel(5, 50)) && qRed(red.pixel(5, 50)) > 3 * qBlue(red.pixel(5, 50))
+        && qAlpha(red.pixel(5, 5)) == 128 && std::abs(mapGlobeMeanLuminance(red) - 0.0795f) < 0.01f, "another colour, as light and dark as before",
+        double(mapGlobeMeanLuminance(red)));
+}
+}
+
 int main()
 {
     config();
+    variants();
     idling();
     animator();
     if (failures == 0)

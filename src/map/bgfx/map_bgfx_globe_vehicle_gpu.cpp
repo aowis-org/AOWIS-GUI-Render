@@ -244,7 +244,7 @@ MapBgfxGlobeVehicleGpu::Lasting::~Lasting()
     if (bgfx::isValid(this->resting)) bgfx::destroy(this->resting);
 }
 MapBgfxGlobeVehicleGpu::~MapBgfxGlobeVehicleGpu() { clear(); }
-bool MapBgfxGlobeVehicleGpu::uploadLike(const MapBgfxGlobeVehicleGpu &other)
+bool MapBgfxGlobeVehicleGpu::uploadLike(const MapBgfxGlobeVehicleGpu &other, const MapGlobeFigureOutfit &outfit)
 {
     clear();
     const bgfx::VertexLayout layout = vertexLayout();
@@ -254,7 +254,11 @@ bool MapBgfxGlobeVehicleGpu::uploadLike(const MapBgfxGlobeVehicleGpu &other)
     this->joints = other.joints;
     this->fibre_points = other.fibre_points;
     for (const Batch &batch : other.batches) {
+        if (outfit.without.contains(batch.asset_material)) continue;
         this->batches.push_back(batch);
+        const std::map<int,QVector3D>::const_iterator color = outfit.colors.find(batch.asset_material);
+        this->batches.back().material.recolored = color != outfit.colors.end();
+        if (color != outfit.colors.end()) this->batches.back().material.color = color->second/batch.mean_luminance;
         this->batches.back().skinned_vertices = BGFX_INVALID_HANDLE;
         this->batches.back().simulated = false;
         if (!createSkinned(this->batches.back(),layout)) { clear(); return false; }
@@ -379,6 +383,7 @@ MapBgfxGlobeVehicleGpu::PreparedPointer MapBgfxGlobeVehicleGpu::prepare(const Ma
             MapGlobeVehicleMaterial material;
             if (primitive.material >= 0 && primitive.material < asset.materials.size()) material = asset.materials[primitive.material];
             Batch &batch = part.batch;
+            batch.asset_material = primitive.material;
             if (wheels)
             {
                 batch.wheel = wheels->nodeWheel.at(i);
@@ -432,6 +437,7 @@ MapBgfxGlobeVehicleGpu::PreparedPointer MapBgfxGlobeVehicleGpu::prepare(const Ma
         const QImage image = materialImage(asset,material);
         if (image.isNull() || image.width()>65535 || image.height()>65535 ||
             image.sizeInBytes()>std::numeric_limits<uint32_t>::max()/2) { part.failed = true; return; }
+        if (part.batch.skin) part.batch.mean_luminance = mapGlobeMeanLuminance(image);
         // Our own models carry baked openness (u) and dust (v), looked up
         // in a small colour ramp (tools/vehicle-models in the GUI).
         part.batch.material.baked = material.baseColorImage >= 0 && image.width() <= 64 && image.height() <= 32;

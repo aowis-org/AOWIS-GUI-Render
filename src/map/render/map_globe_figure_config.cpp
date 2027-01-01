@@ -48,7 +48,8 @@ void range(const QJsonObject &object, const QString &key, double least, MapGlobe
 }
 }
 
-MapGlobeFigureConfig mapGlobeReadFigureConfig(const QByteArray &json, const std::vector<MapGlobeFigureClip> &clips, QStringList &problems)
+MapGlobeFigureConfig mapGlobeReadFigureConfig(const QByteArray &json, const std::vector<MapGlobeFigureClip> &clips, QStringList &problems,
+                                              const QString &variant)
 {
     MapGlobeFigureConfig result;
     if (json.trimmed().isEmpty())
@@ -67,7 +68,10 @@ MapGlobeFigureConfig mapGlobeReadFigureConfig(const QByteArray &json, const std:
         problems.append(QStringLiteral("only version 1 is known"));
         return result;
     }
-    const QJsonObject idle = root.value(QStringLiteral("idle")).toObject();
+    QJsonObject idle = root.value(QStringLiteral("idle")).toObject();
+    for (const QJsonValue &one : root.value(QStringLiteral("variants")).toArray())
+        if (!variant.isEmpty() && one.toObject().value(QStringLiteral("id")).toString() == variant && one.toObject().contains(QStringLiteral("idle")))
+            idle = one.toObject().value(QStringLiteral("idle")).toObject();
     const QJsonObject rest = idle.value(QStringLiteral("rest")).toObject(), gestures = idle.value(QStringLiteral("gestures")).toObject();
     result.rests = choices(rest.value(QStringLiteral("clips")), clips, problems);
     range(rest, QStringLiteral("changeAfterS"), 2.0, result.rest_s, problems);

@@ -267,6 +267,7 @@ public:
         FigureFile(const QByteArray &figure, const QByteArray &what_for = {}) : glb(figure), config(what_for) {}
         QByteArray glb;
         QByteArray config;
+        QString variant; // of those in the config (MapGlobeFigureVariant); empty: the first
     };
     // Figures besides :/characters/explorer.glb for other people, offered in the
     // menu below the vehicles. The source and load() are called once, in another
@@ -279,17 +280,22 @@ public:
         bool player = false; // the one of setPlayerFigureSource()
         std::function<FigureFile()> load;
         // Optional, in that thread too: a picture drawn earlier, so that the
-        // figure need not be loaded for it, and where a new one is kept.
-        std::function<QImage()> picture;
-        std::function<void(const QImage &)> keep_picture;
+        // figure need not be loaded for it, and where a new one is kept. Of one of
+        // the figure's variants, by its id; empty if it has none.
+        std::function<QImage(const QString &variant)> picture;
+        std::function<void(const QString &variant, const QImage &)> keep_picture;
+        QByteArray config; // FigureFile::config, for the variants to be offered
+        QString variant; // offered first; empty: the first of them
     };
     void setFigureModelSource(std::function<std::vector<FigureModel>()> source) { this->figure_model_source = std::move(source); }
     // MapBgfxHud::Action::SetPlayerFigure: the player looks like this one from now
     // on, as soon as his figure has been read. Before that `chosen` is told its id
-    // ("explorer" for the explorer), for setPlayerFigureSource() and
+    // ("explorer" for the explorer) and his variant's, for setPlayerFigureSource() and
     // FigureModel::player of the next start.
     void setPlayerFigure(int index);
-    void setPlayerFigureChosenHandler(std::function<void(const QString &id)> chosen) { this->player_figure_chosen = std::move(chosen); }
+    // MapBgfxHud::Action::SetPersonVariant: who is placed or chosen from now on looks like this.
+    void setFigureVariant(int index, int variant);
+    void setPlayerFigureChosenHandler(std::function<void(const QString &id, const QString &variant)> chosen) { this->player_figure_chosen = std::move(chosen); }
     // MapBgfxHud::Action::SpawnPerson: he stands in front of the player.
     bool spawnPerson(int index, const MapGlobeWalking &walking);
     // The player clicked: the menu of whoever he looks at. False if there is nobody.
@@ -314,6 +320,7 @@ public:
         this->player_figure_source = std::move(source);
         this->companion_figures.clear();
         this->figure_templates.clear();
+        this->player_template.clear();
         this->player_figure.clear();
         requestRedraw();
     }
@@ -825,6 +832,15 @@ private:
     bool figure_posing_attempted = false;
     // Null where the graphics card cannot do it.
     const MapBgfxFigurePosing *figurePosing();
+    // One of the variants of a figure, and what differs with it.
+    struct FigureLook
+    {
+        MapGlobeFigureVariant variant; // without an id if it only comes as it is
+        MapGlobeFigureOutfit outfit;
+        MapGlobeFigureConfig config;
+        std::shared_ptr<const MapGlobeFigureSurface> surface;
+        std::shared_ptr<const MapGlobeCharacterRagdoll> ragdoll;
+    };
     // A figure being read and prepared in a thread of its own. The view only
     // looks at `figure` and `prepared` once that has `finished`.
     struct FigureLoad
@@ -835,9 +851,9 @@ private:
         QElapsedTimer since;
         MapGlobeVehicleAsset asset;
         MapGlobeVehicleBounds rest;
+        std::vector<FigureLook> looks;
+        QString variant; // the one for which `cloth` is
         MapGlobeCharacterCloth cloth;
-        std::shared_ptr<const MapGlobeFigureSurface> surface;
-        std::shared_ptr<const MapGlobeCharacterRagdoll> ragdoll;
         MapBgfxGlobeVehicleGpu::PreparedPointer prepared; // null if it is unusable
     };
     // The player as seen from behind, on foot or in the seat of a vehicle.
@@ -878,12 +894,17 @@ private:
         bool ready = false;
         bool visible = false;
         std::shared_ptr<FigureLoad> load; // while it is on its way
+        // Only of those that the others are copied from, which are never shown themselves.
+        std::vector<FigureLook> looks;
+        mutable std::optional<MapGlobeCharacterCloth> spare_cloth; // for the first copy
+        QString spare_variant;
         void clear();
     };
     // What he does now makes him breathe, whether he is shown or not. Nowhere: he sits, lies or is carried.
     void exert(PlayerFigure &figure, const std::optional<GeoWgs84Ellipsoid::EcefPositionD> &feet, bool airborne, double low,
                bool may_rest, double seconds);
     PlayerFigure player_figure;
+    PlayerFigure player_template; // what it was copied from, if it is the one of the start
     // The player sees himself while Caps Lock is on, looking out of his figure.
     enum class OwnView { None, OnFoot, Seated };
     OwnView own_view = OwnView::None;
@@ -903,6 +924,7 @@ private:
         int id = 0;
         int arrivals = 0;
         QString model;
+        QString variant;
         double crouch = 0.0;
         MapGlobePosture posture;
         PlayerFigure figure;
@@ -922,24 +944,35 @@ private:
     void finishFigureLoad(PlayerFigure &figure);
     // True once it can be drawn; the first call starts loading it.
     bool loadPlayerFigure();
+    void loadPlayerTemplate();
     bool loadCompanionFigure(CompanionFigure &own);
-    // What all who look like this copy; the player's own figure if it is his.
-    // Null while it is being loaded.
+    // What all who look like this copy, in whatever variant; player_template if it is
+    // the player's of the start. Null while it is being loaded.
     const PlayerFigure *figureTemplate(const QString &model);
     std::map<QString, std::unique_ptr<PlayerFigure>> figure_templates; // by FigureModel::id
     std::function<std::vector<FigureModel>()> figure_model_source;
     std::vector<FigureModel> figure_models; // as in the menu
-    std::function<void(const QString &)> player_figure_chosen;
+    std::function<void(const QString &, const QString &)> player_figure_chosen;
     QString player_model;       // chosen in the menu, empty for the one of the start
     QString player_model_shown; // whom player_figure looks like, in the same way
+    QString player_variant;     // chosen with it
+    QString player_variant_shown;
     bool playerLooksLike(const FigureModel &model, const QString &chosen) const { return chosen.isEmpty() ? model.player : model.id == chosen; }
     void advancePlayerFigureChoice();
-    void copyFigure(PlayerFigure &figure, const PlayerFigure &from, unsigned face);
+    static void copyFigure(PlayerFigure &figure, const PlayerFigure &from, unsigned face, const QString &variant);
     void showPeople();
-    std::vector<QImage> figure_pictures; // of figure_models
+    // What the menu shows of figure_models.
+    struct FigureOffer
+    {
+        std::vector<MapGlobeFigureVariant> variants; // none if there is no choice
+        std::vector<QImage> pictures; // one each, or the only one
+        int variant = 0;
+        QString variantId() const { return this->variants.empty() ? QString() : this->variants[std::size_t(this->variant)].id; }
+    };
+    std::vector<FigureOffer> figure_offers;
     bool figure_models_requested = false;
     void prepareFigureModels();
-    void showFigureModels(const std::vector<FigureModel> &models, const std::vector<QImage> &pictures);
+    void showFigureModels(const std::vector<FigureModel> &models, const std::vector<FigureOffer> &offers);
     QString figureName(const QString &model) const;
     void showPlayerFigure(PlayerFigure &figure, const std::vector<QMatrix4x4> &matrices);
     void movePlayerFigure(PlayerFigure &figure, const GeoWgs84Ellipsoid::EcefPositionD &feet, bool airborne, const QVector3D &ground_normal,

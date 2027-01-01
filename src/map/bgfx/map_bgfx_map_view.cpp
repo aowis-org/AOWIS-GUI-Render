@@ -472,6 +472,7 @@ MapBgfxMapView::~MapBgfxMapView()
     // Nobody waits for figures that are still being read.
     for (const std::pair<const QString, std::unique_ptr<PlayerFigure>> &one : this->figure_templates)
         one.second->clear();
+    this->player_template.clear();
     this->player_figure.clear();
 #ifdef Q_OS_WASM
     if (g_bgfx_frame_loop_surface == this)
@@ -1093,6 +1094,8 @@ void MapBgfxMapView::PlayerFigure::clear()
     if (this->load)
         this->load->wanted = false;
     this->load.reset();
+    this->looks.clear();
+    this->spare_cloth.reset();
     this->upload_attempted = false;
     this->ready = false;
 }
@@ -1384,6 +1387,7 @@ void MapBgfxMapView::advanceCompanionFigures(const MapGlobeWalking &walking, dou
         this->companion_figures.push_back(std::make_unique<CompanionFigure>());
         this->companion_figures.back()->id = companions[this->companion_figures.size() - 1].id;
         this->companion_figures.back()->model = companions[this->companion_figures.size() - 1].model;
+        this->companion_figures.back()->variant = companions[this->companion_figures.size() - 1].variant;
     }
     for (std::size_t i = 0; i < companions.size(); ++i)
         advanceCompanionFigure(*this->companion_figures[i], companions[i], walking, seconds);
@@ -1508,9 +1512,10 @@ bool MapBgfxMapView::readFigure(FigureLoad &load, const FigureFile &file, QStrin
     for (const MapGlobeVehicleClip &clip : load.asset.clips)
         clips.push_back({clip.name, double(clip.duration)});
     QStringList problems;
-    load.asset.config = mapGlobeReadFigureConfig(file.config, clips, problems);
-    for (const QString &problem : problems)
-        qWarning().noquote() << "In the config of a figure" << problem;
+    std::vector<MapGlobeFigureVariant> variants = mapGlobeReadFigureVariants(file.config, problems);
+    if (variants.empty())
+        variants.emplace_back();
+    load.variant = mapGlobeFigureVariant(variants, file.variant)->id;
     mapGlobeRefineCloth(load.asset);
     const std::optional<MapGlobeVehicleBounds> rest = mapGlobeVehicleBounds(load.asset);
     MapGlobeCharacterAnimator animator;
@@ -1521,13 +1526,28 @@ bool MapBgfxMapView::readFigure(FigureLoad &load, const FigureFile &file, QStrin
         return false;
     }
     load.rest = *rest;
-    load.cloth.build(load.asset);
-    const std::shared_ptr<MapGlobeFigureSurface> surface = std::make_shared<MapGlobeFigureSurface>();
-    surface->build(load.asset);
-    load.surface = surface;
-    const std::shared_ptr<MapGlobeCharacterRagdoll> ragdoll = std::make_shared<MapGlobeCharacterRagdoll>();
-    ragdoll->bind(load.asset);
-    load.ragdoll = ragdoll;
+    load.looks.clear();
+    for (const MapGlobeFigureVariant &variant : variants)
+    {
+        FigureLook look;
+        look.variant = variant;
+        look.outfit = mapGlobeFigureOutfit(load.asset, variant, &problems);
+        look.config = mapGlobeReadFigureConfig(file.config, clips, problems, variant.id);
+        MapGlobeVehicleAsset worn = load.asset;
+        mapGlobeLeaveOut(worn, look.outfit.without);
+        const std::shared_ptr<MapGlobeFigureSurface> surface = std::make_shared<MapGlobeFigureSurface>();
+        surface->build(worn);
+        look.surface = surface;
+        const std::shared_ptr<MapGlobeCharacterRagdoll> ragdoll = std::make_shared<MapGlobeCharacterRagdoll>();
+        ragdoll->bind(worn);
+        look.ragdoll = ragdoll;
+        if (variant.id == load.variant)
+            load.cloth.build(worn);
+        load.looks.push_back(std::move(look));
+    }
+    problems.removeDuplicates();
+    for (const QString &problem : problems)
+        qWarning().noquote() << "In the config of a figure" << problem;
     load.prepared = MapBgfxGlobeVehicleGpu::prepareFigure(load.asset, part(0.35, 0.80));
     if (!load.prepared)
         error = QStringLiteral("Cannot prepare the figure");
@@ -1571,14 +1591,9 @@ void MapBgfxMapView::finishFigureLoad(PlayerFigure &figure)
 {
     FigureLoad &load = *figure.load;
     figure.asset = std::move(load.asset);
-    figure.cloth = std::move(load.cloth);
-    figure.surface = std::move(load.surface);
-    figure.ragdoll = std::move(load.ragdoll);
-    figure.cloth.restart();
-    figure.cloth_seconds = 0.0;
-    figure.animator.useStridesOf(figure.asset);
-    figure.face.bind(figure.asset, 0);
-    figure.eyes.bind(figure.asset);
+    figure.looks = std::move(load.looks);
+    figure.spare_cloth = std::move(load.cloth);
+    figure.spare_variant = load.variant;
     // Arms and legs reach out of the rest pose, a jump lifts the feet.
     figure.bounds = load.rest;
     figure.bounds.minimum.x -= 0.3;
@@ -1608,7 +1623,7 @@ void MapBgfxMapView::advanceFigureLoads()
     // More at once would be seen as a stutter.
     constexpr std::size_t MostBytesPerFrame = 12u << 20;
     constexpr qint64 ShownAfterMs = 300;
-    std::vector<PlayerFigure *> figures{&this->player_figure};
+    std::vector<PlayerFigure *> figures{&this->player_template};
     for (const std::pair<const QString, std::unique_ptr<PlayerFigure>> &one : this->figure_templates)
         figures.push_back(one.second.get());
     std::optional<double> shown;
@@ -1625,7 +1640,16 @@ void MapBgfxMapView::advanceFigureLoads()
             const MapBgfxGlobeVehicleGpu::Upload state = load.prepared
                 ? figure->gpu.uploadPart(*load.prepared, MostBytesPerFrame) : MapBgfxGlobeVehicleGpu::Upload::Failed;
             if (state == MapBgfxGlobeVehicleGpu::Upload::Done)
+            {
                 finishFigureLoad(*figure);
+                if (figure == &this->player_template && !this->player_figure.upload_attempted)
+                {
+                    if (this->player_variant == this->player_variant_shown)
+                        this->player_variant = figure->spare_variant;
+                    this->player_variant_shown = figure->spare_variant;
+                    showPeople();
+                }
+            }
             else if (state == MapBgfxGlobeVehicleGpu::Upload::Failed)
                 qWarning() << "A figure cannot be shown";
             if (state != MapBgfxGlobeVehicleGpu::Upload::Continues)
@@ -1677,80 +1701,105 @@ const MapBgfxMapView::PlayerFigure *MapBgfxMapView::figureTemplate(const QString
         if (figure->ready)
             return figure.get();
     }
-    loadPlayerFigure();
-    return this->player_figure.load ? nullptr : &this->player_figure;
+    loadPlayerTemplate();
+    return this->player_template.load ? nullptr : &this->player_template;
 }
 
 // The same figure once more, with images shared on the graphics card.
-void MapBgfxMapView::copyFigure(PlayerFigure &figure, const PlayerFigure &from, unsigned face)
+void MapBgfxMapView::copyFigure(PlayerFigure &figure, const PlayerFigure &from, unsigned face, const QString &variant)
 {
     figure.upload_attempted = true;
     figure.ready = false;
-    if (!from.ready)
+    if (!from.ready || from.looks.empty())
         return;
+    const std::vector<FigureLook>::const_iterator found = std::find_if(from.looks.begin(), from.looks.end(),
+        [&variant](const FigureLook &one) { return one.variant.id == variant; });
+    const FigureLook &look = found == from.looks.end() ? from.looks.front() : *found;
     figure.asset = from.asset;
+    mapGlobeLeaveOut(figure.asset, look.outfit.without);
+    figure.asset.config = look.config;
     figure.bounds = from.bounds;
     figure.low_bounds = from.low_bounds;
     figure.animator.useStridesOf(figure.asset);
-    figure.cloth.build(figure.asset);
-    figure.surface = from.surface;
-    figure.ragdoll = from.ragdoll;
+    if (from.spare_cloth && from.spare_variant == look.variant.id)
+    {
+        figure.cloth = std::move(*from.spare_cloth);
+        from.spare_cloth.reset();
+    }
+    else
+        figure.cloth.build(figure.asset);
+    figure.cloth.restart();
+    figure.cloth_seconds = 0.0;
+    figure.surface = look.surface;
+    figure.ragdoll = look.ragdoll;
     figure.face.bind(figure.asset, face);
     figure.eyes.bind(figure.asset);
-    figure.ready = figure.gpu.uploadLike(from.gpu);
+    figure.ready = figure.gpu.uploadLike(from.gpu, look.outfit);
 }
 
 void MapBgfxMapView::setPlayerFigure(int index)
 {
-    if (index < 0 || std::size_t(index) >= this->figure_models.size())
+    if (index < 0 || std::size_t(index) >= this->figure_models.size() || std::size_t(index) >= this->figure_offers.size())
         return;
     const FigureModel &model = this->figure_models[std::size_t(index)];
-    if (playerLooksLike(model, this->player_model))
+    const QString variant = this->figure_offers[std::size_t(index)].variantId();
+    if (playerLooksLike(model, this->player_model) && variant == this->player_variant)
         return;
     this->player_model = model.id;
+    this->player_variant = variant;
     if (this->player_figure_chosen)
-        this->player_figure_chosen(model.id);
+        this->player_figure_chosen(model.id, variant);
+    showPeople();
+}
+
+void MapBgfxMapView::setFigureVariant(int index, int variant)
+{
+    if (index < 0 || std::size_t(index) >= this->figure_offers.size() || variant < 0
+        || std::size_t(variant) >= this->figure_offers[std::size_t(index)].variants.size())
+        return;
+    this->figure_offers[std::size_t(index)].variant = variant;
     showPeople();
 }
 
 // The old figure stays until the new one is there.
 void MapBgfxMapView::advancePlayerFigureChoice()
 {
-    if (this->player_model == this->player_model_shown)
+    if (this->player_model == this->player_model_shown && this->player_variant == this->player_variant_shown)
         return;
     const std::vector<FigureModel>::iterator wanted = std::find_if(this->figure_models.begin(), this->figure_models.end(),
         [this](const FigureModel &one) { return one.id == this->player_model; });
     if (wanted == this->figure_models.end())
         return;
-    if (!playerLooksLike(*wanted, this->player_model_shown))
+    const PlayerFigure *const from = figureTemplate(this->player_model);
+    if (!from)
     {
-        const PlayerFigure *const from = figureTemplate(this->player_model);
-        if (!from)
-        {
-            requestRedraw();
-            return;
-        }
-        if (from == &this->player_figure)
-        {
-            // Unusable: as before.
-            this->player_model = this->player_model_shown;
-            showPeople();
-            return;
-        }
-        PlayerFigure &figure = this->player_figure;
-        if (figure.load)
-            figure.load->wanted = false;
-        figure.load.reset();
-        figure.fall_start.clear();
-        figure.cloth_seconds = 0.0;
-        figure.seated = false;
-        this->own_eyes.reset();
-        copyFigure(figure, *from, 0);
-        figure.cloth.restart();
+        requestRedraw();
+        return;
     }
-    this->player_model_shown = this->player_model;
-    for (FigureModel &one : this->figure_models)
-        one.player = false;
+    if (!from->ready || (from == &this->player_template && !wanted->player))
+    {
+        // Unusable: as before.
+        this->player_model = this->player_model_shown;
+        this->player_variant = this->player_variant_shown;
+        showPeople();
+        return;
+    }
+    PlayerFigure &figure = this->player_figure;
+    figure.fall_start.clear();
+    figure.seated = false;
+    this->own_eyes.reset();
+    copyFigure(figure, *from, 0, this->player_variant);
+    this->player_variant_shown = this->player_variant;
+    if (wanted->player)
+        this->player_model = this->player_model_shown; // still the one of the start
+    else
+    {
+        // The one of the start is one like all the others from now on.
+        this->player_template.clear();
+        this->player_model_shown = this->player_model;
+        for (FigureModel &one : this->figure_models)
+            one.player = false;
+    }
     requestRedraw();
 }
 
@@ -1762,7 +1811,7 @@ bool MapBgfxMapView::loadCompanionFigure(CompanionFigure &own)
         const PlayerFigure *const from = figureTemplate(own.model);
         if (!from)
             return false;
-        copyFigure(figure, *from, this->faces_bound + 1);
+        copyFigure(figure, *from, this->faces_bound + 1, own.variant);
         if (from->ready)
             ++this->faces_bound;
     }
@@ -1788,13 +1837,15 @@ void MapBgfxMapView::prepareFigureModels()
     explorer.id = ExplorerId;
     explorer.player = !this->player_figure_source;
     explorer.load = explorerFigure;
-    explorer.picture = []() { return QImage(QStringLiteral(":/characters/explorer-preview.png")); };
-    showFigureModels({explorer}, {explorer.picture()});
+    explorer.picture = [](const QString &) { return QImage(QStringLiteral(":/characters/explorer-preview.png")); };
+    FigureOffer only;
+    only.pictures = {explorer.picture({})};
+    showFigureModels({explorer}, {only});
     const std::function<std::vector<FigureModel>()> source = this->figure_model_source;
     const std::function<void()> read = [this, source, explorer]()
     {
         std::vector<FigureModel> models;
-        std::vector<QImage> pictures;
+        std::vector<FigureOffer> offers;
         std::vector<FigureModel> offered = source ? source() : std::vector<FigureModel>();
         const bool own = std::any_of(offered.begin(), offered.end(), [](const FigureModel &one) { return one.player; });
         offered.insert(offered.begin(), explorer);
@@ -1802,24 +1853,55 @@ void MapBgfxMapView::prepareFigureModels()
         for (const FigureModel &model : offered)
         {
             QString error;
-            QImage picture = model.picture ? model.picture() : QImage();
-            if (picture.isNull())
+            QStringList problems; // told when he is loaded
+            FigureOffer offer;
+            offer.variants = mapGlobeReadFigureVariants(model.config, problems);
+            std::optional<MapGlobeVehicleAsset> asset;
+            bool usable = true;
+            for (std::size_t i = 0; usable && i < std::max<std::size_t>(1, offer.variants.size()); ++i)
             {
-                MapGlobeVehicleAsset asset;
-                if (model.load && mapGlobeLoadVehicleAsset(model.load().glb, asset, error))
-                    picture = mapGlobeFigurePreview(asset, QSize(240, 320));
-                if (!picture.isNull() && model.keep_picture)
-                    model.keep_picture(picture);
+                const MapGlobeFigureVariant variant = offer.variants.empty() ? MapGlobeFigureVariant() : offer.variants[i];
+                if (!variant.id.isEmpty() && variant.id == model.variant)
+                    offer.variant = int(i);
+                QImage picture = model.picture ? model.picture(variant.id) : QImage();
+                if (picture.isNull())
+                {
+                    if (!asset)
+                    {
+                        asset.emplace();
+                        if (!model.load || !mapGlobeLoadVehicleAsset(model.load().glb, *asset, error))
+                            *asset = {};
+                    }
+                    MapGlobeVehicleAsset worn = *asset;
+                    const MapGlobeFigureOutfit outfit = mapGlobeFigureOutfit(worn, variant);
+                    mapGlobeLeaveOut(worn, outfit.without);
+                    for (const std::pair<const int, QVector3D> &color : outfit.colors)
+                    {
+                        // Parts may share a picture, but not the colour.
+                        MapGlobeVehicleMaterial &material = worn.materials[color.first];
+                        if (material.baseColorImage < 0)
+                            continue;
+                        worn.images.append(mapGlobeRecolored(worn.images.at(material.baseColorImage), color.second));
+                        material.baseColorImage = int(worn.images.size()) - 1;
+                    }
+                    picture = mapGlobeFigurePreview(worn, QSize(240, 320));
+                    if (!picture.isNull() && model.keep_picture)
+                        model.keep_picture(variant.id, picture);
+                }
+                usable = !picture.isNull();
+                offer.pictures.push_back(picture);
             }
-            if (picture.isNull() && model.id != ExplorerId)
+            if (!usable && model.id != ExplorerId)
             {
                 qWarning() << "The figure" << model.name << "is unusable:" << error;
                 continue;
             }
+            if (offer.variants.size() < 2)
+                offer.variant = 0;
             models.push_back(model);
-            pictures.push_back(picture);
+            offers.push_back(offer);
         }
-        QMetaObject::invokeMethod(this, [this, models, pictures]() { showFigureModels(models, pictures); }, Qt::QueuedConnection);
+        QMetaObject::invokeMethod(this, [this, models, offers]() { showFigureModels(models, offers); }, Qt::QueuedConnection);
     };
 #ifdef Q_OS_WASM
     read();
@@ -1828,10 +1910,10 @@ void MapBgfxMapView::prepareFigureModels()
 #endif
 }
 
-void MapBgfxMapView::showFigureModels(const std::vector<FigureModel> &models, const std::vector<QImage> &pictures)
+void MapBgfxMapView::showFigureModels(const std::vector<FigureModel> &models, const std::vector<FigureOffer> &offers)
 {
     this->figure_models = models;
-    this->figure_pictures = pictures;
+    this->figure_offers = offers;
     if (!this->player_model_shown.isEmpty())
         for (FigureModel &one : this->figure_models)
             one.player = false;
@@ -1841,16 +1923,28 @@ void MapBgfxMapView::showFigureModels(const std::vector<FigureModel> &models, co
 void MapBgfxMapView::showPeople()
 {
     QVector<MapBgfxHud::Person> people;
-    for (std::size_t i = 0; i < this->figure_models.size() && i < this->figure_pictures.size(); ++i)
-        people.append({this->figure_models[i].id, figureName(this->figure_models[i].id), this->figure_pictures[i],
-                       playerLooksLike(this->figure_models[i], this->player_model)});
+    for (std::size_t i = 0; i < this->figure_models.size() && i < this->figure_offers.size(); ++i)
+    {
+        const FigureModel &model = this->figure_models[i];
+        const FigureOffer &offer = this->figure_offers[i];
+        MapBgfxHud::Person person;
+        person.key = model.id + QLatin1Char('#') + offer.variantId();
+        person.name = figureName(model.id);
+        person.picture = offer.pictures[std::min(std::size_t(offer.variant), offer.pictures.size() - 1)];
+        person.player = playerLooksLike(model, this->player_model) && offer.variantId() == this->player_variant;
+        if (offer.variants.size() > 1)
+            for (const MapGlobeFigureVariant &one : offer.variants)
+                person.variants.append(one.name);
+        person.variant = offer.variant;
+        people.append(person);
+    }
     this->hud.setPeople(people);
     requestRedraw();
 }
 
 bool MapBgfxMapView::spawnPerson(int index, const MapGlobeWalking &walking)
 {
-    if (index < 0 || std::size_t(index) >= this->figure_models.size() || !this->globe_ready || walking.drivingVehicle())
+    if (index < 0 || std::size_t(index) >= this->figure_models.size() || std::size_t(index) >= this->figure_offers.size() || !this->globe_ready || walking.drivingVehicle())
         return false;
     // Straight ahead, or beside it where somebody stands or it is steep.
     for (const double distance : {2.6, 3.8, 5.0})
@@ -1879,7 +1973,8 @@ bool MapBgfxMapView::spawnPerson(int index, const MapGlobeWalking &walking)
                 }))
                 continue;
             requestRedraw();
-            return this->terrain_physics.addCompanion(this->figure_models[std::size_t(index)].id, feet) != 0;
+            return this->terrain_physics.addCompanion(this->figure_models[std::size_t(index)].id, feet,
+                                                       this->figure_offers[std::size_t(index)].variantId()) != 0;
         }
     return false;
 }
@@ -2157,15 +2252,24 @@ bool MapBgfxMapView::finishPlacingPerson(bool confirmed)
     return true;
 }
 
+void MapBgfxMapView::loadPlayerTemplate()
+{
+    if (this->player_template.upload_attempted)
+        return;
+    FigureSources sources{this->player_figure_source, explorerFigure};
+    for (const FigureModel &one : this->figure_models)
+        if (one.id == this->player_model_shown)
+            sources.insert(sources.begin(), one.load);
+    startFigureLoad(this->player_template, sources);
+}
+
 bool MapBgfxMapView::loadPlayerFigure()
 {
     if (!this->player_figure.upload_attempted)
     {
-        FigureSources sources{this->player_figure_source, explorerFigure};
-        for (const FigureModel &one : this->figure_models)
-            if (one.id == this->player_model_shown)
-                sources.insert(sources.begin(), one.load);
-        startFigureLoad(this->player_figure, sources);
+        loadPlayerTemplate();
+        if (!this->player_template.load)
+            copyFigure(this->player_figure, this->player_template, 0, this->player_variant_shown);
     }
     return this->player_figure.ready;
 }
@@ -2876,6 +2980,7 @@ void MapBgfxMapView::releaseGpuResources()
     for (const std::pair<const QString, std::unique_ptr<PlayerFigure>> &one : this->figure_templates)
         one.second->clear();
     this->figure_templates.clear();
+    this->player_template.clear();
     this->player_figure.clear();
     this->figure_posing.release();
     this->figure_posing_attempted = false;

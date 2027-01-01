@@ -701,7 +701,7 @@ bool MapGlobeTerrainPhysics::callCompanion(const QString &model)
     return true;
 }
 
-int MapGlobeTerrainPhysics::addCompanion(const QString &model, const GeoWgs84Ellipsoid::EcefPositionD &feet)
+int MapGlobeTerrainPhysics::addCompanion(const QString &model, const GeoWgs84Ellipsoid::EcefPositionD &feet, const QString &variant)
 {
     if (!std::isfinite(feet.x) || !std::isfinite(feet.y) || !std::isfinite(feet.z))
         return 0;
@@ -730,6 +730,7 @@ int MapGlobeTerrainPhysics::addCompanion(const QString &model, const GeoWgs84Ell
     own.behaviour = Companion::Behaviour::Stand;
     own.feet = own.home = feet;
     own.arrivals = 1;
+    own.variant = variant;
     return own.id;
 }
 

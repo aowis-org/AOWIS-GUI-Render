@@ -17,6 +17,7 @@
 #include <QPointF>
 #include <QSizeF>
 #include <QString>
+#include <QStringList>
 #include <QVector>
 
 #include <array>
@@ -105,6 +106,8 @@ public:
         SpawnPerson,
         // Chosen with the right button on somebody in the menu: Command::value as above.
         SetPlayerFigure,
+        // Another outfit for somebody in the menu: Command::group is his index, value that of Person::variants.
+        SetPersonVariant,
         // What the person the player talks to shall do: Command::value is a PersonChoice.
         ChoosePerson,
         // "Remove all" in the menu: every vehicle and person placed.
@@ -299,6 +302,8 @@ public:
         QString name; // empty for the explorer
         QImage picture;
         bool player = false; // the player looks like this one
+        QStringList variants; // names of his outfits if there is a choice
+        int variant = 0;
     };
     void setPeople(const QVector<Person> &people) { this->people = people; }
     // A figure is on its way, this far from 0 to 1.
@@ -548,6 +553,8 @@ private:
         EnterWalkingMode,
         VehicleSpawn,
         PersonSpawn,
+        PersonVariants, // opens the small menu
+        PersonVariant, // and in it
         PlayerFigure, // in the small menu of somebody there
         RemovePlaced,
         PersonChoice,

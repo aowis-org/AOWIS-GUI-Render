@@ -378,6 +378,8 @@ if(AOWIS_RENDER_BUILD_GLOBE_MODELS)
         src/map/render/map_globe_exertion.cpp
         src/map/render/map_globe_figure_config.h
         src/map/render/map_globe_figure_config.cpp
+        src/map/render/map_globe_figure_variant.h
+        src/map/render/map_globe_figure_variant.cpp
         src/map/render/map_globe_idling.h
         src/map/render/map_globe_idling.cpp
         src/map/render/map_globe_character_face.h

@@ -19,6 +19,7 @@ uniform vec4 u_vehicle_eye;      // xyz: camera position
 uniform vec4 u_vehicle_material; // metallic, roughness, clear coat, 1: baked openness and dust in the UVs
 uniform vec4 u_vehicle_emission; // rgb
 uniform vec4 u_vehicle_film;     // thin film on the surface: strength, thinnest and thickest [nm], index
+uniform vec4 u_vehicle_color;    // another colour by the mean luminance of the texture, 1: use it
 uniform vec4 u_vehicle_surface;  // 1: has a detail texture, alpha below which nothing is drawn, 1: fibres,
                                  // radius of the iris in the texture of an eye (-1: shade below the lids)
 uniform mat4 u_vehicle_shadow_matrix[3]; // model metres to atlas UV and depth
@@ -284,6 +285,7 @@ void main()
     roughness = sqrt(sqrt(clamp(roughness * roughness * roughness * roughness + curved, 0.0, 1.0)));
 
     vec3 base = toLinear(albedo.rgb);
+    base = mix(base, u_vehicle_color.rgb * dot(base, vec3(0.2126, 0.7152, 0.0722)), u_vehicle_color.w);
     if (eye > 0.0)
     {
         base = eyeColor(base, v_position, v_texcoord0, view, normal, eye);

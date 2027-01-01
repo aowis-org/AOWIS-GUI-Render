@@ -34,12 +34,14 @@ struct MapGlobeFigureConfig
 };
 
 // `clips` are the names of the figure's clips and how long they take [s]. What cannot
-// be used is left out and told in `problems`; the rest counts.
+// be used is left out and told in `problems`; the rest counts. `variant`: the id of one
+// of the figure's variants (MapGlobeFigureVariant), which may have an "idle" of its own.
 struct MapGlobeFigureClip
 {
     QString name;
     double duration = 0.0;
 };
-MapGlobeFigureConfig mapGlobeReadFigureConfig(const QByteArray &json, const std::vector<MapGlobeFigureClip> &clips, QStringList &problems);
+MapGlobeFigureConfig mapGlobeReadFigureConfig(const QByteArray &json, const std::vector<MapGlobeFigureClip> &clips, QStringList &problems,
+                                              const QString &variant = {});
 
 #endif // MAP_GLOBE_FIGURE_CONFIG_H

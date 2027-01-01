@@ -363,6 +363,24 @@ What a figure does while it stands still is up to a second file, `FigureFile::co
 - `weight`: how often one comes, compared with the others. 1 if it is missing, 0 never.
 - `playerAfterS`: how long the player's own figure stands still before it begins; 0 never. Others begin at once.
 
+The same file may offer the figure in several outfits. They share the GLB, and everybody who looks like it shares
+the vertices and images on the graphics card, whatever he wears (`MapGlobeFigureVariant`):
+
+```json
+  "variants": [
+    { "id": "winter", "name": "Winter" },
+    { "id": "summer", "name": "Summer", "without": ["coat", "scarf"], "colors": { "shirt": "#a03020" },
+      "idle": { "rest": { "clips": ["arms_down"] } } }
+  ]
+```
+
+- `id`: letters, digits, `-` and `_`; what the host remembers. The first one counts if there is none of that id.
+- `name`: shown in the menu as it is.
+- `without`: parts that are not there, by the name of their material in the GLB. What lies below has to be modelled. Cloth
+  that is left out is not simulated either.
+- `colors`: another colour for a part. Light and dark places of its image stay, and it is as bright as this on average.
+- `idle`: instead of the one for all.
+
 The names are those of the clips in the GLB. What is wrong is left out and named in the log. Everybody has his own
 order (`MapGlobeIdling`), and stops as soon as he walks, turns, crouches, lies down, jumps, is out of breath, is carried
 or the player looks out of his eyes. Gestures should begin and end in about the pose of `idle`, with the feet where
@@ -380,8 +398,9 @@ Other people are placed from the walk-mode menu, up to twelve, by a click on the
 (`MapBgfxHud::Action::SpawnPerson` → `spawnPerson()`). The menu offers the explorer and the figures of
 `setFigureModelSource()`; these are read, and their pictures drawn (`mapGlobeFigurePreview()`), in another thread
 when the menu is first opened. `FigureModel::picture` and `keep_picture` let the host keep these pictures; the
-explorer's is `:/characters/explorer-preview.png`. A right click on somebody offers to make him the player character
-(`Action::SetPlayerFigure` → `setPlayerFigure()`); the host remembers the id given to
+explorer's is `:/characters/explorer-preview.png`. Who comes in several outfits (`FigureModel::config`) has a button
+below his card to choose one (`Action::SetPersonVariant` → `setFigureVariant()`) for whom is placed next. A right click on somebody offers to make him the player character
+(`Action::SetPlayerFigure` → `setPlayerFigure()`); the host remembers the ids given to
 `setPlayerFigureChosenHandler()`. All who look alike share the images on the graphics card. Close to somebody and
 facing him, a click opens his menu (`openPersonMenu()`, `closePersonMenu()`, `Action::ChoosePerson` →
 `choosePerson()`), and he waits while it is open:
