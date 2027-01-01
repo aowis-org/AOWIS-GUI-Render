@@ -27,7 +27,7 @@ float smoothStep(float from, float to, float x)
 // Clothing for sitting: what hangs below the hips is gathered into a tube
 // around the legs and carried by thighs and calves instead of the pelvis.
 // Empty if the figure lacks the joints.
-std::vector<Cloth::Vertex> gathered(const MapGlobeVehicleAsset &asset, std::span<const Cloth::Vertex> standing)
+std::vector<Cloth::Vertex> gathered(const MapGlobeVehicleAsset &asset, std::span<const Cloth::Vertex> standing, bool astride)
 {
     struct Leg { int thigh = -1, calf = -1, foot = -1; };
     std::array<Leg, 2> legs;
@@ -88,7 +88,10 @@ std::vector<Cloth::Vertex> gathered(const MapGlobeVehicleAsset &asset, std::span
         const float gx = std::min(1.0f, width / across), gz = std::min(1.0f, depth / along);
         const float x = v.position[0] * std::lerp(1.0f, gx, below);
         const float z = std::lerp(v.position[2], leg.z() + v.position[2] * gz, below);
-        v.position = {x, hip - (hip - y) * std::lerp(1.0f, 0.94f, below), z};
+        // Between the knees of somebody who sits astride is what he sits on: there it
+        // is pushed up.
+        const float up = astride ? std::lerp(0.45f, 1.0f, smoothStep(0.25f * leg.x(), 0.9f * leg.x(), std::abs(x))) : 1.0f;
+        v.carried = {x, hip - (hip - y) * std::lerp(1.0f, 0.94f * up, below), z};
         const float right = smoothStep(-0.07f, 0.07f, x);
         const float calf = smoothStep(knee + 0.09f, knee - 0.09f, y);
         // Above the knees the hips still have a share.
@@ -108,7 +111,10 @@ std::vector<Cloth::Vertex> gathered(const MapGlobeVehicleAsset &asset, std::span
             v.joints = {std::uint8_t(legs[0].thigh), std::uint8_t(legs[1].thigh), std::uint8_t(legs[0].calf), std::uint8_t(legs[1].calf)};
             v.weights = {(1.0f - right) * (1.0f - calf), right * (1.0f - calf), (1.0f - right) * calf, right * calf};
         }
-        v.freedom = std::min(v.freedom, 0.012f + 0.05f * std::max(0.0f, t - 0.9f));
+        v.freedom = std::min(v.freedom, 0.02f + 0.22f * smoothStep(0.0f, 0.8f, t) + 0.16f * std::max(0.0f, t - 0.8f));
+        // Limp, and hardly any shape but that of what it lies on.
+        v.softness = std::max(v.softness, 0.6f * below);
+        v.hold = std::lerp(1.0f, 0.10f, below);
     }
     return result;
 }
@@ -175,23 +181,38 @@ struct MapGlobeCharacterCloth::Impl
 
     // Cloth
     std::unique_ptr<Cloth> cloth;
-    std::unique_ptr<Cloth> seated_cloth; // made when first needed
-    std::function<std::unique_ptr<Cloth>()> make_seated;
-    bool seated = false;
-    double lying = 0.0;
-    bool standing_begin = true, gathered_begin = true; // not moved along until now
-    Cloth *worn() const { return this->seated && this->seated_cloth ? this->seated_cloth.get() : this->cloth.get(); }
+    // The same fabric, but limp and carried by the legs: lying or sitting, and astride.
+    struct Draped
+    {
+        std::unique_ptr<Cloth> cloth; // made when first needed
+        std::function<std::unique_ptr<Cloth>()> make;
+    };
+    std::array<Draped, 2> draped;
+    bool seated = false, astride = false, lying = false;
+    std::vector<Support> supports;
+    Cloth *last_worn = nullptr;
+    double worn_s = 0.0; // since it went over from another one
+    Cloth *leaving = nullptr; // still seen in part
+    float left = 0.0f; // how much of it
+    Cloth *worn();
     // Of the simulation, in the model's axes. Only somebody who tumbles has another than 0.
     QVector3D origin, next_origin;
     QVector3D up{0, 1, 0};
     std::optional<Axes> axes; // of the last call
     bool tumbling = false, tumbled = false;
     std::optional<Ground> ground;
-    bool makeSeated();
     bool advanceCloth(double seconds, std::span<const Cloth::Transform> joints, Cloth::Motion motion);
     std::vector<quint32> target; // index into shown
     std::vector<quint32> triangles;
     std::vector<quint32> together; // first vertex at the same place, for smooth seams
+    // What is drawn: those and the ones between two of them.
+    struct Between
+    {
+        quint32 target = 0;
+        std::array<quint32, 2> ends{}; // simulated ones
+    };
+    std::vector<Between> between;
+    std::vector<quint32> drawn_target, drawn_triangles, drawn_together;
 
     // Fibres: the simulated middle lines bend the strands around them.
     std::unique_ptr<Cloth> fibres;
@@ -241,6 +262,7 @@ void MapGlobeCharacterCloth::build(const MapGlobeVehicleAsset &asset)
     clear();
     Impl &own = *this->impl;
     std::vector<Cloth::Vertex> vertices;
+    std::vector<QVector3D> drawn;
     quint32 count = 0;
     for (const MapGlobeVehicleNode &node : asset.nodes)
     {
@@ -248,17 +270,33 @@ void MapGlobeCharacterCloth::build(const MapGlobeVehicleAsset &asset)
             continue;
         for (const MapGlobeVehiclePrimitive &primitive : asset.meshes.at(node.mesh))
         {
-            const quint32 first = quint32(vertices.size());
+            const quint32 first = quint32(vertices.size()), first_drawn = quint32(own.drawn_target.size());
+            const std::size_t simulated = primitive.clothFreedom.size() - primitive.clothBetween.size();
             for (std::size_t i = 0; i < primitive.clothFreedom.size(); ++i)
             {
+                own.drawn_target.push_back(count);
+                drawn.push_back(primitive.vertices.at(qsizetype(i)).position);
+                if (i >= simulated)
+                {
+                    const std::array<quint32, 2> &ends = primitive.clothBetween[i - simulated];
+                    own.between.push_back({count++, {first + ends[0], first + ends[1]}});
+                    continue;
+                }
                 const QVector3D p = primitive.vertices.at(qsizetype(i)).position;
                 vertices.push_back({{p.x(), p.y(), p.z()}, primitive.joints[i], primitive.weights[i], primitive.clothFreedom[i],
                                     primitive.clothSoftness.empty() ? 0.0f : primitive.clothSoftness[i]});
                 own.target.push_back(count++);
             }
             if (!primitive.clothFreedom.empty())
+            {
                 for (quint32 index : primitive.indices)
+                    own.drawn_triangles.push_back(first_drawn + index);
+                if (primitive.clothBetween.empty())
+                    for (quint32 index : primitive.indices)
+                        own.triangles.push_back(first + index);
+                for (quint32 index : primitive.clothTriangles)
                     own.triangles.push_back(first + index);
+            }
             for (std::size_t i = 0; i < primitive.fibrePoint.size(); ++i)
             {
                 const MapGlobeVehicleVertex &vertex = primitive.vertices.at(qsizetype(i));
@@ -271,6 +309,10 @@ void MapGlobeCharacterCloth::build(const MapGlobeVehicleAsset &asset)
     std::map<Cloth::Point, quint32> known;
     for (std::size_t i = 0; i < vertices.size(); ++i)
         own.together.push_back(known.emplace(vertices[i].position, quint32(i)).first->second);
+    std::map<std::array<long, 3>, quint32> places;
+    for (std::size_t i = 0; i < drawn.size(); ++i)
+        own.drawn_together.push_back(places.emplace(std::array<long, 3>{std::lround(drawn[i].x() * 1.0e5f), std::lround(drawn[i].y() * 1.0e5f),
+                                                                       std::lround(drawn[i].z() * 1.0e5f)}, quint32(i)).first->second);
     std::vector<Cloth::Capsule> body, head;
     for (const MapGlobeVehicleSkin::Collider &collider : asset.skin.clothColliders)
         (collider.fibres ? head : body).push_back({std::uint8_t(collider.slot), {collider.from.x(), collider.from.y(), collider.from.z()},
@@ -289,16 +331,16 @@ void MapGlobeCharacterCloth::build(const MapGlobeVehicleAsset &asset)
             fabric.still_shape_rate = 3.2f * fabric.shape_rate;
             fabric.still_air_rate = 10.0f;
             own.cloth = std::make_unique<Cloth>(vertices, own.triangles, body, asset.skin.nodes.size(), fabric);
-            const std::vector<Cloth::Vertex> sitting = gathered(asset, vertices);
-            if (!sitting.empty())
+            for (std::size_t kind = 0; kind < own.draped.size(); ++kind)
             {
-                fabric.spread_rate = 0.0f;
-                fabric.shape_rate = fabric.still_shape_rate = 60.0f;
-                fabric.air_share = 0.25f;
+                const std::vector<Cloth::Vertex> limp = gathered(asset, vertices, kind == 1);
+                if (limp.empty())
+                    continue;
+                fabric.air_share = 0.35f;
                 const std::size_t joints = std::size_t(asset.skin.nodes.size());
                 const std::vector<quint32> triangles = own.triangles;
-                own.make_seated = [sitting, triangles, body, joints, fabric]() {
-                    return std::make_unique<Cloth>(sitting, triangles, body, joints, fabric);
+                own.draped[kind].make = [limp, triangles, body, joints, fabric]() {
+                    return std::make_unique<Cloth>(limp, triangles, body, joints, fabric);
                 };
             }
         }
@@ -340,62 +382,100 @@ void MapGlobeCharacterCloth::build(const MapGlobeVehicleAsset &asset)
         own.shown.reserve(count);
 }
 
-void MapGlobeCharacterCloth::sit(bool seated)
+void MapGlobeCharacterCloth::sit(bool seated, bool astride, std::span<const Support> supports)
 {
     Impl &own = *this->impl;
-    if (own.seated == seated)
+    own.supports.assign(supports.begin(), supports.end());
+    if (own.seated == seated && own.astride == astride)
         return;
     own.seated = seated;
+    own.astride = astride;
     own.begin = true;
     if (seated)
         stopTumbling();
-    if (seated)
-        own.makeSeated();
 }
 
-bool MapGlobeCharacterCloth::Impl::makeSeated()
+void MapGlobeCharacterCloth::lie(bool lying)
 {
-    if (this->seated_cloth || !this->make_seated)
-        return this->seated_cloth != nullptr;
-    try
-    {
-        this->seated_cloth = this->make_seated();
-    }
-    catch (const std::exception &problem)
-    {
-        qWarning() << "Clothes stay as they hang when standing:" << problem.what();
-        this->make_seated = nullptr;
-    }
-    return this->seated_cloth != nullptr;
+    this->impl->lying = lying;
 }
 
-void MapGlobeCharacterCloth::lie(double share)
+Cloth *MapGlobeCharacterCloth::Impl::worn()
 {
-    Impl &own = *this->impl;
-    own.lying = own.cloth && share > 0.0 && own.makeSeated() ? std::clamp(share, 0.0, 1.0) : 0.0;
+    if (!this->seated && !this->lying)
+        return this->cloth.get();
+    Draped &wanted = this->draped[this->seated && this->astride ? 1 : 0];
+    if (!wanted.cloth && wanted.make)
+    {
+        try
+        {
+            wanted.cloth = wanted.make();
+        }
+        catch (const std::exception &problem)
+        {
+            qWarning() << "Clothes stay as they hang when standing:" << problem.what();
+        }
+        wanted.make = nullptr;
+    }
+    return wanted.cloth ? wanted.cloth.get() : this->cloth.get();
 }
 
 bool MapGlobeCharacterCloth::Impl::advanceCloth(double seconds, std::span<const Cloth::Transform> joints, Cloth::Motion motion)
 {
-    if (this->seated)
-        return worn()->advance(seconds, joints, motion);
-    const bool begin_now = motion.restart;
-    bool moved = true;
-    if (this->lying < 1.0)
+    // Lying down, the hanging clothes go limp and get their new bounds little by little.
+    // Getting up, freshly hung ones take over: pleats that have been folded the other
+    // way round would keep the crease.
+    constexpr double GoOverS = 0.7;
+    Cloth *const now = worn();
+    Cloth *const hanging = this->cloth.get();
+    // Who falls from his feet begins with the clothes as they hung.
+    if (motion.restart && this->tumbling && now != hanging && (!this->last_worn || this->last_worn == hanging) && hanging->advance(0.0, joints, motion))
     {
-        motion.restart = begin_now || this->standing_begin;
-        moved = this->cloth->advance(seconds, joints, motion);
+        this->last_worn = hanging;
+        motion.restart = false;
     }
-    this->standing_begin = !(this->lying < 1.0);
-    if (this->lying > 0.0)
+    const bool changes = !motion.restart && this->last_worn && this->last_worn != now;
+    if (motion.restart || !this->last_worn)
+        this->worn_s = GoOverS;
+    else if (changes)
+        this->worn_s = 0.0;
+    if (motion.restart || now != hanging)
+        this->leaving = nullptr;
+    const std::function<bool(Cloth *, Cloth::Motion)> step = [&](Cloth *one, Cloth::Motion moving)
     {
-        motion.restart = begin_now || this->gathered_begin;
-        // The ground pushes it far from the legs.
-        motion.crouch = 1.0;
-        moved = this->seated_cloth->advance(seconds, joints, motion) && moved;
+        const double over = std::clamp(1.0 - this->worn_s / GoOverS, 0.0, 1.0);
+        if (one != hanging)
+        {
+            moving.reach = (one == now ? 1.0 + 5.0 * over * over : 1.0) * (this->seated ? 0.75 : this->tumbling ? 1.5 : 1.15);
+            moving.crouch = 0.0;
+        }
+        return one->advance(seconds, joints, moving);
+    };
+    Cloth::Motion own_motion = motion;
+    if (changes && now == hanging)
+    {
+        this->leaving = this->last_worn;
+        own_motion.restart = true;
     }
-    this->gathered_begin = !(this->lying > 0.0);
-    return moved;
+    else if (changes)
+        now->follow(*this->last_worn);
+    this->worn_s += seconds;
+    if (this->worn_s >= GoOverS)
+        this->leaving = nullptr;
+    this->last_worn = now;
+    if (!step(now, own_motion) || (this->leaving && !step(this->leaving, motion)))
+        return false;
+    const double t = std::clamp(this->worn_s / GoOverS, 0.0, 1.0);
+    this->left = this->leaving ? float(1.0 - t * t * (3.0 - 2.0 * t)) : 0.0f;
+    // Where it begins it has come down a little already.
+    if (motion.restart && now != hanging)
+    {
+        constexpr int Steps = 8;
+        motion.restart = false;
+        for (int i = 0; i < Steps; ++i)
+            now->advance(1.0 / 60.0, joints, motion);
+    }
+    return true;
 }
 
 void MapGlobeCharacterCloth::tumble(const QVector3D &hips, const QVector3D &up, const std::optional<Ground> &ground)
@@ -423,34 +503,49 @@ void MapGlobeCharacterCloth::restart()
 
 void MapGlobeCharacterCloth::Impl::showCloth(const Axes &axes)
 {
-    if (this->seated || this->lying <= 0.0)
-        worn()->positions(this->places);
-    else
-        this->seated_cloth->positions(this->places);
-    if (!this->seated && this->lying > 0.0 && this->lying < 1.0)
+    this->last_worn->positions(this->places);
+    if (this->leaving && this->left > 0.0f)
     {
-        std::vector<Cloth::Point> hanging;
-        this->cloth->positions(hanging);
-        for (std::size_t i = 0; i < this->places.size(); ++i)
+        std::vector<Cloth::Point> before;
+        this->leaving->positions(before);
+        for (std::size_t i = 0; i < std::min(before.size(), this->places.size()); ++i)
             for (std::size_t k = 0; k < 3; ++k)
-                this->places[i][k] = std::lerp(hanging[i][k], this->places[i][k], float(this->lying));
+                this->places[i][k] = std::lerp(this->places[i][k], before[i][k], this->left);
     }
-    for (std::size_t i = 0; i < this->places.size(); ++i)
-        this->shown[this->target[i]] = {this->origin + axes.back(this->places[i]), QVector3D()};
-    for (std::size_t i = 0; i + 2 < this->triangles.size(); i += 3)
+    const std::function<void(const std::vector<quint32> &, const std::vector<quint32> &, const std::vector<quint32> &)> smooth =
+        [this](const std::vector<quint32> &corners, const std::vector<quint32> &targets, const std::vector<quint32> &same)
     {
-        const std::array<quint32, 3> corner{this->triangles[i], this->triangles[i + 1], this->triangles[i + 2]};
-        const QVector3D a = this->shown[this->target[corner[0]]].position;
-        const QVector3D normal = QVector3D::crossProduct(this->shown[this->target[corner[1]]].position - a,
-                                                         this->shown[this->target[corner[2]]].position - a);
-        for (quint32 k : corner)
-            this->shown[this->target[this->together[k]]].normal += normal;
+        for (quint32 index : targets)
+            this->shown[index].normal = {};
+        for (std::size_t i = 0; i + 2 < corners.size(); i += 3)
+        {
+            const std::array<quint32, 3> corner{corners[i], corners[i + 1], corners[i + 2]};
+            const QVector3D a = this->shown[targets[corner[0]]].position;
+            const QVector3D normal = QVector3D::crossProduct(this->shown[targets[corner[1]]].position - a,
+                                                             this->shown[targets[corner[2]]].position - a);
+            for (quint32 k : corner)
+                this->shown[targets[same[k]]].normal += normal;
+        }
+        for (std::size_t i = 0; i < targets.size(); ++i)
+            if (same[i] == i)
+                this->shown[targets[i]].normal.normalize();
+            else
+                this->shown[targets[i]].normal = this->shown[targets[same[i]]].normal;
+    };
+    for (std::size_t i = 0; i < this->places.size(); ++i)
+        this->shown[this->target[i]].position = this->origin + axes.back(this->places[i]);
+    smooth(this->triangles, this->target, this->together);
+    if (this->between.empty())
+        return;
+    // Half-way, but bulged as the directions at both ends ask for.
+    for (const Between &one : this->between)
+    {
+        const Vertex &a = this->shown[this->target[one.ends[0]]], &b = this->shown[this->target[one.ends[1]]];
+        const QVector3D half = 0.5f * (a.position + b.position), along = 0.5f * (b.position - a.position);
+        const QVector3D bulge = 0.5f * (QVector3D::dotProduct(along, b.normal) * b.normal - QVector3D::dotProduct(along, a.normal) * a.normal);
+        this->shown[one.target].position = half + 0.6f * bulge;
     }
-    for (std::size_t i = 0; i < this->target.size(); ++i)
-        if (this->together[i] == i)
-            this->shown[this->target[i]].normal.normalize();
-        else
-            this->shown[this->target[i]].normal = this->shown[this->target[this->together[i]]].normal;
+    smooth(this->drawn_triangles, this->drawn_target, this->drawn_together);
 }
 
 void MapGlobeCharacterCloth::Impl::showFibres(const Axes &axes, std::span<const QMatrix4x4> skin)
@@ -539,7 +634,7 @@ void MapGlobeCharacterCloth::advance(double seconds, std::span<const QMatrix4x4>
         const Cloth::Point by = axes.into(own.origin - own.next_origin);
         for (std::size_t row = 0; row < 3; ++row)
             change[4 * row + 3] = by[row];
-        for (Cloth *const one : {own.cloth.get(), own.seated_cloth.get(), own.fibres.get()})
+        for (Cloth *const one : {own.cloth ? own.last_worn : nullptr, own.leaving, own.fibres.get()})
             if (one)
                 one->changeAxes(change);
     }
@@ -572,10 +667,28 @@ void MapGlobeCharacterCloth::advance(double seconds, std::span<const QMatrix4x4>
     }
     motion.crouch = std::clamp(crouch_share, 0.0, 1.0);
     motion.restart = own.begin;
-    if ((own.cloth && !own.advanceCloth(seconds, joints, motion)) || (own.fibres && !own.fibres->advance(seconds, joints, motion)))
+    std::vector<Cloth::Support> supports;
+    if (own.seated)
+        for (const Support &one : own.supports)
+        {
+            Cloth::Support support;
+            const Cloth::Point middle = axes.into(one.middle - own.origin);
+            support.half = {one.half.x(), one.half.y(), one.half.z()};
+            const std::array<Cloth::Point, 3> columns{axes.into({1, 0, 0}), axes.into({0, 1, 0}), axes.into({0, 0, 1})};
+            for (std::size_t row = 0; row < 3; ++row)
+            {
+                for (std::size_t k = 0; k < 3; ++k)
+                    support.place[4 * row + k] = columns[k][row];
+                support.place[4 * row + 3] = middle[row];
+            }
+            supports.push_back(support);
+        }
+    Cloth::Motion clothes = motion;
+    clothes.supports = supports;
+    if ((own.cloth && !own.advanceCloth(seconds, joints, clothes)) || (own.fibres && !own.fibres->advance(seconds, joints, motion)))
         return;
     own.begin = false;
-    own.shown.resize(own.target.size() + own.strands.size());
+    own.shown.resize(own.drawn_target.size() + own.strands.size());
     if (own.cloth)
         own.showCloth(axes);
     if (own.fibres)
@@ -583,10 +696,76 @@ void MapGlobeCharacterCloth::advance(double seconds, std::span<const QMatrix4x4>
 }
 #else
 void MapGlobeCharacterCloth::build(const MapGlobeVehicleAsset &) {}
-void MapGlobeCharacterCloth::sit(bool) {}
-void MapGlobeCharacterCloth::lie(double) {}
+void MapGlobeCharacterCloth::sit(bool, bool, std::span<const Support>) {}
+void MapGlobeCharacterCloth::lie(bool) {}
 void MapGlobeCharacterCloth::tumble(const QVector3D &, const QVector3D &, const std::optional<Ground> &) {}
 void MapGlobeCharacterCloth::stopTumbling() {}
 void MapGlobeCharacterCloth::restart() {}
 void MapGlobeCharacterCloth::advance(double, std::span<const QMatrix4x4>, double, double, double, double, bool, double) {}
 #endif
+
+void mapGlobeRefineCloth(MapGlobeVehicleAsset &asset)
+{
+    for (QVector<MapGlobeVehiclePrimitive> &mesh : asset.meshes)
+        for (MapGlobeVehiclePrimitive &primitive : mesh)
+        {
+            const std::size_t count = primitive.clothFreedom.size();
+            if (count == 0 || !primitive.clothBetween.empty() || count != std::size_t(primitive.vertices.size())
+                || primitive.joints.size() != count || primitive.weights.size() != count)
+                continue;
+            std::map<std::array<quint32, 2>, quint32> known;
+            const std::function<quint32(quint32, quint32)> between = [&](quint32 a, quint32 b)
+            {
+                const std::array<quint32, 2> ends{std::min(a, b), std::max(a, b)};
+                const std::pair<std::map<std::array<quint32, 2>, quint32>::iterator, bool> found =
+                    known.emplace(ends, quint32(primitive.vertices.size()));
+                if (!found.second)
+                    return found.first->second;
+                const MapGlobeVehicleVertex from = primitive.vertices.at(ends[0]), to = primitive.vertices.at(ends[1]);
+                MapGlobeVehicleVertex half = from;
+                half.position = 0.5f * (from.position + to.position);
+                half.normal = (from.normal + to.normal).normalized();
+                half.uv = 0.5f * (from.uv + to.uv);
+                primitive.vertices.append(half);
+                // The four strongest joints of both.
+                std::map<quint8, float> shares;
+                for (quint32 end : ends)
+                    for (std::size_t k = 0; k < 4; ++k)
+                        if (primitive.weights[end][k] > 0.0f)
+                            shares[primitive.joints[end][k]] += 0.5f * primitive.weights[end][k];
+                std::vector<std::pair<float, quint8>> strongest;
+                for (const std::pair<const quint8, float> &share : shares)
+                    strongest.emplace_back(share.second, share.first);
+                std::sort(strongest.begin(), strongest.end(), std::greater<>());
+                strongest.resize(std::min<std::size_t>(4, strongest.size()));
+                float sum = 0.0f;
+                for (const std::pair<float, quint8> &share : strongest)
+                    sum += share.first;
+                std::array<quint8, 4> joints{};
+                std::array<float, 4> weights{};
+                for (std::size_t k = 0; k < strongest.size(); ++k)
+                {
+                    joints[k] = strongest[k].second;
+                    weights[k] = strongest[k].first / sum;
+                }
+                primitive.joints.push_back(joints);
+                primitive.weights.push_back(weights);
+                primitive.clothFreedom.push_back(0.5f * (primitive.clothFreedom[ends[0]] + primitive.clothFreedom[ends[1]]));
+                if (!primitive.clothSoftness.empty())
+                    primitive.clothSoftness.push_back(0.5f * (primitive.clothSoftness[ends[0]] + primitive.clothSoftness[ends[1]]));
+                primitive.clothBetween.push_back(ends);
+                return found.first->second;
+            };
+            primitive.clothTriangles.assign(primitive.indices.cbegin(), primitive.indices.cend());
+            QVector<quint32> finer;
+            finer.reserve(4 * primitive.indices.size());
+            for (std::size_t i = 0; i + 2 < primitive.clothTriangles.size(); i += 3)
+            {
+                const quint32 a = primitive.clothTriangles[i], b = primitive.clothTriangles[i + 1], c = primitive.clothTriangles[i + 2];
+                const quint32 ab = between(a, b), bc = between(b, c), ca = between(c, a);
+                for (quint32 index : {a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca})
+                    finer.append(index);
+            }
+            primitive.indices = finer;
+        }
+}

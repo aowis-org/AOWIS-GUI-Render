@@ -1,6 +1,7 @@
 #include "geo/geo_wgs84_ellipsoid.h"
 #include "geo/geo_web_mercator.h"
 #include "map/core/map_model.h"
+#include "map/render/map_globe_character_cloth.h"
 #include "map/render/map_globe_picking.h"
 #include "map/render/map_globe_surface_preparation.h"
 #include "map/render/map_globe_terrain_body_cache.h"
@@ -66,8 +67,41 @@ std::unordered_map<quint64, quint64> protectedRevisions(const MapGlobeSurfacePre
 }
 }
 
+// Cloth gets vertices in between, its simulated ones stay first.
+int testRefinedCloth()
+{
+    MapGlobeVehicleAsset asset;
+    MapGlobeVehiclePrimitive square;
+    const std::array<QVector3D, 4> corners{QVector3D(0, 0, 0), QVector3D(1, 0, 0), QVector3D(0, 1, 0), QVector3D(1, 1, 0)};
+    for (const QVector3D &corner : corners)
+    {
+        square.vertices.append({corner, QVector3D(0, 0, 1), QVector2D(corner.x(), corner.y())});
+        square.joints.push_back({0, std::uint8_t(corner.x() > 0.5f ? 1 : 0), 0, 0});
+        square.weights.push_back({corner.x() > 0.5f ? 0.0f : 1.0f, corner.x() > 0.5f ? 1.0f : 0.0f, 0.0f, 0.0f});
+        square.clothFreedom.push_back(corner.y());
+    }
+    square.indices = {0, 1, 2, 2, 1, 3};
+    MapGlobeVehiclePrimitive plain = square;
+    plain.clothFreedom.clear();
+    asset.meshes = {{square, plain}};
+    mapGlobeRefineCloth(asset);
+    const MapGlobeVehiclePrimitive &finer = asset.meshes[0][0];
+    CHECK(finer.vertices.size() == 9 && finer.indices.size() == 24 && finer.clothFreedom.size() == 9 && finer.joints.size() == 9);
+    CHECK(finer.clothBetween.size() == 5 && finer.clothTriangles.size() == 6 && asset.meshes[0][1].vertices.size() == 4);
+    for (std::size_t i = 0; i < finer.clothBetween.size(); ++i)
+    {
+        const QVector3D half = 0.5f * (corners[finer.clothBetween[i][0]] + corners[finer.clothBetween[i][1]]);
+        CHECK((finer.vertices[qsizetype(4 + i)].position - half).length() < 1e-6f);
+        CHECK(std::abs(finer.weights[4 + i][0] + finer.weights[4 + i][1] - 1.0f) < 1e-6f);
+    }
+    mapGlobeRefineCloth(asset);
+    CHECK(asset.meshes[0][0].vertices.size() == 9);
+    return 0;
+}
+
 int main()
 {
+    CHECK(testRefinedCloth() == 0);
     const QSize viewport(1280, 720);
     constexpr double lon = 8.6821, lat = 50.1109;
     MapModel model;

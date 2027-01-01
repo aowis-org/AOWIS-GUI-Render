@@ -30,12 +30,19 @@ public:
     // Works in any thread, as long as only one uses this object.
     void build(const MapGlobeVehicleAsset &asset);
     void clear();
-    // Sitting down gathers long clothing around the legs, and there is no ground at
-    // the origin; the pose then is one of mapGlobeSeatedPose(). Restarts.
-    void sit(bool seated);
-    // On hands and knees or flat on the ground it is gathered in the same way, but
-    // above the ground: from 0 as it hangs when standing to 1 gathered.
-    void lie(double share);
+    // Something solid to sit on or to keep away from, its axes those of the model.
+    struct Support
+    {
+        QVector3D middle;
+        QVector3D half;
+    };
+    // Sitting down, long clothing is limp, follows the legs and lies over them and on
+    // the supports; astride it is open between the knees. There is no ground at the
+    // origin, and the pose is one of mapGlobeSeatedPose(). Restarts.
+    void sit(bool seated, bool astride = false, std::span<const Support> supports = {});
+    // On hands and knees or flat on the ground it is limp in the same way and lies on
+    // the ground. It goes over from one to the other without a break.
+    void lie(bool lying);
     // Somebody is thrown about, maybe down a slope, faster than the origin of his
     // model follows: cloth and fibres then move with the hips, and up is not always
     // the model's. Ground as a point and the direction away from it, none while it is
@@ -61,5 +68,9 @@ private:
     struct Impl;
     std::unique_ptr<Impl> impl;
 };
+
+// Between the vertices of its loose clothing a figure gets others, so that folds look
+// round that are simulated with few. Before anything else is made of the asset.
+void mapGlobeRefineCloth(MapGlobeVehicleAsset &asset);
 
 #endif // MAP_GLOBE_CHARACTER_CLOTH_H

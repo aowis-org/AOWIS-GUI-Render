@@ -253,6 +253,57 @@ int main()
         }
         check(deepest_in < 0.03 && highest < -1.9, "lies on a slope");
     }
+    {
+        // Carried from a narrower place the fabric keeps its size, lies on a support and
+        // goes on from where another one was.
+        Tube narrow = model;
+        for (Cloth::Vertex &vertex : narrow.vertices)
+        {
+            vertex.carried = Cloth::Point{0.6f * vertex.position[0], vertex.position[1], 0.6f * vertex.position[2]};
+            if (vertex.freedom > 0.0f)
+                vertex.hold = 0.1f;
+            else
+                vertex.carried = vertex.position;
+        }
+        Cloth limp(narrow.vertices, narrow.triangles, narrow.poles, 3);
+        Cloth hanging(model.vertices, model.triangles, model.poles, 3);
+        Cloth::Motion still;
+        still.reach = 2.0;
+        for (int i = 0; i < 120; ++i)
+        {
+            still.restart = i == 0;
+            hanging.advance(1.0 / 60, pose(0), still);
+        }
+        std::vector<Cloth::Point> first, then;
+        hanging.positions(first);
+        limp.follow(hanging);
+        limp.positions(then);
+        double off = 0.0;
+        for (std::size_t i = 0; i < first.size(); ++i)
+            off = std::max(off, double(std::hypot(first[i][0] - then[i][0], first[i][1] - then[i][1], first[i][2] - then[i][2])));
+        check(first.size() == then.size() && off < 1e-4, "goes on from another one");
+        Cloth::Support seat;
+        seat.place[7] = -0.10f; // its top 0.3 m above the ground
+        seat.half = {2.0f, 0.40f, 2.0f};
+        still.supports = std::span<const Cloth::Support>(&seat, 1);
+        for (int i = 0; i < 240; ++i)
+            limp.advance(1.0 / 60, pose(0), still);
+        limp.positions(then);
+        double lowest_now = 9.0, stretched = 0.0;
+        for (const Cloth::Point &at : then)
+            lowest_now = std::min(lowest_now, double(at[1]));
+        for (std::size_t i = 0; i + 1 < model.triangles.size(); i += 3)
+        {
+            const std::size_t u = model.triangles[i], v = model.triangles[i + 1];
+            const Cloth::Point &p = then[u], &q = then[v], &a0 = model.vertices[u].position, &b0 = model.vertices[v].position;
+            stretched = std::max(stretched, double(std::hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2])
+                                                   / std::hypot(a0[0] - b0[0], a0[1] - b0[1], a0[2] - b0[2])));
+        }
+        check(lowest_now > 0.27, "lies on a support");
+        check(stretched < 1.5, "the fabric keeps its size");
+        still.reach = 0.0;
+        check(!limp.advance(1.0 / 60, pose(0), still), "refuses no reach");
+    }
     // Unusable input changes nothing.
     std::array<Cloth::Transform, 3> broken = pose(0);
     broken[1][5] = std::nanf("");

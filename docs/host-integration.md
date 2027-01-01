@@ -329,8 +329,9 @@ people of different height fit; who would touch the roof leans back, who cannot 
 the grips bends forwards or rounds the back. This needs the joint names of the built-in figure (`pelvis`, `spine`, `spine1`,
 `spine2`, `neck`, `head`, and with `_L`/`_R` `clavicle`, `upper_arm`, `forearm`,
 `hand`, `finger1`, `finger4`, `thigh`, `calf`, `foot`, `toe`); a figure without them
-walks, but does not show in vehicles. Seated, long clothing such as a coat is gathered around the
-legs and simulated there (`MapGlobeCharacterCloth::sit()`).
+walks, but does not show in vehicles. Seated, long clothing such as a coat goes limp, lies over the
+legs and on cushion, floor and frame (`mapGlobeSeatSupports()`, `MapGlobeCharacterCloth::sit()`).
+On the motorbike it is open between the knees and flutters.
 
 `MapGlobeWalking::setCrouch()` is held down like the handbrake: the capsule shrinks
 from 1.80 to 1.25 m, the eyes come down, the pace drops to 1.3 m/s, and the player
@@ -342,8 +343,8 @@ until another stance is set (`map_globe_posture.h`): the capsule shrinks to 0.90
 0.72 m, the pace drops to 0.9 and 0.7 m/s (1.4 and 1.1 when running). Without room
 overhead he gets up only as far as there is (`takenStance()`). The figure plays its clips
 `crawl` and `prone`, driven by the distance covered like the others and with `strideM` of
-their own, and lies along the slope; long clothing is gathered around the legs
-(`MapGlobeCharacterCloth::lie()`). A figure without these clips crouches instead.
+their own, and lies along the slope; long clothing goes limp, follows the legs
+and lies on them and on the ground, in its full size (`MapGlobeCharacterCloth::lie()`). A figure without these clips crouches instead.
 
 Other people are placed from the walk-mode menu, up to twelve, by a click on their picture
 (`MapBgfxHud::Action::SpawnPerson` → `spawnPerson()`). The menu offers the explorer and the figures of
@@ -406,6 +407,8 @@ taken as flat at the feet, and as the slope below the hips while somebody falls.
 how it folds and swings. Parts that should be limp all the same, such as sleeves on
 a stiff coat, carry the optional float attribute `_CLOTH_SOFTNESS` from 0 (as the
 material) to 1 (folds and creases freely).
+Some 2000 vertices are enough: `mapGlobeRefineCloth()` puts one between every two of them for drawing, which
+follows the curve of the simulated ones.
 
 Fibres (hair, fur, rope) work the same way with strands: `extras.fibres` of the skin has accessors
 `POSITION`, `JOINTS_0`, `WEIGHTS_0` and `FREEDOM` for the points along the middle

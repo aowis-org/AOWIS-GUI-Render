@@ -37,6 +37,15 @@ struct MapGlobeSeat
 MapGlobeSeat mapGlobeSeat(MapGlobeVehicleKind kind);
 // Next to him, if the vehicle has a second seat.
 std::optional<MapGlobeSeat> mapGlobePassengerSeat(MapGlobeVehicleKind kind);
+// Boxes that long clothing lies on or keeps away from, in the same axes: cushion, floor
+// and the room to the sides, or what somebody sits astride.
+struct MapGlobeSeatSupport
+{
+    QVector3D middle;
+    QVector3D half;
+};
+bool mapGlobeSitsAstride(MapGlobeVehicleKind kind);
+std::vector<MapGlobeSeatSupport> mapGlobeSeatSupports(const MapGlobeSeat &seat, MapGlobeVehicleKind kind);
 // The grips of a handlebar turned with it (axis and pivot in GLB axes, angle
 // as in the wheel states of the physics).
 void mapGlobeTurnHandlebar(MapGlobeSeat &seat, const QVector3D &pivot, const QVector3D &axis, double steer_radians);

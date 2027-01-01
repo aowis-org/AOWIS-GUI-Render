@@ -85,6 +85,38 @@ MapGlobeSeat mapGlobeSeat(MapGlobeVehicleKind kind)
     return seat;
 }
 
+bool mapGlobeSitsAstride(MapGlobeVehicleKind kind)
+{
+    return kind == MapGlobeVehicleKind::Motorbike;
+}
+
+std::vector<MapGlobeSeatSupport> mapGlobeSeatSupports(const MapGlobeSeat &seat, MapGlobeVehicleKind kind)
+{
+    // From the lower to the upper corner, seen from the hips.
+    std::vector<MapGlobeSeatSupport> result;
+    const std::function<void(const QVector3D &, const QVector3D &)> box = [&](const QVector3D &from, const QVector3D &to)
+    {
+        result.push_back({seat.hip + 0.5f * (from + to), 0.5f * (to - from)});
+    };
+    const float down = -seat.hip.y();
+    if (mapGlobeSitsAstride(kind))
+    {
+        box({-0.115f, down + 0.35f, -0.35f}, {0.115f, -0.115f, 0.25f});  // saddle and frame
+        box({-0.125f, down + 0.35f, 0.25f}, {0.125f, 0.03f, 0.62f});     // tank and engine
+        box({-0.100f, down, -1.10f}, {0.100f, -0.10f, -0.35f});          // rear wheel
+        return result;
+    }
+    const float floor = std::min(seat.feet[0].ball.y(), seat.feet[1].ball.y()) - 0.04f - seat.hip.y();
+    // Deep and wide, so that nothing comes out on the wrong side.
+    constexpr float Deep = 1.5f;
+    box({-0.27f - Deep, -Deep, -0.30f - Deep}, {0.27f + Deep, -0.105f, 0.24f});
+    box({-0.27f - Deep, floor - Deep, 0.24f}, {0.27f + Deep, floor, 0.24f + Deep});
+    for (const float side : {-1.0f, 1.0f})
+        box({side < 0.0f ? -0.27f - Deep : 0.27f, floor - Deep, -0.30f}, {side < 0.0f ? -0.27f : 0.27f + Deep, 0.30f, 0.24f + Deep});
+    box({-0.27f, -0.105f, -0.22f - Deep}, {0.27f, 0.30f, -0.22f}); // backrest
+    return result;
+}
+
 std::optional<MapGlobeSeat> mapGlobePassengerSeat(MapGlobeVehicleKind kind)
 {
     if (kind == MapGlobeVehicleKind::Motorbike)

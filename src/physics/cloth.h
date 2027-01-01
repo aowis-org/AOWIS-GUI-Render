@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -17,13 +18,17 @@ public:
     // Rows of a rigid or affine transform.
     using Transform = std::array<float, 12>;
     struct Vertex {
-        Point position{}; // at rest
+        Point position{}; // at rest, which also is the size of the fabric
         std::array<std::uint8_t, 4> joints{};
         std::array<float, 4> weights{};
         // How far it may get away from where the joints carry it; 0 is fixed.
         float freedom = 0;
         // 0: folds as the material says; 1: limp, folds and creases freely.
         float softness = 0;
+        // Share of the pull back to where the joints carry it: 1 as the material says.
+        float hold = 1;
+        // Where the joints carry it from instead, for instance gathered around the legs.
+        std::optional<Point> carried;
     };
     // Part of the body the cloth cannot enter, ends at rest.
     struct Capsule {
@@ -63,6 +68,11 @@ public:
     ~Cloth();
     Cloth(const Cloth &) = delete;
     Cloth &operator=(const Cloth &) = delete;
+    // Something solid that does not move with the joints, such as a seat.
+    struct Support {
+        Transform place{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0}; // rigid
+        Point half{};
+    };
     struct Motion {
         Vector velocity;        // of the figure over the ground [m/s]
         bool grounded = true;
@@ -72,11 +82,16 @@ public:
         // 0 to 1: bent legs push hard against it. It may go farther from where
         // the joints carry it, is pulled back less and takes smaller steps.
         double crouch = 0;
+        // How far it may get away from where the joints carry it, times its freedom.
+        double reach = 1;
+        std::span<const Support> supports;
         bool restart = false;   // placed anew: hang as at rest, no swing
     };
     // Transforms from rest to the current pose, one per joint. Returns false
     // and leaves the cloth as it was for unusable input.
     bool advance(double seconds, std::span<const Transform> joints, const Motion &motion);
+    // Goes on from where another one is that was made of the same vertices.
+    void follow(const Cloth &other);
     // Axes and origin are others from now on, by this rigid transform: the
     // figure and the cloth go over to them without noticing.
     void changeAxes(const Transform &to);

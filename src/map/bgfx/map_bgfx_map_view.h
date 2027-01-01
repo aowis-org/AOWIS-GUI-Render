@@ -850,7 +850,6 @@ private:
         std::shared_ptr<const MapGlobeCharacterRagdoll> ragdoll;
         std::optional<MapGlobeTerrainPhysics::Fallen> fallen; // as he is shown, until he lies on his belly
         std::vector<QMatrix4x4> fall_start; // the pose in which that began
-        double gathered = 0.0; // long clothing around his legs since then, 0 to 1
         bool airborne = false;
         bool seated = false; // as shown last
         double rest_seconds = 0.0; // since the vehicle stopped

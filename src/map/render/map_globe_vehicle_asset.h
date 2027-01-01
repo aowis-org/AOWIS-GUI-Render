@@ -33,6 +33,10 @@ struct MapGlobeVehiclePrimitive {
     // away from where the skeleton carries it, 0 where it is fixed.
     std::vector<float> clothFreedom;
     std::vector<float> clothSoftness; // empty, or 0..1 per vertex
+    // After mapGlobeRefineCloth(): the last vertices lie between two of the others
+    // each, and these are the triangles without them. Otherwise empty.
+    std::vector<std::array<quint32,2>> clothBetween;
+    std::vector<quint32> clothTriangles;
     // Per vertex for fibres, otherwise empty: place along the points of the
     // skin's fibres, between two of them if fractional; negative if it is fixed.
     std::vector<float> fibrePoint;

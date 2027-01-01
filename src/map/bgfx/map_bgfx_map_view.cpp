@@ -1211,12 +1211,10 @@ bool MapBgfxMapView::showFallenFigure(PlayerFigure &figure, int person, double s
         figure.cloth.restart();
         figure.cloth_seconds = figure.up_mps = 0.0;
         figure.animator.reset(fallen->heading_deg);
-        figure.gathered = 0.0;
     }
     else if (seconds > 0.0)
     {
-        constexpr double MostMps = 4.0, GatherS = 0.35;
-        figure.gathered = std::min(1.0, figure.gathered + seconds / GatherS);
+        constexpr double MostMps = 4.0;
         const aowis::physics::Vector &hips = fallen->parts.front().linearVelocity;
         const QVector3D moved = fallen->rising >= 0.0 ? QVector3D() : QVector3D(float(hips.x), float(hips.y), float(hips.z));
         figure.carried_mps = mapGlobeCarriedWind(figure.carried_mps, {QVector3D::dotProduct(moved, frame.east),
@@ -1292,7 +1290,7 @@ void MapBgfxMapView::tumbleCloth(PlayerFigure &figure, const std::vector<QMatrix
     std::optional<MapGlobeCharacterCloth::Ground> ground;
     if (figure.fallen->ground)
         ground = {turned(fromTo(*figure.feet, *figure.fallen->ground)), turned(figure.fallen->ground_normal)};
-    figure.cloth.lie(figure.gathered);
+    figure.cloth.lie(true);
     figure.cloth.tumble(figure.ragdoll->pelvis(pose), turned(GeoWgs84Ellipsoid::localFrameAtGeodetic(longitude, latitude, 0.0).up), ground);
 }
 
@@ -1427,6 +1425,7 @@ bool MapBgfxMapView::readFigure(FigureLoad &load, const QByteArray &glb, QString
     load.asset = {};
     if (!mapGlobeLoadVehicleAsset(glb, load.asset, error, part(0.05, 0.35)))
         return false;
+    mapGlobeRefineCloth(load.asset);
     const std::optional<MapGlobeVehicleBounds> rest = mapGlobeVehicleBounds(load.asset);
     MapGlobeCharacterAnimator animator;
     animator.useStridesOf(load.asset);
@@ -2238,10 +2237,13 @@ void MapBgfxMapView::appendSeatedFigure(PlayerFigure &figure, const MapGlobeSeat
     if (!figure.seated)
     {
         figure.seated = true;
-        figure.cloth.sit(true);
         figure.cloth.restart();
         figure.cloth_seconds = figure.rest_seconds = 0.0;
     }
+    std::vector<MapGlobeCharacterCloth::Support> supports;
+    for (const MapGlobeSeatSupport &one : mapGlobeSeatSupports(seat, vehicle.kind))
+        supports.push_back({one.middle, one.half});
+    figure.cloth.sit(true, mapGlobeSitsAstride(vehicle.kind), supports);
     std::optional<QVector3D> camera;
     if (this->map_model->globeEyePose())
         camera = cameraInModel(this->map_model->globeEyePose()->eye, pose.origin, pose.basis);
@@ -2313,7 +2315,7 @@ void MapBgfxMapView::appendFiguresOnFoot(std::vector<MapBgfxGlobeVehicleDrawPose
     {
         PlayerFigure &figure = *step.figure;
         figure.cloth.sit(false);
-        figure.cloth.lie(figure.animator.posture().low());
+        figure.cloth.lie(figure.animator.posture().low() > 0.0);
         if (figure.fallen && figure.ragdoll && figure.ragdoll->ready())
         {
             step.matrices = fallenPose(figure);
