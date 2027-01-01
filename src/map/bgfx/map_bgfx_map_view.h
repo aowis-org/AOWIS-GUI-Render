@@ -260,6 +260,14 @@ public:
         requestRedraw();
     }
     void clearVehicles();
+    // A figure's GLB and what its clips are for (MapGlobeFigureConfig), which may be missing.
+    struct FigureFile
+    {
+        FigureFile() = default;
+        FigureFile(const QByteArray &figure, const QByteArray &what_for = {}) : glb(figure), config(what_for) {}
+        QByteArray glb;
+        QByteArray config;
+    };
     // Figures besides :/characters/explorer.glb for other people, offered in the
     // menu below the vehicles. The source and load() are called once, in another
     // thread, when the menu is first opened; what cannot be used is left out. The
@@ -269,7 +277,7 @@ public:
         QString id; // unique, not "explorer"
         QString name;
         bool player = false; // the one of setPlayerFigureSource()
-        std::function<QByteArray()> load;
+        std::function<FigureFile()> load;
         // Optional, in that thread too: a picture drawn earlier, so that the
         // figure need not be loaded for it, and where a new one is kept.
         std::function<QImage()> picture;
@@ -301,7 +309,7 @@ public:
     // walking player instead of :/characters/explorer.glb, which remains if
     // the source returns nothing usable. Asked once, in another thread, when
     // first needed.
-    void setPlayerFigureSource(std::function<QByteArray()> source)
+    void setPlayerFigureSource(std::function<FigureFile()> source)
     {
         this->player_figure_source = std::move(source);
         this->companion_figures.clear();
@@ -876,7 +884,7 @@ private:
     std::optional<QVector3D> own_eyes; // in the figure's axes, smoothed
     struct VehiclePose { GeoWgs84Ellipsoid::EcefPositionD origin; QMatrix4x4 basis; };
     std::optional<VehiclePose> occupiedVehiclePose(MapGlobeSeat *seat) const;
-    std::function<QByteArray()> player_figure_source;
+    std::function<FigureFile()> player_figure_source;
     unsigned faces_bound = 0; // so that companions do not blink together
     // Everybody else, each with a pose of his own.
     struct CompanionFigure
@@ -893,10 +901,10 @@ private:
     void advanceCompanionFigure(CompanionFigure &own, const MapGlobeTerrainPhysics::Companion &companion,
                                 const MapGlobeWalking &walking, double seconds);
     // The first of the sources with a usable figure.
-    using FigureSources = std::vector<std::function<QByteArray()>>;
+    using FigureSources = std::vector<std::function<FigureFile()>>;
     void startFigureLoad(PlayerFigure &figure, const FigureSources &sources);
     static void readFigure(FigureLoad &load, const FigureSources &sources);
-    static bool readFigure(FigureLoad &load, const QByteArray &glb, QString &error);
+    static bool readFigure(FigureLoad &load, const FigureFile &file, QString &error);
     // Once per frame: takes what has been read to the graphics card, in
     // portions, and tells the HUD how far everything is.
     void advanceFigureLoads();

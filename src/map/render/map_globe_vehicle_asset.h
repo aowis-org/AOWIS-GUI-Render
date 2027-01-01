@@ -1,6 +1,7 @@
 #ifndef MAP_GLOBE_VEHICLE_ASSET_H
 #define MAP_GLOBE_VEHICLE_ASSET_H
 
+#include "map/render/map_globe_figure_config.h"
 #include "map/render/map_globe_vehicle_collision.h"
 
 #include <functional>
@@ -124,6 +125,7 @@ struct MapGlobeVehicleAsset {
     QVector<QImage> images;
     MapGlobeVehicleSkin skin; // empty without a skeleton
     std::vector<MapGlobeVehicleClip> clips;
+    MapGlobeFigureConfig config; // what some of them are for, from another file
 };
 // Part of a visible suspension that follows one wheel, in the GPU's ENU
 // convention. A point p rises by (share + dot(shareGradient, p)) times the

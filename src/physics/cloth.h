@@ -77,6 +77,9 @@ public:
     struct Obstacle {
         Point from{}, to{}; // ends of a capsule
         float radius = 0;
+        // Only what is below this height at rest gives way: the wearer's own hands
+        // push what hangs from his hips, not his sleeves.
+        float below = 1.0e9f;
     };
     // Wide clothes that somebody else wears, hanging round him: he stands at foot. Where
     // both would be, they press against each other half-way.

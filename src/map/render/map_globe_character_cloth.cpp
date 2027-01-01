@@ -225,6 +225,15 @@ struct MapGlobeCharacterCloth::Impl
     bool seated = false, astride = false, lying = false;
     std::vector<Support> supports;
     std::vector<Neighbour> neighbours;
+    // Forearms and hands of the figure, at rest; what hangs from the hips gives way to them.
+    struct Hand
+    {
+        std::size_t slot = 0;
+        QVector3D from, to;
+        float radius = 0.0f;
+    };
+    std::vector<Hand> hands;
+    float hip_height = 0.0f;
     float pressed = 0.0f; // 1 while somebody is close, gradually
     Cloth *last_worn = nullptr;
     double worn_s = 0.0; // since it went over from another one
@@ -349,6 +358,26 @@ void MapGlobeCharacterCloth::build(const MapGlobeVehicleAsset &asset)
     for (std::size_t i = 0; i < drawn.size(); ++i)
         own.drawn_together.push_back(places.emplace(std::array<long, 3>{std::lround(drawn[i].x() * 1.0e5f), std::lround(drawn[i].y() * 1.0e5f),
                                                                        std::lround(drawn[i].z() * 1.0e5f)}, quint32(i)).first->second);
+    const std::function<int(const QString &)> slot_of = [&asset](const QString &name)
+    {
+        for (std::size_t slot = 0; slot < asset.skin.nodes.size(); ++slot)
+            if (asset.nodes.at(asset.skin.nodes[slot]).name == name)
+                return int(slot);
+        return -1;
+    };
+    const std::function<QVector3D(int)> rest = [&asset](int slot) { return asset.nodes.at(asset.skin.nodes[std::size_t(slot)]).transform.map(QVector3D()); };
+    if (const int pelvis = slot_of(QStringLiteral("pelvis")); pelvis >= 0)
+        for (const QString &side : {QStringLiteral("_L"), QStringLiteral("_R")})
+        {
+            const int elbow = slot_of(QStringLiteral("forearm") + side), wrist = slot_of(QStringLiteral("hand") + side),
+                      finger = slot_of(QStringLiteral("finger21") + side);
+            if (elbow < 0 || wrist < 0 || finger < 0)
+                continue;
+            constexpr float HipsReachM = 0.12f;
+            own.hip_height = rest(pelvis).y() + HipsReachM;
+            own.hands.push_back({std::size_t(elbow), rest(elbow), rest(wrist), 0.038f});
+            own.hands.push_back({std::size_t(wrist), rest(wrist), rest(finger), 0.030f});
+        }
     std::vector<Cloth::Capsule> body, head;
     for (const MapGlobeVehicleSkin::Collider &collider : asset.skin.clothColliders)
         (collider.fibres ? head : body).push_back({std::uint8_t(collider.slot), {collider.from.x(), collider.from.y(), collider.from.z()},
@@ -745,10 +774,16 @@ void MapGlobeCharacterCloth::advance(double seconds, std::span<const QMatrix4x4>
             others.push_back({axes.into(one.feet - own.origin), one.hanging});
     }
     motion.obstacles = obstacles;
+    std::vector<Cloth::Obstacle> around = obstacles;
+    if (!own.seated && !own.lying && !own.tumbling)
+        for (const Impl::Hand &hand : own.hands)
+            around.push_back({axes.into(skin[hand.slot].map(hand.from) - own.origin), axes.into(skin[hand.slot].map(hand.to) - own.origin),
+                              hand.radius, own.hip_height});
     const float press = own.neighbours.empty() ? 0.0f : 1.0f;
     own.pressed = own.begin ? press : own.pressed + (press - own.pressed) * float(1.0 - std::exp(-seconds / 0.25));
     Cloth::Motion clothes = motion;
     clothes.others = others;
+    clothes.obstacles = around;
     clothes.supports = supports;
     if ((own.cloth && !own.advanceCloth(seconds, joints, clothes)) || (own.fibres && !own.fibres->advance(seconds, joints, motion)))
         return;

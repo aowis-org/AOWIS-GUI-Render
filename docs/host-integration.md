@@ -344,6 +344,30 @@ from 1.80 to 1.25 m, the eyes come down, the pace drops to 1.3 m/s, and the play
 stands up again as soon as there is room. No clip is needed; the animator bends the
 legs of the others (joints `pelvis`, `neck`, `thigh`, `calf`, `foot`).
 
+What a figure does while it stands still is up to a second file, `FigureFile::config`, JSON
+(`MapGlobeFigureConfig`). Without it the clip `idle` goes on and on:
+
+```json
+{
+  "version": 1,
+  "idle": {
+    "playerAfterS": 10,
+    "rest": { "changeAfterS": [10, 20], "clips": ["arms_down", { "name": "hands_on_hips", "weight": 0.5 }] },
+    "gestures": { "everyS": [15, 40], "clips": [{ "name": "yawn", "weight": 0.5 }, { "name": "look_around" }] }
+  }
+}
+```
+
+- `rest`: loops; he goes over from one into another after a random time between the two seconds.
+- `gestures`: clips that are played once, now and then. The next one is chosen at random, but never the same again.
+- `weight`: how often one comes, compared with the others. 1 if it is missing, 0 never.
+- `playerAfterS`: how long the player's own figure stands still before it begins; 0 never. Others begin at once.
+
+The names are those of the clips in the GLB. What is wrong is left out and named in the log. Everybody has his own
+order (`MapGlobeIdling`), and stops as soon as he walks, turns, crouches, lies down, jumps, is out of breath, is carried
+or the player looks out of his eyes. Gestures should begin and end in about the pose of `idle`, with the feet where
+`idle` has them, or they slide.
+
 `MapGlobeWalking::setStance()` puts the player on hands and knees or flat on the ground
 until another stance is set (`map_globe_posture.h`): the capsule shrinks to 0.90 and
 0.72 m, the pace drops to 0.9 and 0.7 m/s (1.4 and 1.1 when running). Without room
@@ -418,7 +442,8 @@ follows the curve of the simulated ones. Limp clothes lie in layers that stay ap
 
 Clothes and fibres give way to whoever stands or walks close by (`MapGlobeCharacterCloth::setNeighbours()`): his body,
 as the capsules of `MapGlobeCharacterRagdoll::parts()`, pushes them inwards, and where the wide clothes of two
-would overlap they press against each other half-way. The player's body does so in his own view, too.
+would overlap they press against each other half-way. The player's body does so in his own view, too. What hangs from the hips also gives way to the figure's own
+forearms and hands, as far as its own body lets it.
 
 Fibres (hair, fur, rope) work the same way with strands: `extras.fibres` of the skin has accessors
 `POSITION`, `JOINTS_0`, `WEIGHTS_0` and `FREEDOM` for the points along the middle

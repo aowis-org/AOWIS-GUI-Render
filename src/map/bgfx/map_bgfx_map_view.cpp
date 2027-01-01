@@ -52,6 +52,7 @@
 #include <QPalette>
 #include <QPlatformSurfaceEvent>
 #include <QPixmap>
+#include <QRandomGenerator>
 #include <QResizeEvent>
 #include <QScreen>
 #include <QShowEvent>
@@ -1174,6 +1175,8 @@ void MapBgfxMapView::advancePlayerFigure(const MapGlobeWalking &walking, double 
     if (!figure.feet)
     {
         figure.animator.reset(walking.headingDeg());
+        figure.animator.idleAsPlayer(true);
+        figure.animator.beginIdling(QRandomGenerator::global()->generate());
         figure.animator.setLook(own ? std::optional<double>(walking.headingDeg()) : std::nullopt);
         figure.animator.setCrouch(walking.crouchShare());
         figure.animator.setPosture(walking.posture());
@@ -1408,6 +1411,7 @@ void MapBgfxMapView::advanceCompanionFigure(CompanionFigure &own, const MapGlobe
         figure.ground_normal = {};
         figure.animator.reset(facing);
         figure.animator.startLater(1.37 * companion.id);
+        figure.animator.beginIdling(QRandomGenerator::global()->generate());
         figure.exertion.startLater(1.37 * companion.id);
         figure.feet = companion.feet;
         figure.cloth.restart();
@@ -1451,7 +1455,7 @@ void MapBgfxMapView::advanceCompanionFigure(CompanionFigure &own, const MapGlobe
     requestRedraw();
 }
 
-bool MapBgfxMapView::readFigure(FigureLoad &load, const QByteArray &glb, QString &error)
+bool MapBgfxMapView::readFigure(FigureLoad &load, const FigureFile &file, QString &error)
 {
     // About the time that each part takes; the rest is the upload.
     const std::function<std::function<bool(double)>(double, double)> part = [&load](double from, double to)
@@ -1468,8 +1472,15 @@ bool MapBgfxMapView::readFigure(FigureLoad &load, const QByteArray &glb, QString
         };
     };
     load.asset = {};
-    if (!mapGlobeLoadVehicleAsset(glb, load.asset, error, part(0.05, 0.35)))
+    if (!mapGlobeLoadVehicleAsset(file.glb, load.asset, error, part(0.05, 0.35)))
         return false;
+    std::vector<MapGlobeFigureClip> clips;
+    for (const MapGlobeVehicleClip &clip : load.asset.clips)
+        clips.push_back({clip.name, double(clip.duration)});
+    QStringList problems;
+    load.asset.config = mapGlobeReadFigureConfig(file.config, clips, problems);
+    for (const QString &problem : problems)
+        qWarning().noquote() << "In the config of a figure" << problem;
     mapGlobeRefineCloth(load.asset);
     const std::optional<MapGlobeVehicleBounds> rest = mapGlobeVehicleBounds(load.asset);
     MapGlobeCharacterAnimator animator;
@@ -1495,13 +1506,13 @@ bool MapBgfxMapView::readFigure(FigureLoad &load, const QByteArray &glb, QString
 
 void MapBgfxMapView::readFigure(FigureLoad &load, const FigureSources &sources)
 {
-    for (const std::function<QByteArray()> &source : sources)
+    for (const std::function<FigureFile()> &source : sources)
     {
-        const QByteArray glb = load.wanted && source ? source() : QByteArray();
+        const FigureFile file = load.wanted && source ? source() : FigureFile();
         QString error;
-        if (glb.isEmpty() || readFigure(load, glb, error))
+        if (file.glb.isEmpty() || readFigure(load, file, error))
         {
-            if (!glb.isEmpty())
+            if (!file.glb.isEmpty())
                 break;
             continue;
         }
@@ -1753,7 +1764,7 @@ void MapBgfxMapView::prepareFigureModels()
             if (picture.isNull())
             {
                 MapGlobeVehicleAsset asset;
-                if (model.load && mapGlobeLoadVehicleAsset(model.load(), asset, error))
+                if (model.load && mapGlobeLoadVehicleAsset(model.load().glb, asset, error))
                     picture = mapGlobeFigurePreview(asset, QSize(240, 320));
                 if (!picture.isNull() && model.keep_picture)
                     model.keep_picture(picture);

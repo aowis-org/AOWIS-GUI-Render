@@ -93,10 +93,12 @@ struct Cloth::Impl {
         JPH::BodyID body;
         std::uint8_t joint = 0;
         JPH::Vec3 from, to;
+        float radius = 0.0f;
     };
     std::vector<Limb> limbs;
     JPH::BodyID ground;
     std::vector<float> widths;
+    std::vector<float> heights; // at rest, per particle
     std::vector<Obstacle> near_by; // as of the last call
     struct Entry {
         float way = FLT_MAX;
@@ -104,7 +106,7 @@ struct Cloth::Impl {
     };
     static Entry entered(JPH::Vec3Arg from, JPH::Vec3Arg direction, JPH::Vec3Arg a, JPH::Vec3Arg b, float radius);
     static float width(std::span<const float> widths, float height);
-    void giveWay(JPH::SoftBodyMotionProperties &cloth, std::span<const Obstacle> obstacles, const Motion &motion, float step) const;
+    void giveWay(JPH::SoftBodyMotionProperties &cloth, std::span<const Obstacle> obstacles, std::span<const Obstacle> body, const Motion &motion, float step) const;
     struct Solid {
         JPH::BodyID body;
         Point half{};
@@ -177,6 +179,7 @@ Cloth::Cloth(std::span<const Vertex> vertices, std::span<const std::uint32_t> tr
         const Vertex &vertex = *particles[i];
         if (!(vertex.freedom > 0.0f)) own.fixed.push_back(i);
         own.softness.push_back(vertex.softness);
+        own.heights.push_back(vertex.position[1]);
         if (vertex.freedom > 0.0f && vertex.position[1] > -0.5f * WidthsEveryM) {
             const std::size_t band = std::size_t(vertex.position[1] / WidthsEveryM + 0.5f);
             if (own.widths.size() <= band) own.widths.resize(band + 1, 0.0f);
@@ -279,7 +282,7 @@ Cloth::Cloth(std::span<const Vertex> vertices, std::span<const std::uint32_t> tr
         JPH::BodyCreationSettings settings(new JPH::CapsuleShape(0.5f * length, float(capsule.radius)), JPH::RVec3::sZero(),
             JPH::Quat::sIdentity(), JPH::EMotionType::Kinematic, BodyLayer);
         settings.mAllowSleeping = false;
-        own.limbs.push_back({interface.CreateAndAddBody(settings, JPH::EActivation::Activate), capsule.joint, from, to});
+        own.limbs.push_back({interface.CreateAndAddBody(settings, JPH::EActivation::Activate), capsule.joint, from, to, float(capsule.radius)});
     }
     JPH::BodyCreationSettings floor(new JPH::BoxShape(JPH::Vec3(6.0f, GroundDepth, 6.0f)), JPH::RVec3(0, -GroundDepth, 0),
         JPH::Quat::sIdentity(), JPH::EMotionType::Kinematic, BodyLayer);
@@ -343,10 +346,11 @@ Cloth::Impl::Entry Cloth::Impl::entered(JPH::Vec3Arg from, JPH::Vec3Arg directio
     return first;
 }
 
-void Cloth::Impl::giveWay(JPH::SoftBodyMotionProperties &cloth, std::span<const Obstacle> obstacles, const Motion &motion, float step) const {
+void Cloth::Impl::giveWay(JPH::SoftBodyMotionProperties &cloth, std::span<const Obstacle> obstacles, std::span<const Obstacle> body, const Motion &motion, float step) const {
     // So fast at most, however suddenly somebody is there.
     constexpr float MostMps = 3.0f, ApartM = 0.012f, ClosestM = 0.11f, Softly = 0.6f, Rubs = 0.85f;
-    for (JPH::SoftBodyVertex &vertex : cloth.GetVertices()) {
+    for (JPH::uint i = 0; i < cloth.GetVertices().size(); ++i) {
+        JPH::SoftBodyVertex &vertex = cloth.GetVertex(i);
         if (!(vertex.mInvMass > 0.0f)) continue;
         const JPH::Vec3 before = vertex.mPosition;
         JPH::Vec3 at = before;
@@ -368,16 +372,28 @@ void Cloth::Impl::giveWay(JPH::SoftBodyMotionProperties &cloth, std::span<const 
                 // flap between its front and its side.
                 float inwards = 0.0f;
                 for (const Obstacle &one : obstacles) {
+                    if (!(this->heights[i] < one.below)) continue;
                     const Entry entry = entered(axis, flat / out, JPH::Vec3(one.from[0], one.from[1], one.from[2]),
                                                 JPH::Vec3(one.to[0], one.to[1], one.to[2]), one.radius + ApartM);
                     const float middle = std::clamp(entry.depth / 0.6f, 0.0f, 1.0f);
                     if (entry.way < out) inwards = std::max(inwards, middle * middle * (3.0f - 2.0f * middle) * (out - std::max(entry.way, ClosestM)));
+                }
+                // Between a hand and the body it ends at the body.
+                if (inwards > 0.0f) {
+                    constexpr float Beyond = 3.0f;
+                    const JPH::Vec3 direction = flat / out;
+                    for (const Obstacle &one : body) {
+                        const Entry back = entered(axis + Beyond * direction, -direction, JPH::Vec3(one.from[0], one.from[1], one.from[2]),
+                                                   JPH::Vec3(one.to[0], one.to[1], one.to[2]), one.radius + this->material.thickness_m + 0.002f);
+                        if (back.way < Beyond) inwards = std::min(inwards, std::max(0.0f, out - (Beyond - back.way)));
+                    }
                 }
                 at = axis + (1.0f - inwards / out) * flat;
             }
         }
         else
             for (const Obstacle &one : obstacles) {
+                if (!(this->heights[i] < one.below)) continue;
                 const JPH::Vec3 from(one.from[0], one.from[1], one.from[2]), bone = JPH::Vec3(one.to[0], one.to[1], one.to[2]) - from;
                 const float share = std::clamp((at - from).Dot(bone) / std::max(1.0e-8f, bone.LengthSq()), 0.0f, 1.0f);
                 const JPH::Vec3 off = at - from - share * bone;
@@ -649,8 +665,14 @@ bool Cloth::advance(double seconds, std::span<const Transform> joints, const Mot
                     now[j].from[k] = std::lerp(own.near_by[j].from[k], now[j].from[k], share);
                     now[j].to[k] = std::lerp(own.near_by[j].to[k], now[j].to[k], share);
                 }
+            std::vector<Obstacle> body;
+            for (const Impl::Limb &limb : own.limbs) {
+                const JPH::Mat44 &joint = matrices[limb.joint];
+                const JPH::Vec3 from = joint * limb.from, to = joint * limb.to;
+                body.push_back({{from.GetX(), from.GetY(), from.GetZ()}, {to.GetX(), to.GetY(), to.GetZ()}, limb.radius});
+            }
             const JPH::BodyLockWrite lock(own.system.GetBodyLockInterface(), own.cloth);
-            if (lock.Succeeded()) own.giveWay(*static_cast<JPH::SoftBodyMotionProperties *>(lock.GetBody().GetMotionProperties()), now, motion, step);
+            if (lock.Succeeded()) own.giveWay(*static_cast<JPH::SoftBodyMotionProperties *>(lock.GetBody().GetMotionProperties()), now, body, motion, step);
         }
     }
     own.last.assign(joints.begin(), joints.end());

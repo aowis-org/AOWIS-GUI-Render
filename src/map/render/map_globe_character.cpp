@@ -8,6 +8,7 @@
 #include <cmath>
 #include <functional>
 #include <numbers>
+#include <utility>
 
 namespace
 {
@@ -35,7 +36,10 @@ QQuaternion quaternion(const QVector4D &v)
 // Share 0 is a, 1 is b, the short way round.
 QQuaternion mix(const QQuaternion &a, const QQuaternion &b, float share)
 {
-    const float sign = QQuaternion::dotProduct(a, b) < 0.0f ? -1.0f : 1.0f;
+    const float same = QQuaternion::dotProduct(a, b), sign = same < 0.0f ? -1.0f : 1.0f;
+    // A long way round would be fast in the middle.
+    if (std::abs(same) < 0.8f)
+        return QQuaternion::slerp(a, b * sign, share).normalized();
     return (a * (1.0f - share) + b * (share * sign)).normalized();
 }
 
@@ -252,6 +256,7 @@ void MapGlobeCharacterAnimator::hold(double heading)
     this->heading_deg = std::remainder(heading, 360.0);
     this->turn_dps = this->east_mps = this->north_mps = 0.0;
     this->facing = false;
+    this->held = true;
 }
 
 void MapGlobeCharacterAnimator::turn(double wanted_deg, double most_dps, double dps2, double seconds)
@@ -281,14 +286,23 @@ void MapGlobeCharacterAnimator::useStridesOf(const MapGlobeVehicleAsset &asset)
     this->prone_stride_m = prone && prone->stride > 0.1f ? double(prone->stride) : ProneStrideM;
     const MapGlobeVehicleClip *const jump_clip = findClip(asset, QStringLiteral("jump"));
     this->jumps = jump_clip && jump_clip->takeoff > 0.0f;
+    std::vector<double> durations;
+    for (const MapGlobeVehicleClip &clip : asset.clips)
+        durations.push_back(double(clip.duration));
+    this->idling.use(asset.config, std::move(durations));
+    this->player_idles_after_s = asset.config.player_after_s;
 }
 
 void MapGlobeCharacterAnimator::reset(double heading)
 {
     const std::array<double, 4> strides{this->walk_stride_m, this->run_stride_m, this->crawl_stride_m, this->prone_stride_m};
-    const bool can_jump = this->jumps;
-    *this = {};
-    this->jumps = can_jump;
+    MapGlobeCharacterAnimator before;
+    std::swap(before, *this);
+    this->jumps = before.jumps;
+    this->steered = before.steered;
+    this->player_idles_after_s = before.player_idles_after_s;
+    this->idling = std::move(before.idling);
+    this->idling.begin(1);
     this->walk_stride_m = strides[0];
     this->run_stride_m = strides[1];
     this->crawl_stride_m = strides[2];
@@ -455,6 +469,13 @@ void MapGlobeCharacterAnimator::advance(double seconds, double east_m, double no
         * (1.0 - 0.8 * std::max(this->air_share, flying ? this->jump.share : 0.0));
     this->step_phase -= std::floor(this->step_phase);
     this->clock_s = std::fmod(this->clock_s + seconds, 3600.0);
+    const bool still = !this->held && speed < 0.05 && std::abs(this->turn_dps) < 5.0 && !airborne && !this->look_deg && this->crouch_share < 0.01
+        && this->current_posture.low() < 0.01 && this->jump_preparation <= 0.0 && this->jump.stage == Jump::Stage::None
+        && this->exertion.onKnees() + this->exertion.onHips() < 0.01;
+    this->held = false;
+    this->still_s = still ? this->still_s + seconds : 0.0;
+    this->idling.advance(seconds, still && (!this->steered
+        || (this->player_idles_after_s > 0.0 && this->still_s >= this->player_idles_after_s)));
     // Small bumps lift the feet for a moment without being a jump.
     this->air_seconds = airborne ? this->air_seconds + seconds : 0.0;
     // A jump only turns into a fall where it goes down a long way.
@@ -471,6 +492,9 @@ std::vector<QMatrix4x4> MapGlobeCharacterAnimator::skinMatrices(const MapGlobeVe
     if (!idle || !walk || !run || !air || asset.skin.nodes.empty() || !(idle->duration > 0.0f) || !(air->duration > 0.0f))
         return {};
     Pose pose = sampleClip(asset, *idle, this->clock_s / idle->duration);
+    for (const MapGlobeIdling::Layer &layer : this->idling.layers())
+        if (layer.share > 0.001 && std::size_t(layer.clip) < asset.clips.size())
+            blend(pose, sampleClipAt(asset, asset.clips[std::size_t(layer.clip)], float(layer.seconds)), layer.share);
     const double moving = std::clamp(std::max(speedMps(), steppingMps()) / 0.8, 0.0, 1.0);
     if (moving > 0.001)
     {

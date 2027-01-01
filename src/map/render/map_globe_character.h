@@ -2,6 +2,7 @@
 #define MAP_GLOBE_CHARACTER_H
 
 #include "map/render/map_globe_exertion.h"
+#include "map/render/map_globe_idling.h"
 #include "map/render/map_globe_posture.h"
 #include "map/render/map_globe_vehicle_asset.h"
 
@@ -26,11 +27,16 @@ public:
     static constexpr double CrawlStrideM = 0.61;
     static constexpr double ProneStrideM = 1.22;
 
-    // Strides of the figure's own clips where it names them, and whether it has
-    // clips for jumping. Survives reset().
+    // Strides of the figure's own clips where it names them, whether it has clips
+    // for jumping, and what its config has it do while it stands still. Survives reset().
     void useStridesOf(const MapGlobeVehicleAsset &asset);
     // Standing still, looking this way.
     void reset(double heading_deg);
+    // Somebody the player steers: waits before he does anything by himself. Survives reset().
+    void idleAsPlayer(bool player) { this->steered = player; }
+    // What he does then, and when; the same seed, the same things.
+    void beginIdling(unsigned seed) { this->idling.begin(seed); }
+    const MapGlobeIdling &idlesBy() const { return this->idling; }
     // Not in step with others who started at the same time.
     void startLater(double seconds) { this->clock_s = seconds; this->step_phase = seconds - std::floor(seconds); }
     // Horizontal distance actually covered since the last call, and how fast he rises.
@@ -90,6 +96,11 @@ private:
     };
     void advanceJump(double seconds, bool airborne, double up_mps);
     void beginJump(Jump::Stage stage, double progress);
+    MapGlobeIdling idling;
+    bool steered = false;
+    double player_idles_after_s = 0.0; // 0 never
+    double still_s = 0.0;
+    bool held = false; // since the last advance()
     bool jumps = false;
     Jump jump;
     Jump jump_before; // seen until the next one has begun
