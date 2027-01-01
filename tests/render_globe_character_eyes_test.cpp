@@ -91,6 +91,22 @@ void eyes()
     const QVector3D aside = pose[3].mapVector(QVector3D(0, 0, 1));
     check(std::abs(std::atan2(aside.x(), aside.z()) * 180.0 / std::numbers::pi - MapGlobeCharacterEyes::MostYawDeg) < 0.1, "no owl");
 
+    // Collar bones hang on the neck, but the arms do not turn with the view.
+    MapGlobeVehicleAsset armed = asset;
+    for (const QString &name : {QStringLiteral("clavicle_L"), QStringLiteral("hand_L")})
+    {
+        MapGlobeVehicleNode node = armed.nodes[2];
+        node.name = name;
+        node.parent = name == QStringLiteral("clavicle_L") ? 2 : int(armed.nodes.size()) - 1;
+        armed.skin.nodes.push_back(int(armed.nodes.size()));
+        armed.skin.inverseBind.push_back(QMatrix4x4());
+        armed.nodes.append(node);
+    }
+    eyes.bind(armed);
+    pose.assign(std::size_t(armed.skin.nodes.size()), QMatrix4x4());
+    eyes.look(pose, towards(30, 40));
+    check(pose[pose.size() - 1].isIdentity() && pose[pose.size() - 2].isIdentity() && !pose[2].isIdentity(), "the arms stay where they are");
+
     MapGlobeVehicleAsset bodiless = asset;
     bodiless.nodes[3].name = QStringLiteral("something");
     eyes.bind(bodiless);

@@ -54,6 +54,24 @@ public:
     };
     void tumble(const QVector3D &hips, const QVector3D &up, const std::optional<Ground> &ground);
     void stopTumbling();
+    // Somebody else close by, in the same axes as the pose of the next advance(): clothes
+    // and fibres give way to his body, and wide clothes of both press against each other.
+    struct Neighbour
+    {
+        struct Limb
+        {
+            QVector3D from, to;
+            float radius = 0.0f;
+        };
+        std::vector<Limb> limbs;
+        QVector3D feet;
+        std::vector<float> hanging; // his hangingWidths()
+    };
+    // Until the next call.
+    void setNeighbours(std::vector<Neighbour> neighbours);
+    // How wide the clothes hang round an upright figure, by height; nothing while he
+    // lies, sits or falls.
+    std::vector<float> hangingWidths() const;
     // The next pose is a new beginning, not a movement.
     void restart();
     // Skin matrices of the pose to be shown, in the model's (GLB) axes, and

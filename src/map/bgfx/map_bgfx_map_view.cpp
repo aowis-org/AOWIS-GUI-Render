@@ -1948,7 +1948,7 @@ void MapBgfxMapView::measurePlacing(const MapGlobeWalking &walking, const GeoWgs
         this->companion_figures.end(), [&now](const std::unique_ptr<CompanionFigure> &one) { return one->id == now.id; });
     if (own == this->companion_figures.end() || !(*own)->figure.ready || !(*own)->figure.surface)
     {
-        now.body_contact_m = now.loose_contact_m = 0.7;
+        now.contact_m = 0.7;
         return;
     }
     const PlayerFigure &him = (*own)->figure;
@@ -1965,14 +1965,12 @@ void MapBgfxMapView::measurePlacing(const MapGlobeWalking &walking, const GeoWgs
     }
     const MapGlobeCharacterAnimator &animator = shown ? player.animator : standing;
     const std::vector<QVector3D> first = player.surface->places(animator.skinMatrices(player.asset),
-        shown ? player.cloth.vertices() : std::span<const MapGlobeCharacterCloth::Vertex>(), animator.headingDeg());
-    const std::vector<QVector3D> second = him.surface->places(him.animator.skinMatrices(him.asset), him.cloth.vertices(), now.heading);
+                                                                   {}, animator.headingDeg());
+    const std::vector<QVector3D> second = him.surface->places(him.animator.skinMatrices(him.asset), {}, now.heading);
     const double higher = double(QVector3D::dotProduct(fromTo(this->player_feet, now.feet), frame.up));
-    now.body_contact_m = mapGlobeFigureContactM(std::span(first).first(player.surface->bodyPlaces()),
-                                                std::span(second).first(him.surface->bodyPlaces()), direction, higher);
-    // Clothes that nobody sees on the player are in nobody's way.
-    now.loose_contact_m = mapGlobeFigureContactM(std::span(first).first(shown ? first.size() : player.surface->bodyPlaces()),
-                                                 second, direction, higher);
+    // Hair and loose clothes give way.
+    now.contact_m = mapGlobeFigureContactM(std::span(first).first(player.surface->bodyPlaces()),
+                                           std::span(second).first(him.surface->bodyPlaces()), direction, higher);
 }
 
 bool MapBgfxMapView::roomForPlaced() const
@@ -2014,7 +2012,8 @@ bool MapBgfxMapView::roomForPlaced() const
             his = him->surface->places(him->animator.skinMatrices(him->asset), {}, now.heading);
         const std::vector<QVector3D> theirs = other->surface->places(other->animator.skinMatrices(other->asset), {},
                                                                      other->animator.headingDeg());
-        if (distance < mapGlobeFigureContactM(theirs, his, away / float(distance), higher))
+        if (distance < mapGlobeFigureContactM(std::span(theirs).first(other->surface->bodyPlaces()), std::span(his).first(him->surface->bodyPlaces()),
+                                              away / float(distance), higher))
             return false;
     }
     return true;
@@ -2046,12 +2045,8 @@ void MapBgfxMapView::advancePlacing(const MapGlobeWalking &walking, double secon
             if (double(place.length()) < CloseM)
                 measurePlacing(walking, frame, direction);
         }
-        // Hair and clothes that swing must not push him about.
-        const double wanted = std::max(now.body_contact_m, now.loose_contact_m);
-        now.contact_m += (wanted - now.contact_m) * (1.0 - std::exp(-seconds / 0.30));
-        const double nearest = std::max(now.body_contact_m, now.contact_m);
-        if (double(place.length()) < nearest)
-            place = direction * float(nearest);
+        if (double(place.length()) < now.contact_m)
+            place = direction * float(now.contact_m);
         const GeoWgs84Ellipsoid::EcefPositionD over{
             this->player_feet.x + double(place.x()) * double(frame.east.x()) + double(place.y()) * double(frame.north.x()),
             this->player_feet.y + double(place.x()) * double(frame.east.y()) + double(place.y()) * double(frame.north.y()),
@@ -2311,6 +2306,41 @@ void MapBgfxMapView::appendSeatedFigure(PlayerFigure &figure, const MapGlobeSeat
     poses.push_back(pose);
 }
 
+std::vector<MapGlobeCharacterCloth::Neighbour> MapBgfxMapView::neighboursOf(const PlayerFigure *figure, std::span<const Body> bodies)
+{
+    constexpr float NearM = 1.5f, FarthestM = 2.4f; // standing, and lying at full length
+    const std::span<const Body>::iterator own = std::find_if(bodies.begin(), bodies.end(), [figure](const Body &one) { return one.figure == figure; });
+    std::vector<MapGlobeCharacterCloth::Neighbour> result;
+    if (own == bodies.end())
+        return result;
+    const std::function<QVector3D(const QVector3D &)> turned = [&own](const QVector3D &v)
+    {
+        return QVector3D(QVector3D::dotProduct(v, own->basis.column(0).toVector3D()), QVector3D::dotProduct(v, own->basis.column(2).toVector3D()),
+                         QVector3D::dotProduct(v, own->basis.column(1).toVector3D()));
+    };
+    for (const Body &other : bodies)
+    {
+        const QVector3D between = fromTo(own->feet, other.feet);
+        const bool upright = !other.hanging.empty() && !own->hanging.empty();
+        if (other.figure == figure || other.parts.empty() || between.length() > (upright ? NearM : FarthestM))
+            continue;
+        MapGlobeCharacterCloth::Neighbour one;
+        one.feet = turned(between);
+        one.hanging = other.hanging;
+        for (const aowis::physics::RagdollPart &part : other.parts)
+        {
+            const std::array<QVector3D, 2> ends = MapGlobeCharacterRagdoll::ends(part);
+            const std::function<QVector3D(const QVector3D &)> placed = [&](const QVector3D &v)
+            {
+                return one.feet + turned(other.basis.mapVector(QVector3D(v.x(), v.z(), v.y())));
+            };
+            one.limbs.push_back({placed(ends[0]), placed(ends[1]), float(part.radius)});
+        }
+        result.push_back(std::move(one));
+    }
+    return result;
+}
+
 void MapBgfxMapView::appendFiguresOnFoot(std::vector<MapBgfxGlobeVehicleDrawPose> &poses)
 {
     const bool on_ground = walkingOnGround();
@@ -2341,6 +2371,7 @@ void MapBgfxMapView::appendFiguresOnFoot(std::vector<MapBgfxGlobeVehicleDrawPose
         std::vector<QMatrix4x4> matrices;
         QVector3D camera;
         std::optional<QVector3D> own_look; // out of these eyes
+        MapGlobeCharacterRagdoll::Parts parts = {};
     };
     std::vector<Step> steps;
     const std::function<void(PlayerFigure &)> add = [&](PlayerFigure &figure)
@@ -2357,7 +2388,7 @@ void MapBgfxMapView::appendFiguresOnFoot(std::vector<MapBgfxGlobeVehicleDrawPose
     for (const std::unique_ptr<CompanionFigure> &companion : this->companion_figures)
         if (companion->figure.visible && loadCompanionFigure(*companion))
             add(companion->figure);
-    const std::function<void(Step &)> move = [this](Step &step)
+    const std::function<void(Step &)> pose = [this](Step &step)
     {
         PlayerFigure &figure = *step.figure;
         figure.cloth.sit(false);
@@ -2379,6 +2410,12 @@ void MapBgfxMapView::appendFiguresOnFoot(std::vector<MapBgfxGlobeVehicleDrawPose
         else
             figure.face.advance(figure.cloth_seconds, step.matrices, step.camera,
                                 std::max(figure.exertion.level(), 0.3 * figure.animator.runShare()), figure.exertion.breath());
+        if (figure.ragdoll)
+            step.parts = figure.ragdoll->parts(step.matrices);
+    };
+    const std::function<void(Step &)> hang = [this](Step &step)
+    {
+        PlayerFigure &figure = *step.figure;
         figure.cloth.advance(figure.cloth_seconds, step.matrices, figure.animator.headingDeg(),
                              figure.animator.eastMps() + double(figure.carried_mps.x()),
                              figure.animator.northMps() + double(figure.carried_mps.y()),
@@ -2387,16 +2424,48 @@ void MapBgfxMapView::appendFiguresOnFoot(std::vector<MapBgfxGlobeVehicleDrawPose
         figure.cloth_seconds = 0.0;
     };
 #ifndef Q_OS_WASM
-    // Each has a physics world of its own.
-    for (std::size_t i = 1; i < steps.size(); ++i)
-        this->figure_workers.start([&move, &steps, i]() { move(steps[i]); });
-    if (!steps.empty())
-        move(steps.front());
-    this->figure_workers.waitForDone();
+    const std::function<void(const std::function<void(Step &)> &)> each = [this, &steps](const std::function<void(Step &)> &act)
+    {
+        for (std::size_t i = 1; i < steps.size(); ++i)
+            this->figure_workers.start([&act, &steps, i]() { act(steps[i]); });
+        if (!steps.empty())
+            act(steps.front());
+        this->figure_workers.waitForDone();
+    };
 #else
-    for (Step &step : steps)
-        move(step);
+    const std::function<void(const std::function<void(Step &)> &)> each = [&steps](const std::function<void(Step &)> &act)
+    {
+        for (Step &step : steps)
+            act(step);
+    };
 #endif
+    each(pose);
+    std::vector<Body> bodies;
+    for (const Step &step : steps)
+        bodies.push_back({step.figure, *step.figure->feet, figureBasis(*step.figure), step.parts, step.figure->cloth.hangingWidths()});
+    // Clothes give way to the player also when his own view does not show him.
+    if (on_ground && (steps.empty() || steps.front().figure != &this->player_figure))
+    {
+        double longitude = 0.0, latitude = 0.0;
+        MapGlobeCharacterRagdoll::Parts parts = MapGlobeCharacterRagdoll::standing();
+        // Where his arms are nobody knows.
+        parts.erase(parts.begin() + MapGlobeCharacterRagdoll::UpperArmL, parts.begin() + MapGlobeCharacterRagdoll::HandR + 1);
+        if (GeoWgs84Ellipsoid::ecefToGeodetic(this->player_feet, &longitude, &latitude))
+        {
+            const GeoWgs84Ellipsoid::LocalFrame frame = GeoWgs84Ellipsoid::localFrameAtGeodetic(longitude, latitude, 0.0);
+            QVector2D ahead(-QVector3D::dotProduct(basis.right, frame.north), QVector3D::dotProduct(basis.right, frame.east));
+            ahead = ahead.length() > 0.01f ? ahead.normalized() : QVector2D(0.0f, 1.0f);
+            QMatrix4x4 place;
+            place.setColumn(0, QVector4D(frame.east * ahead.y() - frame.north * ahead.x(), 0.0f));
+            place.setColumn(1, QVector4D(frame.east * ahead.x() + frame.north * ahead.y(), 0.0f));
+            place.setColumn(2, QVector4D(frame.up, 0.0f));
+            bodies.push_back({nullptr, this->player_feet, place, std::move(parts), {}});
+        }
+    }
+    for (Step &step : steps)
+        step.figure->cloth.setNeighbours(neighboursOf(step.figure, bodies));
+    // Each has a physics world of its own.
+    each(hang);
     for (const Step &step : steps)
     {
         const std::size_t before = poses.size();

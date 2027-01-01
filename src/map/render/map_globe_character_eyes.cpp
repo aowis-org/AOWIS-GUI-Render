@@ -66,6 +66,11 @@ void MapGlobeCharacterEyes::bind(const MapGlobeVehicleAsset &asset)
         one.second->place = asset.nodes.at(asset.skin.nodes[std::size_t(one.second->slot)]).transform.map(QVector3D());
         one.second->moved = carriedBy(asset, one.second->slot);
     }
+    // The collar bones hang on the neck in this skeleton, but belong to the chest:
+    // whoever turns his head does not move his arms.
+    for (const QString &name : {QStringLiteral("clavicle_L"), QStringLiteral("clavicle_R")})
+        for (int slot : carriedBy(asset, findSlot(asset, name)))
+            std::erase(this->neck.moved, slot);
     const int left = findSlot(asset, QStringLiteral("eye_L"));
     const int right = findSlot(asset, QStringLiteral("eye_R"));
     this->between_eyes = this->head.place + QVector3D(0.0f, 0.075f, 0.085f);

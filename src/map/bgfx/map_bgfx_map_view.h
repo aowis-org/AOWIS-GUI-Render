@@ -746,11 +746,8 @@ private:
         double heading_from = 0.0;
         double heading = 0.0;
         double heading_wanted = 0.0;
-        // Between the feet of the player and his [m]: where they would touch,
-        // the bodies alone and as shown, with hair and clothes calmed down.
-        double body_contact_m = 0.0;
+        // Between the feet of the player and his [m]: where the bodies would touch.
         double contact_m = 0.0;
-        double loose_contact_m = 0.0;
         double contact_seconds = 1.0; // since it was measured
         bool room = true; // to put him down here
     };
@@ -937,6 +934,17 @@ private:
     // Then things stand on the terrain as it is drawn, not in or above it.
     GeoWgs84Ellipsoid::EcefPositionD onDrawnTerrain(const GeoWgs84Ellipsoid::EcefPositionD &origin) const;
     void appendFiguresOnFoot(std::vector<MapBgfxGlobeVehicleDrawPose> &poses);
+    // Everybody on foot, as he is posed in this frame.
+    struct Body
+    {
+        const PlayerFigure *figure = nullptr;
+        GeoWgs84Ellipsoid::EcefPositionD feet;
+        QMatrix4x4 basis;
+        MapGlobeCharacterRagdoll::Parts parts;
+        std::vector<float> hanging; // MapGlobeCharacterCloth::hangingWidths()
+    };
+    // Who is so close to one of them that clothes touch.
+    static std::vector<MapGlobeCharacterCloth::Neighbour> neighboursOf(const PlayerFigure *figure, std::span<const Body> bodies);
     // Its right, forward and up in ECEF; lying down it follows the slope.
     QMatrix4x4 figureBasis(const PlayerFigure &figure) const;
     void appendPlayerFigure(PlayerFigure &figure, const std::vector<QMatrix4x4> &matrices,

@@ -13,7 +13,7 @@
 #include <vector>
 
 // How close two figures can stand without touching, by their meshes as they are
-// posed, with clothes and hair where they hang.
+// posed, with or without clothes and hair where they hang.
 
 // Places all over the surface of a figure, about 2 cm apart.
 class MapGlobeFigureSurface

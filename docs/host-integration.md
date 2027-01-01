@@ -276,7 +276,7 @@ step, in front or behind.
 With Caps Lock on, the player sees the own body in the first-person view, on foot, crouched and
 in the driver's seat; off (the default), nothing about that view changes. The camera is then
 between the eyes of the animated figure (`MapGlobeCharacterEyes`): neck and head turn
-with the view, so looking down moves the eyes forwards and down in a curve, and the body
+with the view, the arms do not, so looking down moves the eyes forwards and down in a curve, and the body
 stays under the head and steps sideways and backwards instead of turning to where it goes. Face
 and scalp are left out (`mapGlobeIndicesWithoutHead()`), hair and cloth that hang loose are
 drawn, and the shadow is complete. Qt has no question for Caps Lock; `mapCapsLock()`
@@ -372,8 +372,8 @@ facing him, a click opens his menu (`openPersonMenu()`, `closePersonMenu()`, `Ac
   behind and are back after getting off.
 - *Remove*.
 - *Place*: his hips go to the middle of the view, at most 15 m away, with his feet on the ground below
-  (`placingPerson()`). The nearest he comes is where the meshes of the
-  two figures would touch (`MapGlobeFigureSurface`), and his hair and clothes swing on the way; the host passes the mouse wheel to
+  (`placingPerson()`). The nearest he comes is where the bodies of the
+  two figures would touch (`MapGlobeFigureSurface`); hair and loose clothes swing on the way and give way; the host passes the mouse wheel to
   `turnPlacedPerson()` and a click or Esc to `finishPlacingPerson()`. Put down, he stands there; otherwise he is
   back where he was.
 
@@ -414,7 +414,11 @@ how it folds and swings. Parts that should be limp all the same, such as sleeves
 a stiff coat, carry the optional float attribute `_CLOTH_SOFTNESS` from 0 (as the
 material) to 1 (folds and creases freely).
 Some 2000 vertices are enough: `mapGlobeRefineCloth()` puts one between every two of them for drawing, which
-follows the curve of the simulated ones.
+follows the curve of the simulated ones. Limp clothes lie in layers that stay apart.
+
+Clothes and fibres give way to whoever stands or walks close by (`MapGlobeCharacterCloth::setNeighbours()`): his body,
+as the capsules of `MapGlobeCharacterRagdoll::parts()`, pushes them inwards, and where the wide clothes of two
+would overlap they press against each other half-way. The player's body does so in his own view, too.
 
 Fibres (hair, fur, rope) work the same way with strands: `extras.fibres` of the skin has accessors
 `POSITION`, `JOINTS_0`, `WEIGHTS_0` and `FREEDOM` for the points along the middle

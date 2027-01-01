@@ -372,6 +372,90 @@ int main()
     catch (const std::invalid_argument &)
     {
     }
+    // Somebody steps up to the tube: it gives way and comes back when he has gone.
+    {
+        Cloth beside(model.vertices, model.triangles, model.poles, 3);
+        check(beside.widths().size() > 15 && std::abs(beside.widths()[2] - 0.44f) < 0.01f && beside.widths()[18] < 0.25f, "widths by height");
+        Cloth::Motion near;
+        near.around = true;
+        near.restart = true;
+        beside.advance(1.0 / 60, pose(0), near);
+        near.restart = false;
+        near.reach = 3.0;
+        const std::function<double(double)> farthest = [&](double within) // towards him, near the middle
+        {
+            beside.positions(places);
+            double most = 0.0;
+            for (const Cloth::Point &p : places)
+                if (std::abs(p[2]) < within)
+                    most = std::max(most, double(p[0]));
+            return most;
+        };
+        for (int i = 0; i < 120; ++i)
+            beside.advance(1.0 / 60, pose(0), near);
+        const double free = farthest(0.03);
+        std::array<Cloth::Obstacle, 1> leg{{{{0, 0.05f, 0}, {0, 1.0f, 0}, 0.07f}}};
+        near.obstacles = leg;
+        for (int i = 0; i < 180; ++i)
+        {
+            leg[0].from[0] = leg[0].to[0] = float(std::max(0.38, 1.2 - 0.01 * i));
+            check(beside.advance(1.0 / 60, pose(0), near), "moves beside somebody");
+        }
+        check(free > 0.40 && farthest(0.03) < 0.33, "in front of his leg");
+        std::vector<Cloth::Point> before = places;
+        double twitch = 0.0;
+        for (int i = 0; i < 60; ++i)
+        {
+            beside.advance(1.0 / 60, pose(0), near);
+            beside.positions(places);
+            for (std::size_t k = 0; k < places.size(); ++k)
+                twitch = std::max(twitch, double(std::hypot(places[k][0] - before[k][0], places[k][1] - before[k][1], places[k][2] - before[k][2])));
+            before = places;
+        }
+        check(twitch < 0.003, "and calm");
+        near.obstacles = {};
+        for (int i = 0; i < 180; ++i)
+            beside.advance(1.0 / 60, pose(0), near);
+        check(std::abs(farthest(0.03) - free) < 0.04, "swings back");
+        // Another tube as wide: both end half-way.
+        const std::vector<float> widths = beside.widths();
+        const std::array<Cloth::Hanging, 1> other{{{{0.6f, 0, 0}, widths}}};
+        near.others = other;
+        for (int i = 0; i < 180; ++i)
+            beside.advance(1.0 / 60, pose(0), near);
+        check(farthest(0.25) < 0.315 && farthest(0.25) > 0.25, "half-way between two");
+        const std::array<Cloth::Obstacle, 1> nowhere{{{{NAN, 0, 0}, {0, 0, 0}, 0.1f}}};
+        near.obstacles = nowhere;
+        check(!beside.advance(1.0 / 60, pose(0), near), "refuses obstacles nowhere");
+    }
+    // Limp and flat on the ground the upper half stays above the lower one.
+    {
+        std::vector<Cloth::Vertex> limp = model.vertices;
+        for (Cloth::Vertex &vertex : limp)
+        {
+            vertex.hold = vertex.freedom > 0.0f ? 0.0f : 1.0f;
+            vertex.softness = 1.0f;
+        }
+        Cloth layers(limp, model.triangles, {}, 3);
+        // On its side: what was up points along z.
+        std::array<Cloth::Transform, 3> lying;
+        lying.fill({1, 0, 0, 0, 0, 0, -1, 0.17f, 0, 1, 0, 0});
+        Cloth::Motion down;
+        down.restart = true;
+        down.reach = 4.0;
+        layers.advance(1.0 / 60, lying, down);
+        down.restart = false;
+        for (int i = 0; i < 240; ++i)
+            check(layers.advance(1.0 / 60, lying, down), "sinks");
+        layers.positions(places);
+        // Above each other: mirrored at the middle plane.
+        int crossed = 0, pairs = 0;
+        for (int row = 2; row < Rows; ++row)
+            for (int k = 0; k < Around / 4 - 3; ++k, ++pairs)
+                crossed += places[std::size_t(row * (Around + 1) + Around / 2 - k)][1] < places[std::size_t(row * (Around + 1) + k)][1] + 0.004f;
+        std::printf("limp layers touch at %d of %d places\n", crossed, pairs);
+        check(crossed * 5 < pairs, "layers stay apart");
+    }
     if (failures == 0)
         std::puts("Cloth tests passed");
     return failures == 0 ? 0 : 1;

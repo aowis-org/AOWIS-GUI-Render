@@ -73,6 +73,17 @@ public:
         Transform place{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0}; // rigid
         Point half{};
     };
+    // Part of somebody else, close by.
+    struct Obstacle {
+        Point from{}, to{}; // ends of a capsule
+        float radius = 0;
+    };
+    // Wide clothes that somebody else wears, hanging round him: he stands at foot. Where
+    // both would be, they press against each other half-way.
+    struct Hanging {
+        Point foot{};
+        std::span<const float> widths; // as widths()
+    };
     struct Motion {
         Vector velocity;        // of the figure over the ground [m/s]
         bool grounded = true;
@@ -85,6 +96,11 @@ public:
         // How far it may get away from where the joints carry it, times its freedom.
         double reach = 1;
         std::span<const Support> supports;
+        std::span<const Obstacle> obstacles;
+        std::span<const Hanging> others;
+        // It hangs round a figure that stands upright at the origin: what comes near
+        // pushes it inwards and never gets inside. Otherwise it gives way to any side.
+        bool around = false;
         bool restart = false;   // placed anew: hang as at rest, no swing
     };
     // Transforms from rest to the current pose, one per joint. Returns false
@@ -95,6 +111,9 @@ public:
     // Axes and origin are others from now on, by this rigid transform: the
     // figure and the cloth go over to them without noticing.
     void changeAxes(const Transform &to);
+    // How far it reaches from the vertical axis at rest, every WidthsEveryM from the ground up.
+    static constexpr float WidthsEveryM = 0.05f;
+    const std::vector<float> &widths() const;
     // Current places, in the order of the vertices handed over.
     void positions(std::vector<Point> &result) const;
 private:

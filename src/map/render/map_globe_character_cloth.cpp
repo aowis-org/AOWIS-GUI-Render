@@ -27,7 +27,9 @@ float smoothStep(float from, float to, float x)
 // Clothing for sitting: what hangs below the hips is gathered into a tube
 // around the legs and carried by thighs and calves instead of the pelvis.
 // Empty if the figure lacks the joints.
-std::vector<Cloth::Vertex> gathered(const MapGlobeVehicleAsset &asset, std::span<const Cloth::Vertex> standing, bool astride)
+enum class Drape { Lying, Sitting, Astride };
+
+std::vector<Cloth::Vertex> gathered(const MapGlobeVehicleAsset &asset, std::span<const Cloth::Vertex> standing, Drape kind)
 {
     struct Leg { int thigh = -1, calf = -1, foot = -1; };
     std::array<Leg, 2> legs;
@@ -49,6 +51,10 @@ std::vector<Cloth::Vertex> gathered(const MapGlobeVehicleAsset &asset, std::span
                 }
         }
     }
+    std::uint8_t pelvis = 0;
+    for (std::size_t slot = 0; slot < std::size_t(asset.skin.nodes.size()); ++slot)
+        if (asset.nodes.at(asset.skin.nodes.at(qsizetype(slot))).name == QStringLiteral("pelvis"))
+            pelvis = std::uint8_t(slot);
     for (const Leg &leg : legs)
         if (leg.thigh < 0 || leg.calf < 0 || leg.foot < 0)
             return {};
@@ -72,8 +78,10 @@ std::vector<Cloth::Vertex> gathered(const MapGlobeVehicleAsset &asset, std::span
     for (Cloth::Vertex &v : result)
     {
         const float y = v.position[1];
-        const float below = smoothStep(hip + 0.06f, hip - 0.10f, y);
-        if (!(v.freedom > 0.0f) || below <= 0.0f)
+        // From the belt to the knees it changes from the cut of the clothes to a tube around
+        // the legs; where that happens within a hand's breadth the fabric piles up.
+        const float below = smoothStep(hip + 0.06f, hip - 0.10f, y), narrow = smoothStep(hip + 0.02f, knee + 0.02f, y);
+        if (!(v.freedom > 0.0f) || y > hip + 0.13f)
             continue;
         const float at = std::clamp(y / band, 0.0f, float(Bands) - 1.001f);
         const std::size_t k = std::size_t(at);
@@ -86,12 +94,12 @@ std::vector<Cloth::Vertex> gathered(const MapGlobeVehicleAsset &asset, std::span
         const float flare = 0.075f * std::max(0.0f, t - 1.0f);
         const float width = leg.x() + 0.105f + flare, depth = 0.115f + flare;
         const float gx = std::min(1.0f, width / across), gz = std::min(1.0f, depth / along);
-        const float x = v.position[0] * std::lerp(1.0f, gx, below);
-        const float z = std::lerp(v.position[2], leg.z() + v.position[2] * gz, below);
+        const float x = v.position[0] * std::lerp(1.0f, gx, narrow);
+        const float z = std::lerp(v.position[2], leg.z() + v.position[2] * gz, narrow);
         // Between the knees of somebody who sits astride is what he sits on: there it
         // is pushed up.
-        const float up = astride ? std::lerp(0.45f, 1.0f, smoothStep(0.25f * leg.x(), 0.9f * leg.x(), std::abs(x))) : 1.0f;
-        v.carried = {x, hip - (hip - y) * std::lerp(1.0f, 0.94f * up, below), z};
+        const float up = kind == Drape::Astride ? std::lerp(0.45f, 1.0f, smoothStep(0.25f * leg.x(), 0.9f * leg.x(), std::abs(x))) : 1.0f;
+        v.carried = {x, hip - (hip - y) * std::lerp(1.0f, 0.94f * up, narrow), z};
         const float right = smoothStep(-0.07f, 0.07f, x);
         const float calf = smoothStep(knee + 0.09f, knee - 0.09f, y);
         // Above the knees the hips still have a share.
@@ -111,10 +119,36 @@ std::vector<Cloth::Vertex> gathered(const MapGlobeVehicleAsset &asset, std::span
             v.joints = {std::uint8_t(legs[0].thigh), std::uint8_t(legs[1].thigh), std::uint8_t(legs[0].calf), std::uint8_t(legs[1].calf)};
             v.weights = {(1.0f - right) * (1.0f - calf), right * (1.0f - calf), (1.0f - right) * calf, right * calf};
         }
-        v.freedom = std::min(v.freedom, 0.02f + 0.22f * smoothStep(0.0f, 0.8f, t) + 0.16f * std::max(0.0f, t - 0.8f));
+        // Lying or kneeling the hips lead it and the legs only push it about, or every
+        // step of a crawl would fold it over the hips.
+        constexpr float Led = 0.60f;
+        if (kind == Drape::Lying)
+        {
+            std::map<std::uint8_t, float> shares;
+            for (std::size_t k = 0; k < 4; ++k)
+                shares[v.joints[k]] += v.weights[k] * (1.0f - Led * below);
+            shares[pelvis] += Led * below;
+            std::vector<std::pair<float, std::uint8_t>> strongest;
+            for (const std::pair<const std::uint8_t, float> &share : shares)
+                strongest.emplace_back(share.second, share.first);
+            std::sort(strongest.begin(), strongest.end(), std::greater<>());
+            float sum = 0.0f;
+            for (std::size_t k = 0; k < 4; ++k)
+                sum += k < strongest.size() ? strongest[k].first : 0.0f;
+            for (std::size_t k = 0; k < 4; ++k)
+            {
+                v.joints[k] = k < strongest.size() ? strongest[k].second : std::uint8_t(0);
+                v.weights[k] = k < strongest.size() ? strongest[k].first / sum : 0.0f;
+            }
+        }
+        // As far as it stands out from the hips it can also sink down on them.
+        const float gap = std::max({0.0f, across - 0.155f, along - 0.125f});
+        v.freedom = std::max(0.006f + 1.35f * gap * (1.0f - narrow), 0.02f + 0.22f * smoothStep(0.0f, 0.8f, t) + 0.16f * std::max(0.0f, t - 0.8f));
+        if (kind == Drape::Lying)
+            v.freedom += 0.10f * smoothStep(0.1f, 1.2f, t);
         // Limp, and hardly any shape but that of what it lies on.
-        v.softness = std::max(v.softness, 0.6f * below);
-        v.hold = std::lerp(1.0f, 0.10f, below);
+        v.softness = std::max(v.softness, 0.6f * smoothStep(hip + 0.12f, hip - 0.04f, y));
+        v.hold = std::lerp(1.0f, 0.10f, smoothStep(hip + 0.13f, hip + 0.02f, y));
     }
     return result;
 }
@@ -187,9 +221,11 @@ struct MapGlobeCharacterCloth::Impl
         std::unique_ptr<Cloth> cloth; // made when first needed
         std::function<std::unique_ptr<Cloth>()> make;
     };
-    std::array<Draped, 2> draped;
+    std::array<Draped, 3> draped; // as Drape
     bool seated = false, astride = false, lying = false;
     std::vector<Support> supports;
+    std::vector<Neighbour> neighbours;
+    float pressed = 0.0f; // 1 while somebody is close, gradually
     Cloth *last_worn = nullptr;
     double worn_s = 0.0; // since it went over from another one
     Cloth *leaving = nullptr; // still seen in part
@@ -333,7 +369,7 @@ void MapGlobeCharacterCloth::build(const MapGlobeVehicleAsset &asset)
             own.cloth = std::make_unique<Cloth>(vertices, own.triangles, body, asset.skin.nodes.size(), fabric);
             for (std::size_t kind = 0; kind < own.draped.size(); ++kind)
             {
-                const std::vector<Cloth::Vertex> limp = gathered(asset, vertices, kind == 1);
+                const std::vector<Cloth::Vertex> limp = gathered(asset, vertices, Drape(kind));
                 if (limp.empty())
                     continue;
                 fabric.air_share = 0.35f;
@@ -386,6 +422,8 @@ void MapGlobeCharacterCloth::sit(bool seated, bool astride, std::span<const Supp
 {
     Impl &own = *this->impl;
     own.supports.assign(supports.begin(), supports.end());
+    if (seated)
+        own.neighbours.clear();
     if (own.seated == seated && own.astride == astride)
         return;
     own.seated = seated;
@@ -404,7 +442,7 @@ Cloth *MapGlobeCharacterCloth::Impl::worn()
 {
     if (!this->seated && !this->lying)
         return this->cloth.get();
-    Draped &wanted = this->draped[this->seated && this->astride ? 1 : 0];
+    Draped &wanted = this->draped[std::size_t(!this->seated ? Drape::Lying : this->astride ? Drape::Astride : Drape::Sitting)];
     if (!wanted.cloth && wanted.make)
     {
         try
@@ -449,6 +487,9 @@ bool MapGlobeCharacterCloth::Impl::advanceCloth(double seconds, std::span<const 
             moving.reach = (one == now ? 1.0 + 5.0 * over * over : 1.0) * (this->seated ? 0.75 : this->tumbling ? 1.5 : 1.15);
             moving.crouch = 0.0;
         }
+        moving.around = one == hanging && !this->tumbling;
+        // Pushed aside it gets farther away from where it hangs.
+        moving.reach *= 1.0 + (one == hanging ? 3.0 : 0.5) * double(this->pressed);
         return one->advance(seconds, joints, moving);
     };
     Cloth::Motion own_motion = motion;
@@ -494,6 +535,17 @@ void MapGlobeCharacterCloth::stopTumbling()
     own.next_origin = {};
     own.up = {0, 1, 0};
     own.ground.reset();
+}
+
+void MapGlobeCharacterCloth::setNeighbours(std::vector<Neighbour> neighbours)
+{
+    this->impl->neighbours = std::move(neighbours);
+}
+
+std::vector<float> MapGlobeCharacterCloth::hangingWidths() const
+{
+    const Impl &own = *this->impl;
+    return own.cloth && !own.seated && !own.lying && !own.tumbling ? own.cloth->widths() : std::vector<float>();
 }
 
 void MapGlobeCharacterCloth::restart()
@@ -683,7 +735,20 @@ void MapGlobeCharacterCloth::advance(double seconds, std::span<const QMatrix4x4>
             }
             supports.push_back(support);
         }
+    std::vector<Cloth::Obstacle> obstacles;
+    std::vector<Cloth::Hanging> others;
+    for (const Neighbour &one : own.neighbours)
+    {
+        for (const Neighbour::Limb &limb : one.limbs)
+            obstacles.push_back({axes.into(limb.from - own.origin), axes.into(limb.to - own.origin), limb.radius});
+        if (!one.hanging.empty())
+            others.push_back({axes.into(one.feet - own.origin), one.hanging});
+    }
+    motion.obstacles = obstacles;
+    const float press = own.neighbours.empty() ? 0.0f : 1.0f;
+    own.pressed = own.begin ? press : own.pressed + (press - own.pressed) * float(1.0 - std::exp(-seconds / 0.25));
     Cloth::Motion clothes = motion;
+    clothes.others = others;
     clothes.supports = supports;
     if ((own.cloth && !own.advanceCloth(seconds, joints, clothes)) || (own.fibres && !own.fibres->advance(seconds, joints, motion)))
         return;
@@ -700,6 +765,8 @@ void MapGlobeCharacterCloth::sit(bool, bool, std::span<const Support>) {}
 void MapGlobeCharacterCloth::lie(bool) {}
 void MapGlobeCharacterCloth::tumble(const QVector3D &, const QVector3D &, const std::optional<Ground> &) {}
 void MapGlobeCharacterCloth::stopTumbling() {}
+void MapGlobeCharacterCloth::setNeighbours(std::vector<Neighbour>) {}
+std::vector<float> MapGlobeCharacterCloth::hangingWidths() const { return {}; }
 void MapGlobeCharacterCloth::restart() {}
 void MapGlobeCharacterCloth::advance(double, std::span<const QMatrix4x4>, double, double, double, double, bool, double) {}
 #endif

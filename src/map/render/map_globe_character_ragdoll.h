@@ -23,6 +23,8 @@ public:
     bool ready() const { return this->bound; }
     // Posed by these skin matrices. Empty if the skeleton lacks something.
     Parts parts(std::span<const QMatrix4x4> skin) const;
+    // Ends of a part, in the model's axes.
+    static std::array<QVector3D, 2> ends(const aowis::physics::RagdollPart &part);
     // Somebody of the usual build, standing.
     static Parts standing();
     // Skin matrices for the parts as they lie. Fingers, face and toes stay as

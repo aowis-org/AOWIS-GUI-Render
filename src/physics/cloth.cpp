@@ -76,6 +76,17 @@ struct Cloth::Impl {
     std::vector<std::uint32_t> fixed; // particles without freedom
     std::vector<float> softness; // per particle
     std::vector<float> hold;
+    // Limp clothes lie in layers, which stay apart: the front of a long coat under its back.
+    // What is opposite in the cut of the garment meets with the insides only.
+    struct Layer {
+        std::array<std::uint32_t, 3> corner;
+        JPH::Vec3 aside; // from the middle of the garment, at rest
+    };
+    std::vector<Layer> layers_of;
+    std::vector<std::uint32_t> layered; // the particles of them
+    std::vector<JPH::Vec3> aside; // per particle
+    std::vector<std::int32_t> cells, next;
+    void separate(JPH::SoftBodyMotionProperties &cloth);
     bool limp = false; // some of it has little hold
     std::size_t joint_count = 0;
     struct Limb {
@@ -85,6 +96,15 @@ struct Cloth::Impl {
     };
     std::vector<Limb> limbs;
     JPH::BodyID ground;
+    std::vector<float> widths;
+    std::vector<Obstacle> near_by; // as of the last call
+    struct Entry {
+        float way = FLT_MAX;
+        float depth = 0.0f; // 1 through the middle, 0 where it only grazes
+    };
+    static Entry entered(JPH::Vec3Arg from, JPH::Vec3Arg direction, JPH::Vec3Arg a, JPH::Vec3Arg b, float radius);
+    static float width(std::span<const float> widths, float height);
+    void giveWay(JPH::SoftBodyMotionProperties &cloth, std::span<const Obstacle> obstacles, const Motion &motion, float step) const;
     struct Solid {
         JPH::BodyID body;
         Point half{};
@@ -157,7 +177,13 @@ Cloth::Cloth(std::span<const Vertex> vertices, std::span<const std::uint32_t> tr
         const Vertex &vertex = *particles[i];
         if (!(vertex.freedom > 0.0f)) own.fixed.push_back(i);
         own.softness.push_back(vertex.softness);
+        if (vertex.freedom > 0.0f && vertex.position[1] > -0.5f * WidthsEveryM) {
+            const std::size_t band = std::size_t(vertex.position[1] / WidthsEveryM + 0.5f);
+            if (own.widths.size() <= band) own.widths.resize(band + 1, 0.0f);
+            own.widths[band] = std::max(own.widths[band], std::hypot(vertex.position[0], vertex.position[2]));
+        }
         own.hold.push_back(vertex.hold);
+        own.aside.push_back(JPH::Vec3(vertex.position[0], 0.0f, vertex.position[2]).NormalizedOr(JPH::Vec3::sZero()));
         own.limp = own.limp || vertex.hold < 1.0f;
         shared->mVertices.push_back(JPH::SoftBodySharedSettings::Vertex(
             JPH::Float3(vertex.position[0], vertex.position[1], vertex.position[2]), JPH::Float3(0, 0, 0),
@@ -173,12 +199,39 @@ Cloth::Cloth(std::span<const Vertex> vertices, std::span<const std::uint32_t> tr
         skin.NormalizeWeights();
         shared->mSkinnedConstraints.push_back(skin);
     }
+    // Heights without a vertex are as wide as those around them, and below the edge as the edge.
+    for (std::size_t k = own.widths.size(), above = own.widths.size(); k-- > 0;) {
+        if (own.widths[k] > 0.0f) {
+            for (std::size_t gap = k + 1; gap < above && above < own.widths.size(); ++gap)
+                own.widths[gap] = std::lerp(own.widths[k], own.widths[above], float(gap - k) / float(above - k));
+            above = k;
+        }
+        else if (k == 0 && above < own.widths.size())
+            std::fill(own.widths.begin(), own.widths.begin() + std::ptrdiff_t(above), own.widths[above]);
+    }
     for (std::size_t i = 0; i < triangles.size(); i += 3) {
         if (triangles[i] >= vertices.size() || triangles[i+1] >= vertices.size() || triangles[i+2] >= vertices.size())
             throw std::invalid_argument("Unusable cloth triangle");
         const JPH::SoftBodySharedSettings::Face face(own.particle[triangles[i]], own.particle[triangles[i+1]], own.particle[triangles[i+2]]);
         if (face.IsDegenerate()) continue;
         shared->AddFace(face);
+    }
+    if (own.limp && lengths.empty()) {
+        std::vector<bool> used(particles.size(), false);
+        for (const JPH::SoftBodySharedSettings::Face &face : shared->mFaces) {
+            std::array<std::uint32_t, 3> corner{face.mVertex[0], face.mVertex[1], face.mVertex[2]};
+            if (std::any_of(corner.begin(), corner.end(), [&own](std::uint32_t i) { return !(own.hold[i] < 1.0f); })) continue;
+            const std::function<JPH::Vec3(std::uint32_t)> at = [&particles](std::uint32_t i) {
+                return JPH::Vec3(particles[i]->position[0], particles[i]->position[1], particles[i]->position[2]);
+            };
+            const JPH::Vec3 middle = (at(corner[0]) + at(corner[1]) + at(corner[2])) / 3.0f;
+            const JPH::Vec3 outwards = JPH::Vec3(middle.GetX(), 0.0f, middle.GetZ()).NormalizedOr(JPH::Vec3::sZero());
+            if ((at(corner[1]) - at(corner[0])).Cross(at(corner[2]) - at(corner[0])).Dot(outwards) < 0.0f) std::swap(corner[1], corner[2]);
+            own.layers_of.push_back({corner, outwards});
+            for (std::uint32_t i : corner) used[i] = true;
+        }
+        for (std::uint32_t i = 0; i < used.size(); ++i)
+            if (used[i]) own.layered.push_back(i);
     }
     if ((shared->mFaces.empty() && lengths.empty()) || own.fixed.empty()) throw std::invalid_argument("Unusable cloth");
     if (lengths.empty()) {
@@ -258,6 +311,148 @@ Cloth::~Cloth() {
     }
 }
 
+const std::vector<float> &Cloth::widths() const {
+    return this->impl->widths;
+}
+
+float Cloth::Impl::width(std::span<const float> widths, float height) {
+    const float at = height / WidthsEveryM;
+    if (widths.empty() || !(at < float(widths.size() - 1))) return 0.0f;
+    const std::size_t band = std::size_t(std::max(0.0f, at));
+    return std::lerp(widths[band], widths[band + 1], std::max(0.0f, at) - float(band));
+}
+
+// How far along a ray it gets into a capsule; far away if never, or if it begins inside.
+Cloth::Impl::Entry Cloth::Impl::entered(JPH::Vec3Arg from, JPH::Vec3Arg direction, JPH::Vec3Arg a, JPH::Vec3Arg b, float radius) {
+    Entry first;
+    const JPH::Vec3 bone = b - a, off = from - a;
+    const float length = bone.LengthSq(), along = bone.Dot(direction), start = bone.Dot(off);
+    const float square = length - along * along;
+    if (square > 1.0e-8f) {
+        const float half = length * off.Dot(direction) - along * start;
+        const float root = half * half - square * (length * (off.LengthSq() - radius * radius) - start * start);
+        const float way = root >= 0.0f ? (-half - std::sqrt(root)) / square : -1.0f;
+        if (way >= 0.0f && start + way * along >= 0.0f && start + way * along <= length)
+            first = {way, root / (square * length * radius * radius)};
+    }
+    for (const JPH::Vec3 end : {JPH::Vec3(a), JPH::Vec3(b)}) {
+        const float half = (from - end).Dot(direction), root = half * half - (from - end).LengthSq() + radius * radius;
+        const float way = root >= 0.0f ? -half - std::sqrt(root) : -1.0f;
+        if (way >= 0.0f && way < first.way) first = {way, root / (radius * radius)};
+    }
+    return first;
+}
+
+void Cloth::Impl::giveWay(JPH::SoftBodyMotionProperties &cloth, std::span<const Obstacle> obstacles, const Motion &motion, float step) const {
+    // So fast at most, however suddenly somebody is there.
+    constexpr float MostMps = 3.0f, ApartM = 0.012f, ClosestM = 0.11f, Softly = 0.6f, Rubs = 0.85f;
+    for (JPH::SoftBodyVertex &vertex : cloth.GetVertices()) {
+        if (!(vertex.mInvMass > 0.0f)) continue;
+        const JPH::Vec3 before = vertex.mPosition;
+        JPH::Vec3 at = before;
+        if (motion.around) {
+            for (const Hanging &other : motion.others) {
+                const JPH::Vec3 between(other.foot[0], 0.0f, other.foot[2]), flat(at.GetX(), 0.0f, at.GetZ());
+                const float distance = between.Length();
+                const float theirs = width(other.widths, at.GetY() - other.foot[1]), ours = width(this->widths, at.GetY());
+                if (!(distance > 0.05f) || (flat - between).LengthSq() > theirs * theirs) continue;
+                // Through the two lines where both are as wide as they are.
+                const JPH::Vec3 towards = between / distance;
+                const float plane = std::max(ClosestM, 0.5f * (distance + (ours * ours - theirs * theirs) / distance) - 0.5f * ApartM);
+                if (flat.Dot(towards) > plane) at -= (flat.Dot(towards) - plane) * towards;
+            }
+            const JPH::Vec3 flat(at.GetX(), 0.0f, at.GetZ()), axis(0.0f, at.GetY(), 0.0f);
+            const float out = flat.Length();
+            if (out > ClosestM) {
+                // Gradually towards the edges of a limb, or what hangs there would
+                // flap between its front and its side.
+                float inwards = 0.0f;
+                for (const Obstacle &one : obstacles) {
+                    const Entry entry = entered(axis, flat / out, JPH::Vec3(one.from[0], one.from[1], one.from[2]),
+                                                JPH::Vec3(one.to[0], one.to[1], one.to[2]), one.radius + ApartM);
+                    const float middle = std::clamp(entry.depth / 0.6f, 0.0f, 1.0f);
+                    if (entry.way < out) inwards = std::max(inwards, middle * middle * (3.0f - 2.0f * middle) * (out - std::max(entry.way, ClosestM)));
+                }
+                at = axis + (1.0f - inwards / out) * flat;
+            }
+        }
+        else
+            for (const Obstacle &one : obstacles) {
+                const JPH::Vec3 from(one.from[0], one.from[1], one.from[2]), bone = JPH::Vec3(one.to[0], one.to[1], one.to[2]) - from;
+                const float share = std::clamp((at - from).Dot(bone) / std::max(1.0e-8f, bone.LengthSq()), 0.0f, 1.0f);
+                const JPH::Vec3 off = at - from - share * bone;
+                const float distance = off.Length();
+                if (distance < one.radius + ApartM && distance > 1.0e-5f) at += (one.radius + ApartM - distance) / distance * off;
+            }
+        const JPH::Vec3 push = at - before;
+        const float length = push.Length();
+        if (!(length > 1.0e-6f)) continue;
+        const JPH::Vec3 direction = push / length;
+        vertex.mPosition = before + std::min(Softly * length, MostMps * step) * direction;
+        // Held between two it also rubs.
+        vertex.mVelocity -= std::min(0.0f, vertex.mVelocity.Dot(direction)) * direction;
+        vertex.mVelocity *= Rubs;
+    }
+}
+
+void Cloth::Impl::separate(JPH::SoftBodyMotionProperties &cloth) {
+    constexpr float CellM = 0.10f, ApartM = 0.016f, ThroughM = 0.08f, MostM = 0.004f;
+    constexpr float Opposite = 0.5f; // cosine in the cut: at least 60 degrees round the body
+    constexpr std::size_t Cells = 4096;
+    const std::function<std::size_t(int, int, int)> cell = [](int x, int y, int z) {
+        return std::size_t(std::uint32_t(x * 73856093) ^ std::uint32_t(y * 19349663) ^ std::uint32_t(z * 83492791)) % Cells;
+    };
+    const std::function<int(float)> along = [](float v) { return int(std::floor(v / CellM)); };
+    this->cells.assign(Cells, -1);
+    this->next.assign(this->layers_of.size(), -1);
+    for (std::size_t i = 0; i < this->layers_of.size(); ++i) {
+        const std::array<std::uint32_t, 3> &corner = this->layers_of[i].corner;
+        const JPH::Vec3 middle = (cloth.GetVertex(corner[0]).mPosition + cloth.GetVertex(corner[1]).mPosition + cloth.GetVertex(corner[2]).mPosition) / 3.0f;
+        std::int32_t &first = this->cells[cell(along(middle.GetX()), along(middle.GetY()), along(middle.GetZ()))];
+        this->next[i] = first;
+        first = std::int32_t(i);
+    }
+    for (std::uint32_t k : this->layered) {
+        JPH::SoftBodyVertex &vertex = cloth.GetVertex(k);
+        const JPH::Vec3 at = vertex.mPosition;
+        float nearest = ThroughM;
+        const Layer *met = nullptr;
+        JPH::Vec3 normal = JPH::Vec3::sZero(), shares = JPH::Vec3::sZero();
+        const JPH::Vec3 reach = JPH::Vec3::sReplicate(0.5f * CellM);
+        const JPH::Vec3 low = at - reach, high = at + reach;
+        for (int x = along(low.GetX()); x <= along(high.GetX()); ++x)
+            for (int y = along(low.GetY()); y <= along(high.GetY()); ++y)
+                for (int z = along(low.GetZ()); z <= along(high.GetZ()); ++z)
+                    for (std::int32_t i = this->cells[cell(x, y, z)]; i >= 0; i = this->next[std::size_t(i)]) {
+                        const Layer &layer = this->layers_of[std::size_t(i)];
+                        if (layer.aside.Dot(this->aside[k]) > Opposite) continue;
+                        const JPH::Vec3 a = cloth.GetVertex(layer.corner[0]).mPosition, b = cloth.GetVertex(layer.corner[1]).mPosition,
+                                        c = cloth.GetVertex(layer.corner[2]).mPosition;
+                        const JPH::Vec3 cross = (b - a).Cross(c - a);
+                        const float area = cross.LengthSq();
+                        if (area < 1.0e-12f) continue;
+                        const JPH::Vec3 n = cross / std::sqrt(area);
+                        // Positive outside, where it must not be.
+                        const float out = (at - a).Dot(n);
+                        if (out < -ApartM || std::abs(out) > nearest) continue;
+                        const float u = (c - b).Cross(at - b).Dot(cross) / area, v = (a - c).Cross(at - c).Dot(cross) / area;
+                        if (u < -0.02f || v < -0.02f || u + v > 1.02f) continue;
+                        nearest = std::abs(out);
+                        met = &layer;
+                        normal = n;
+                        shares = JPH::Vec3(u, v, 1.0f - u - v);
+                    }
+        if (!met) continue;
+        const float out = (at - cloth.GetVertex(met->corner[0]).mPosition).Dot(normal);
+        const JPH::Vec3 push = std::min(MostM, 0.5f * (out + ApartM)) * normal;
+        if (vertex.mInvMass > 0.0f) vertex.mPosition -= push;
+        for (int corner = 0; corner < 3; ++corner) {
+            JPH::SoftBodyVertex &other = cloth.GetVertex(met->corner[std::size_t(corner)]);
+            if (other.mInvMass > 0.0f) other.mPosition += shares[JPH::uint(corner)] * push;
+        }
+    }
+}
+
 void Cloth::Impl::setSupports(std::span<const Support> wanted) {
     JPH::BodyInterface &interface = this->system.GetBodyInterface();
     const std::size_t count = std::min(wanted.size(), MostSupports);
@@ -330,6 +525,10 @@ bool Cloth::advance(double seconds, std::span<const Transform> joints, const Mot
     for (const Transform &joint : joints)
         if (!std::all_of(joint.begin(), joint.end(), [](float v) { return std::isfinite(v) && std::abs(v) < 100.0f; }))
             return false;
+    for (const Obstacle &one : motion.obstacles)
+        if (!finite(one.from) || !finite(one.to) || !(one.radius >= 0.0f && one.radius < 10.0f)) return false;
+    for (const Hanging &other : motion.others)
+        if (!finite(other.foot)) return false;
     JPH::BodyInterface &interface = own.system.GetBodyInterface();
     const bool restart = motion.restart || !own.started;
     if (restart) {
@@ -348,11 +547,17 @@ bool Cloth::advance(double seconds, std::span<const Transform> joints, const Mot
     // Whoever lies, kneels or sits still squeezes cloth between himself and what is below,
     // which would twitch without end: after a while it comes to rest and then stays as it is.
     constexpr float CalmMps = 0.12f, RestRate = 90.0f, UnnoticedM = 0.004f, RoughMps = 0.05f;
+    constexpr float SqueezedRate = 300.0f;
     constexpr double RestsS = 2.0;
     float moved = 0.0f;
     for (const Impl::Limb &limb : own.limbs)
         for (const JPH::Vec3 *const end : {&limb.from, &limb.to})
             moved = std::max(moved, (matrix(joints[limb.joint]) * *end - matrix(own.last[limb.joint]) * *end).Length());
+    const bool same = own.near_by.size() == motion.obstacles.size(); // and in the same order
+    for (std::size_t i = 0; i < motion.obstacles.size() && same; ++i)
+        for (std::size_t k = 0; k < 3; ++k)
+            moved = std::max({moved, std::abs(motion.obstacles[i].from[k] - own.near_by[i].from[k]), std::abs(motion.obstacles[i].to[k] - own.near_by[i].to[k])});
+    if (!same) moved = std::max(moved, 1.0f);
     const bool windless = velocity.Length() < RoughMps;
     if (!restart && own.limp && windless && own.calm_s > RestsS) {
         if (moved < UnnoticedM) {
@@ -378,6 +583,9 @@ bool Cloth::advance(double seconds, std::span<const Transform> joints, const Mot
     const float slow = 1.0f - std::clamp((velocity.Length() - StillMps) / (StirringMps - StillMps), 0.0f, 1.0f);
     own.still = restart ? slow : slow < own.still ? slow : own.still + (slow - own.still) * float(1.0 - std::exp(-seconds / SwingOutS));
     const float rest = 1.0f - std::exp(-RestRate * std::clamp(float(own.calm_s) - 0.8f, 0.0f, 1.0f) * step);
+    // Pressed together there is too much of it, which would buckle to and fro.
+    const float squeezed = motion.around && !(motion.obstacles.empty() && motion.others.empty())
+        ? std::exp(-SqueezedRate * own.still * step) : 1.0f;
     const float crouch = float(motion.crouch);
     const float pull_back = own.fibres ? 1.0f : 1.0f - 0.85f * crouch;
     std::vector<JPH::Mat44> matrices(joints.size());
@@ -419,6 +627,7 @@ bool Cloth::advance(double seconds, std::span<const Transform> joints, const Mot
                 const float shape = (1.0f - 0.8f * own.softness[k]) * own.hold[k];
                 vertex.mVelocity += 0.8f * jerk + follow * (air - vertex.mVelocity)
                     + step * shape * (pull_back * std::lerp(own.material.shape_rate, own.material.still_shape_rate, own.still) * back + pull_back * own.material.spread_rate * std::max(0.0f, back.Dot(outwards)) * outwards);
+                vertex.mVelocity *= squeezed;
                 if (own.hold[k] < 1.0f) vertex.mVelocity -= rest * (1.0f - own.hold[k]) * vertex.mVelocity;
             }
         }
@@ -429,8 +638,23 @@ bool Cloth::advance(double seconds, std::span<const Transform> joints, const Mot
             interface.MoveKinematic(limb.body, JPH::RVec3(centre), turn, step);
         }
         if (own.system.Update(step, 1, &own.allocator, &own.jobs) != JPH::EPhysicsUpdateError::None) return false;
+        if (!own.layered.empty()) {
+            const JPH::BodyLockWrite lock(own.system.GetBodyLockInterface(), own.cloth);
+            if (lock.Succeeded()) own.separate(*static_cast<JPH::SoftBodyMotionProperties *>(lock.GetBody().GetMotionProperties()));
+        }
+        if (!motion.obstacles.empty() || !motion.others.empty()) {
+            std::vector<Obstacle> now(motion.obstacles.begin(), motion.obstacles.end());
+            for (std::size_t j = 0; j < now.size() && same; ++j)
+                for (std::size_t k = 0; k < 3; ++k) {
+                    now[j].from[k] = std::lerp(own.near_by[j].from[k], now[j].from[k], share);
+                    now[j].to[k] = std::lerp(own.near_by[j].to[k], now[j].to[k], share);
+                }
+            const JPH::BodyLockWrite lock(own.system.GetBodyLockInterface(), own.cloth);
+            if (lock.Succeeded()) own.giveWay(*static_cast<JPH::SoftBodyMotionProperties *>(lock.GetBody().GetMotionProperties()), now, motion, step);
+        }
     }
     own.last.assign(joints.begin(), joints.end());
+    own.near_by.assign(motion.obstacles.begin(), motion.obstacles.end());
     return true;
 }
 

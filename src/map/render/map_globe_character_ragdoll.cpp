@@ -237,6 +237,16 @@ MapGlobeCharacterRagdoll::Parts MapGlobeCharacterRagdoll::parts(std::span<const 
     return build(joints, this->knuckles, this->toes, poses);
 }
 
+std::array<QVector3D, 2> MapGlobeCharacterRagdoll::ends(const RagdollPart &part)
+{
+    const std::function<QVector3D(const Vector &)> placed = [&part](const Vector &v)
+    {
+        return flipped(part.pose.center) + flipped(part.pose.axisX) * float(v.x) + flipped(part.pose.axisY) * float(v.y)
+            + flipped(part.pose.axisZ) * float(v.z);
+    };
+    return {placed(part.from), placed(part.to)};
+}
+
 MapGlobeCharacterRagdoll::Parts MapGlobeCharacterRagdoll::standing()
 {
     const Joints joints{{{0.0f, 0.90f, 0.0f}, {0.0f, 1.02f, 0.0f}, {0.0f, 1.32f, -0.02f}, {0.0f, 1.59f, 0.01f},
