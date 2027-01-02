@@ -1,6 +1,7 @@
 #ifndef MAP_BGFX_HUD_H
 #define MAP_BGFX_HUD_H
 
+#include "map/core/map_frame_rate_meter.h"
 #include "map/core/map_credits.h"
 #include "map/render/map_globe_vehicle_boarding.h"
 
@@ -120,6 +121,7 @@ public:
         // The wide view in the same menu, on or off.
         TogglePanini,
         ToggleSmoothTerrain, // experimental
+        ToggleFrameRate,
         // The slider for the height of the eyes there: number 0..1, phase Begin / Move / End.
         EyeHeight,
         // Right press on it: back to the usual height.
@@ -327,6 +329,9 @@ public:
     // Checks its button in the menu.
     void setPaniniProjection(bool enabled) { this->panini_projection = enabled; }
     void setSmoothTerrain(bool enabled) { this->smooth_terrain = enabled; }
+    // Also shows the frame rate in the bottom corner while walking and driving, once there is a reading.
+    void setFrameRateShown(bool shown) { this->frame_rate_shown = shown; }
+    void setFrameRate(const std::optional<MapFrameRateMeter::Reading> &reading) { this->frame_rate = reading; }
     // Position of its slider, 0 to 1, and its text; `widest`: one that is at least as long.
     void setEyeHeight(double fraction, const QString &value, const QString &widest);
     // Animations offered in the open menu; none, and it does not mention them.
@@ -587,6 +592,7 @@ private:
         RemovePlaced,
         PaniniToggle,
         SmoothTerrainToggle,
+        FrameRateToggle,
         EyeHeightSlider,
         PersonChoice,
         AnimationGroup, // opens a list
@@ -809,6 +815,9 @@ private:
     bool anything_placed = false;
     bool panini_projection = false;
     bool smooth_terrain = false;
+    bool frame_rate_shown = false;
+    std::optional<MapFrameRateMeter::Reading> frame_rate;
+    void frameRatePanel(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache, const FrameInputs &inputs, const Palette &palette);
     double eye_height_fraction = 0.0;
     QString eye_height_value, eye_height_widest; // without them no slider
     MapBgfxHudRect eye_height_track;

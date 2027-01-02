@@ -734,44 +734,108 @@ double MapBgfxHud::eyeHeightFraction(double x) const
     return this->right_to_left ? 1.0 - along : along;
 }
 
+void MapBgfxHud::frameRatePanel(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache, const FrameInputs &inputs, const Palette &palette)
+{
+    if (!this->frame_rate_shown || !this->frame_rate)
+        return;
+    const QLocale locale;
+    const std::function<QString(double, double)> times = [&locale](double average_ms, double slowest_ms)
+    {
+        return tr("%1 ms, slowest %2 ms").arg(locale.toString(average_ms, 'f', 1), locale.toString(slowest_ms, 'f', 1));
+    };
+    const QString rate = tr("%1 frames/s").arg(locale.toString(qRound(this->frame_rate->frames_per_second)));
+    const QString detail = times(this->frame_rate->average_ms, this->frame_rate->slowest_ms);
+    const QSizeF rate_size = cache->measure(rate, this->bold_font), detail_size = cache->measure(detail, this->font);
+    // As wide as longer numbers need: the panel must not twitch with them.
+    const double width = std::ceil(std::max({rate_size.width(), detail_size.width(), cache->measure(times(888.8, 888.8), this->font).width()})
+                                   + 2.0 * FramePaddingPx);
+    const double height = std::ceil(rate_size.height() + detail_size.height() + 2.0 * FramePaddingPx + 3.0);
+    // The bottom right: title and menu are at the top, the small map at the left.
+    const MapBgfxHudRect panel{std::floor(inputs.viewport.width() - MarginPx - width),
+                               std::floor(inputs.viewport.height() - MarginPx - height), width, height};
+    canvas->fillRoundedRect(panel, PanelRadiusPx, palette.panel);
+    canvas->strokeRoundedRect(panel, PanelRadiusPx, 1.0, palette.border);
+    drawText(canvas, cache, panel.x + 0.5 * (width - rate_size.width()), panel.y + FramePaddingPx, rate, this->bold_font, palette.text);
+    drawText(canvas, cache, panel.x + 0.5 * (width - detail_size.width()), panel.y + FramePaddingPx + rate_size.height() + 3.0,
+             detail, this->font, palette.text);
+}
+
 double MapBgfxHud::viewSection(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache, double x, double y, double width,
                                const Palette &palette)
 {
-    const QString heading = tr("View"), panini = tr("Panini projection"), smooth = tr("Smooth terrain (experimental)"),
-                  label = tr("Eye height");
+    struct Button
+    {
+        QString label;
+        Element element;
+        bool checked;
+        QString tooltip;
+        double width;
+    };
+    Button buttons[] = {
+        {tr("Panini projection"), Element::PaniniToggle, this->panini_projection, tr("A wider view without stretched edges"), 0.0},
+        {tr("Smooth terrain (experimental)"), Element::SmoothTerrainToggle, this->smooth_terrain,
+         tr("Rounds the terrain around you between the measured heights.\nIt adds no real detail; feet and wheels follow it"), 0.0},
+        {tr("Frame rate"), Element::FrameRateToggle, this->frame_rate_shown,
+         tr("Shows how many pictures per second are drawn and how long they take"), 0.0}};
+    const QString heading = tr("View"), label = tr("Eye height");
     const QSizeF heading_size = cache->measure(heading, this->bold_font);
     const double top = std::ceil(heading_size.height()) + 4.0, row = buttonHeight(cache), gap = 16.0;
-    // Buttons, name, slider, value; the slider takes what is left, up to a handy length, and
-    // where that is too little it goes below the buttons.
+    // As many buttons in a line as fit.
+    struct Line
+    {
+        int first = 0;
+        int count = 0;
+        double width = 0.0;
+    };
+    QVector<Line> lines{Line()};
+    for (int i = 0; i < int(std::size(buttons)); ++i)
+    {
+        buttons[i].width = std::min(width, buttonWidth(cache, buttons[i].label) + 16.0);
+        if (lines.back().count > 0 && lines.back().width + ControlsSpacingPx + buttons[i].width > width)
+            lines.append(Line{i, 0, 0.0});
+        lines.back().width += buttons[i].width + (lines.back().count > 0 ? ControlsSpacingPx : 0.0);
+        ++lines.back().count;
+    }
+    // Then name, slider and value; the slider takes what is left beside the last
+    // buttons, up to a handy length, and where that is too little it goes below them.
     const bool slider = !this->eye_height_value.isEmpty();
     const QSizeF label_size = cache->measure(label, this->font), value_size = cache->measure(this->eye_height_value, this->font);
     const double value_width = std::max(value_size.width(), cache->measure(this->eye_height_widest, this->font).width());
-    const double button_width = buttonWidth(cache, panini) + 16.0, smooth_width = buttonWidth(cache, smooth) + 16.0;
-    const double buttons_width = button_width + ControlsSpacingPx + smooth_width;
     const double slider_width = label_size.width() + 8.0 + 8.0 + value_width;
     constexpr double ShortestTrackPx = 100.0, LongestTrackPx = 220.0;
-    const bool below = slider && buttons_width + gap + slider_width + ShortestTrackPx > width;
-    const double total = top + row + (below ? ControlsSpacingPx + row : 0.0);
+    const bool below = slider && lines.back().width + gap + slider_width + ShortestTrackPx > width;
+    const double rows = double(lines.size()) + (below ? 1.0 : 0.0);
+    const double total = top + rows * row + (rows - 1.0) * ControlsSpacingPx;
     if (canvas == nullptr)
         return total;
     drawText(canvas, cache, x + 0.5 * (width - heading_size.width()), y, heading, this->bold_font, palette.text);
     y += top;
-    double fixed = buttons_width + (slider && !below ? gap + slider_width : 0.0);
-    double track_width = slider && !below ? std::clamp(width - fixed, 40.0, LongestTrackPx) : 0.0;
-    double start = std::floor(x + 0.5 * (width - fixed - track_width));
+    double fixed = 0.0, track_width = 0.0, start = 0.0;
     const std::function<double(double, double)> place = [this, &start, &fixed, &track_width](double from, double wide)
     {
         return this->right_to_left ? start + fixed + track_width - from - wide : start + from;
     };
-    drawButton(canvas, cache, MapBgfxHudRect{place(0.0, button_width), y, button_width, row}, panini,
-               Target{Element::PaniniToggle, -1, 0}, true, this->panini_projection, palette,
-               tr("A wider view without stretched edges"));
-    drawButton(canvas, cache, MapBgfxHudRect{place(button_width + ControlsSpacingPx, smooth_width), y, smooth_width, row}, smooth,
-               Target{Element::SmoothTerrainToggle, -1, 0}, true, this->smooth_terrain, palette,
-               tr("Rounds the terrain around you between the measured heights.\nIt adds no real detail; feet and wheels follow it"));
+    for (int i = 0; i < int(lines.size()); ++i)
+    {
+        const Line &line = lines.at(i);
+        const bool beside = slider && !below && i + 1 == int(lines.size());
+        fixed = line.width + (beside ? gap + slider_width : 0.0);
+        track_width = beside ? std::clamp(width - fixed, 40.0, LongestTrackPx) : 0.0;
+        start = std::floor(x + 0.5 * (width - fixed - track_width));
+        double from = 0.0;
+        for (int k = line.first; k < line.first + line.count; ++k)
+        {
+            const Button &button = buttons[k];
+            drawButton(canvas, cache, MapBgfxHudRect{place(from, button.width), y, button.width, row}, button.label,
+                       Target{button.element, -1, 0}, true, button.checked, palette, button.tooltip);
+            from += button.width + ControlsSpacingPx;
+        }
+        if (i + 1 < int(lines.size()))
+            y += row + ControlsSpacingPx;
+    }
     if (!slider)
         return total;
-    double from = buttons_width + gap;
+    double from = lines.back().width + gap;
     if (below)
     {
         y += row + ControlsSpacingPx;
@@ -1081,6 +1145,7 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
     {
         // Walking hides the ordinary map controls. The menus are the only
         // interactive HUD while the walking pointer is released.
+        frameRatePanel(canvas, cache, inputs, palette);
         if (this->person_menu_open)
         {
             personMenu(canvas, cache, inputs, palette);
@@ -2777,6 +2842,7 @@ bool MapBgfxHud::hitBoxLive(const HitBox &box) const
         case Element::RemovePlaced:
         case Element::PaniniToggle:
         case Element::SmoothTerrainToggle:
+        case Element::FrameRateToggle:
         case Element::EyeHeightSlider:
             return this->walking_active && this->vehicle_menu_open && !this->driving_active && !this->boarding_stage;
         case Element::PersonVariants:
@@ -2885,6 +2951,7 @@ bool MapBgfxHud::isClickable(Element element)
         case Element::RemovePlaced:
         case Element::PaniniToggle:
         case Element::SmoothTerrainToggle:
+        case Element::FrameRateToggle:
         case Element::PersonChoice:
         case Element::Animation:
         case Element::AnimationStop:
@@ -2937,6 +3004,8 @@ MapBgfxHud::Action MapBgfxHud::actionFor(Element element)
             return Action::TogglePanini;
         case Element::SmoothTerrainToggle:
             return Action::ToggleSmoothTerrain;
+        case Element::FrameRateToggle:
+            return Action::ToggleFrameRate;
         case Element::PersonChoice:
             return Action::ChoosePerson;
         case Element::Animation:

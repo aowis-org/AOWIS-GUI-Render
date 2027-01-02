@@ -133,6 +133,23 @@ int main(int argc, char **argv)
         check(button.x() > 0 && wide.click(button).action == Action::TogglePanini, "the wide view");
         const QPointF smooth = wide.find(Action::ToggleSmoothTerrain, MapBgfxHud::Command().value);
         check(smooth.x() > 0 && wide.click(smooth).action == Action::ToggleSmoothTerrain, "the smooth terrain");
+        const QPointF rate = wide.find(Action::ToggleFrameRate, MapBgfxHud::Command().value);
+        check(rate.x() > 0 && wide.click(rate).action == Action::ToggleFrameRate, "the frame rate");
+        const qsizetype without = wide.canvas.vertices().size();
+        wide.hud.setFrameRate(MapFrameRateMeter::Reading{60.0, 16.7, 21.0});
+        wide.build();
+        check(wide.canvas.vertices().size() == without, "no frame rate unless asked for");
+        wide.hud.setFrameRateShown(true);
+        wide.build();
+        const qsizetype with_rate = wide.canvas.vertices().size();
+        check(with_rate > without, "the frame rate beside the open menu");
+        wide.hud.setVehicleMenu(false, false);
+        wide.build();
+        const qsizetype walking = wide.canvas.vertices().size();
+        wide.hud.setFrameRateShown(false);
+        wide.build();
+        check(walking > wide.canvas.vertices().size(), "and without the menu");
+        wide.hud.setVehicleMenu(true, false);
         wide.hud.setAnythingPlaced(true);
         wide.build();
         // The slider for the eye height, if there is a text for it.

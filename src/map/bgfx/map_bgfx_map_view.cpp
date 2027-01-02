@@ -4136,6 +4136,14 @@ void MapBgfxMapView::setSmoothWalkingTerrain(bool enabled)
     requestRedraw();
 }
 
+void MapBgfxMapView::setFrameRateShown(bool shown)
+{
+    this->frame_rate_shown = shown;
+    this->frame_rate_meter.reset();
+    this->hud.setFrameRateShown(shown);
+    requestRedraw();
+}
+
 bool MapBgfxMapView::smoothWalkingTerrain() const
 {
     return this->globe_surface->preparation().smoothWalkingTerrain();
@@ -5000,6 +5008,7 @@ void MapBgfxMapView::renderHud(const QSizeF &logical, const MapBgfx2d::Camera &c
     const std::optional<MapGlobeBoarding::Sample> boarding = this->terrain_physics.boardingSample();
     this->hud.setBoardingStage(boarding ? std::optional(boarding->stage) : std::nullopt);
     showAnimations();
+    this->hud.setFrameRate(this->frame_rate_meter.reading());
     if (this->length_formatter)
         this->hud.setEyeHeight((this->eye_height_m - MapGlobeWalking::LowestEyesM) / (MapGlobeWalking::HighestEyesM - MapGlobeWalking::LowestEyesM),
                                this->length_formatter(this->eye_height_m), this->length_formatter(MapGlobeWalking::HighestEyesM));
@@ -5288,6 +5297,7 @@ void MapBgfxMapView::startFrameLoop()
     this->redraw_requested = true;
     this->frame_pacer.reset();
     this->frame_clock.invalidate();
+    this->frame_rate_meter.reset();
     this->last_frame_time_ms = -1.0;
 #ifdef Q_OS_WASM
     g_bgfx_frame_loop_surface = this;
@@ -5608,6 +5618,7 @@ bool MapBgfxMapView::initializeHostContext(const HostContext &context)
     this->presented_valid = false;
     this->frame_pacer.reset();
     this->frame_clock.invalidate();
+    this->frame_rate_meter.reset();
     return true;
 }
 
@@ -5664,6 +5675,7 @@ void MapBgfxMapView::renderFrame()
     {
         finishGlobeBenchmark(QStringLiteral("map no longer exposed"));
         this->frame_clock.invalidate();
+        this->frame_rate_meter.reset();
         this->frame_pacer.reset();
         return;
     }
@@ -5732,6 +5744,7 @@ void MapBgfxMapView::renderFrameAt(double elapsed_seconds)
         this->minimap_progress = 0.0;
         this->minimap_layout_key = 0;
         this->minimap_request_batch = 0;
+        this->frame_rate_meter.reset();
     }
     // Only while walking or driving, and not before the camera has arrived there.
     const double panini_target = this->panini_wanted && minimap_active && !this->map_model->globeFlightPose() ? 1.0 : 0.0;
@@ -5799,7 +5812,9 @@ void MapBgfxMapView::renderFrameAt(double elapsed_seconds)
         || (this->distribution_network_visible && this->label_settings.anyEnabled()
             && this->labels_dirty)
         // Overlay text still waiting for glyphs (creation budget per frame).
-        || this->overlay_glyphs_deferred;
+        || this->overlay_glyphs_deferred
+        // A frame left out because nothing moves would look like a slow one.
+        || (this->frame_rate_shown && minimap_active);
     this->frame_animating = animating;
 #if defined(Q_OS_LINUX) && !defined(Q_OS_WASM)
     const bool probe_animating = (this->multi_view_probe_attached
@@ -6021,6 +6036,8 @@ void MapBgfxMapView::renderFrameAt(double elapsed_seconds)
         return;
     }
     ++this->frame_count;
+    if (this->frame_rate_shown && minimap_active)
+        this->frame_rate_meter.presented(double(this->hud_clock.nsecsElapsed()) * 1e-9);
     MapRenderDiagnostics::reportIfDue();
     this->presented_valid = true;
     this->presented_camera = this->camera_state;

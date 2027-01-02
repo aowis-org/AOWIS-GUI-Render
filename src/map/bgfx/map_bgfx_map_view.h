@@ -27,6 +27,7 @@
 #include "map/bgfx/map_bgfx_panorama_gpu.h"
 #include "map/bgfx/map_bgfx_terrain_lines_gpu.h"
 #include "map/core/map_frame_pacer.h"
+#include "map/core/map_frame_rate_meter.h"
 #include "map/render/map_camera_view_state.h"
 #include "map/render/map_globe_benchmark_sequence.h"
 #include "map/render/map_globe_camera.h"
@@ -324,6 +325,10 @@ public:
     // MapBgfxHud::Action::ToggleSmoothTerrain.
     void setSmoothWalkingTerrain(bool enabled);
     bool smoothWalkingTerrain() const;
+    // MapBgfxHud::Action::ToggleFrameRate: the frame rate in a corner, walking and driving only.
+    // While it is on every frame is drawn, also when nothing moves: it shows what is possible.
+    void setFrameRateShown(bool shown);
+    bool frameRateShown() const { return this->frame_rate_shown; }
     // MapBgfxHud::Action::EyeHeight: the slider in the walking menu. The host owns the
     // value and gives it to MapGlobeWalking::setEyeHeightM(). Without a text for a length
     // in metres there is no slider.
@@ -1202,6 +1207,8 @@ private:
     QTimer frame_timer;
     QElapsedTimer frame_clock;
     MapFramePacer frame_pacer;
+    MapFrameRateMeter frame_rate_meter;
+    bool frame_rate_shown = false;
     bool frame_loop_running = false;
     // The last frame's animation state (host context: ask for another pass).
     bool frame_animating = false;

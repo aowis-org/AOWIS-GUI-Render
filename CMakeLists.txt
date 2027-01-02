@@ -1220,6 +1220,7 @@ if(AOWIS_RENDER_BUILD_MAP)
         src/map/bgfx/map_bgfx_map_view.h
         src/map/bgfx/map_bgfx_map_view.cpp
         src/map/core/map_frame_pacer.h
+        src/map/core/map_frame_rate_meter.h
         src/map/core/map_input_focus_policy.h
         src/map/core/map_input_focus_window.h
         src/map/core/map_benchmark_key_filter.h)
@@ -1243,7 +1244,7 @@ if(AOWIS_RENDER_BUILD_MAP)
         # view (never shown, so never initialized) and the canvas view (no
         # native handles offscreen) and the native-window focus policy.
         foreach(aowis_render_map_test IN ITEMS
-                bgfx_entity_style bgfx_2d_scene bgfx_2d_mesh bgfx_canvas_view bgfx_2d_picking map_bgfx_layer_visibility bgfx_hud bgfx_hud_people bgfx_labels
+                bgfx_entity_style bgfx_2d_scene bgfx_2d_mesh bgfx_canvas_view bgfx_2d_picking map_bgfx_layer_visibility frame_rate_meter bgfx_hud bgfx_hud_people bgfx_labels
                 map_bgfx_map_view map_input_focus_policy map_benchmark_key_filter bgfx_frame_coordinator_flush
                 terrain_line_mesh bgfx_ground_depth bgfx_vehicle_lighting bgfx_ambient_occlusion)
             string(REPLACE "_" "-" aowis_render_map_test_name "${aowis_render_map_test}")
