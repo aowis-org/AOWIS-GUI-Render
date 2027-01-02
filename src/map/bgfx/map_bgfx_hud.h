@@ -119,6 +119,7 @@ public:
         RemovePlaced,
         // The wide view in the same menu, on or off.
         TogglePanini,
+        ToggleSmoothTerrain, // experimental
         // The slider for the height of the eyes there: number 0..1, phase Begin / Move / End.
         EyeHeight,
         // Right press on it: back to the usual height.
@@ -325,6 +326,7 @@ public:
     void setAnythingPlaced(bool placed) { this->anything_placed = placed; }
     // Checks its button in the menu.
     void setPaniniProjection(bool enabled) { this->panini_projection = enabled; }
+    void setSmoothTerrain(bool enabled) { this->smooth_terrain = enabled; }
     // Position of its slider, 0 to 1, and its text; `widest`: one that is at least as long.
     void setEyeHeight(double fraction, const QString &value, const QString &widest);
     // Animations offered in the open menu; none, and it does not mention them.
@@ -584,6 +586,7 @@ private:
         PlayerFigure, // in the small menu of somebody there
         RemovePlaced,
         PaniniToggle,
+        SmoothTerrainToggle,
         EyeHeightSlider,
         PersonChoice,
         AnimationGroup, // opens a list
@@ -805,6 +808,7 @@ private:
     void personPopup(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache, const FrameInputs &inputs, const Palette &palette);
     bool anything_placed = false;
     bool panini_projection = false;
+    bool smooth_terrain = false;
     double eye_height_fraction = 0.0;
     QString eye_height_value, eye_height_widest; // without them no slider
     MapBgfxHudRect eye_height_track;

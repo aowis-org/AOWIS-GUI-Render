@@ -455,7 +455,8 @@ everything is put on the terrain as it is drawn there. While walking those who d
 45 m from the player and drawn up to 400 m. People are solid to each other and to the player; whoever stands is
 not pushed aside. Without physics there are no other people.
 
-"View" in the same menu: `Action::TogglePanini` → `setPaniniProjection()`, and a slider for the height of the eyes,
+"View" in the same menu: `Action::TogglePanini` → `setPaniniProjection()`, `Action::ToggleSmoothTerrain` →
+`setSmoothWalkingTerrain()` (experimental, see `renderer.md`), and a slider for the height of the eyes,
 `Action::EyeHeight` (number 0 to 1 → `eyeHeightAtM()`) and `Action::EyeHeightReset`. The host passes the metres to
 `setEyeHeightM()` for the menu and to `MapGlobeWalking::setEyeHeightM()`, which also draws the player's figure on foot larger
 or smaller; `setHudLengthFormatter()` puts them into the user's unit, and without it there is no slider. Room, speed and

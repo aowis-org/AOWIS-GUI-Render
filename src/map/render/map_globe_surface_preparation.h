@@ -87,8 +87,10 @@ struct MapGlobeSurfaceTile
 
     int terrain_zoom = -1;
     QString terrain_key;
-    // mapGlobeTerrainCellCount(zoom, terrain_zoom): the DEM's resolution.
+    // mapGlobeTerrainCellCount(zoom, terrain_zoom): the DEM's resolution;
+    // mapGlobeSmoothTerrainCellCount() with smooth_terrain.
     int terrain_cell_count = 1;
+    bool smooth_terrain = false;
     quint64 terrain_mesh_request_id = 0;
     bool terrain_mesh_applied = false;
     // MapTerrainMeshResult::missing_neighbor_mask of the applied own-DEM
@@ -130,6 +132,15 @@ public:
     // read whenever the terrain levels are refreshed; default
     // MapGlobeTerrainDefaultDetailReduction.
     void setTerrainDetailReductionSource(const std::function<int()> &source);
+
+    // EXPERIMENTAL exception to "never finer than the source": the terrain
+    // around somebody walking or driving (physics_coverage) gets cells of about
+    // 4 m on a smooth curve through the DEM samples, for display and collision
+    // alike. Everything else, network elevations included, stays as it is.
+    void setSmoothWalkingTerrain(bool enabled) { this->smooth_walking_terrain = enabled; }
+    bool smoothWalkingTerrain() const { return this->smooth_walking_terrain; }
+    // What the current window was built with.
+    bool windowSmooth() const { return this->window_smooth; }
 
     bool requestTerrainForCurrentView(const QSize &viewport_size);
     void invalidateTerrainView();
@@ -251,6 +262,7 @@ private:
     MapGlobeSurfaceVertex makeTileVertex(
         double lon_deg, double lat_deg, float u, float v) const;
     void buildPolarCap(bool north);
+    bool smoothLeaf(const MapGlobeQuadtreeLeaf &leaf) const;
     void rebuildWindow(const QVector<MapGlobeQuadtreeLeaf> &leaves);
     // A free range of vertex_count vertices in the pool (grows the pool when
     // none fits); its first vertex.
@@ -303,6 +315,8 @@ private:
     // By adaptive_index_revision.
     mutable std::unordered_map<quint64, MapGlobeTriangleGrid> surface_triangles;
     bool window_dirty = true;
+    bool smooth_walking_terrain = false;
+    bool window_smooth = false;
     MapGlobeSurfaceScene surface_scene;
     std::optional<double> benchmark_adaptive_cap;
     bool adaptive_policy_was_enabled = false;

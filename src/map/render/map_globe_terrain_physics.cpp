@@ -77,6 +77,25 @@ bool liftNewVehicleAboveTerrain(const MapGlobeSurfacePreparation &surface,
     return true;
 }
 
+// Of the drawn ground below or above a place, in the physics frame.
+std::optional<double> groundHeightAt(const MapGlobeSurfacePreparation &surface, const MapGlobePhysicsFrame &frame,
+                                     const aowis::physics::Vector &at)
+{
+    const aowis::physics::Vector ecef = frame.toEcef(at);
+    CoordinateWGS84 place;
+    double own = 0.0, height = 0.0;
+    if (!GeoWgs84Ellipsoid::ecefToGeodetic(GeoWgs84Ellipsoid::EcefPositionD{ecef.x, ecef.y, ecef.z},
+                                          &place.longitude_deg, &place.latitude_deg, &own))
+        return std::nullopt;
+    constexpr double ray_start = 9000.0 * MapModel::MaxView3dVerticalExaggeration + 1000.0;
+    const MapGlobeSurfacePreparation::DrawnSurfaceHeight kind = surface.drawnSurfaceHeightAt(place, ray_start, &height);
+    if (kind == MapGlobeSurfacePreparation::DrawnSurfaceHeight::Unknown || !std::isfinite(height) || !std::isfinite(own))
+        return std::nullopt;
+    if (kind == MapGlobeSurfacePreparation::DrawnSurfaceHeight::Flat)
+        height = 0.0;
+    return at.y + height - own;
+}
+
 // Convert a body-local authored eye and viewing direction to geographic
 // camera angles. Re-evaluate the current vehicle pose every frame, rather
 // than baking a path into the old (possibly rebased) physics coordinates.
@@ -668,6 +687,8 @@ bool MapGlobeTerrainPhysics::sync(const MapGlobeSurfacePreparation &surface, con
         this->impl->check_spawn_height = true;
     if (!this->coverage_ready)
         parkVehicles();
+    else if (!previously_ready || body_generation != this->impl->cache.bodyGeneration())
+        raiseBuriedCompanions(surface);
     return pending;
 #else
     (void)surface;
@@ -1938,6 +1959,30 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advancePlayer(
 #endif
 }
 
+// The ground may have been replaced by a slightly higher one.
+void MapGlobeTerrainPhysics::raiseBuriedCompanions(const MapGlobeSurfacePreparation &surface)
+{
+#ifdef AOWIS_RENDER_HAS_PHYSICS
+    constexpr double BuriedM = 0.25;
+    for (std::pair<const int, aowis::physics::World::Character> &own : this->impl->companions)
+    {
+        aowis::physics::CharacterState state;
+        if (own.second == 0 || !this->impl->world.characterState(own.second, state))
+            continue;
+        const std::optional<double> ground = groundHeightAt(surface, this->impl->frame, state.feet);
+        if (!ground || *ground < state.feet.y + BuriedM)
+            continue;
+        const aowis::physics::World::Character raised = this->impl->world.addCharacter({state.feet.x, *ground + 0.05, state.feet.z});
+        if (raised == 0)
+            continue;
+        this->impl->world.removeCharacter(own.second);
+        own.second = raised;
+    }
+#else
+    (void)surface;
+#endif
+}
+
 void MapGlobeTerrainPhysics::syncVehicleColliders(
     const MapGlobeSurfacePreparation &surface,
     std::span<const MapGlobeVehiclePlacement> vehicles,
@@ -1962,6 +2007,14 @@ void MapGlobeTerrainPhysics::syncVehicleColliders(
     {
         parkVehicles();
         return;
+    }
+
+    // Other ground now: put down anew, as high above it as before.
+    if (surface.windowSmooth() != this->vehicles_on_smooth)
+    {
+        this->vehicles_on_smooth = surface.windowSmooth();
+        if (this->occupied_vehicle_id == 0)
+            clearVehicleColliders();
     }
 
     const aowis::physics::Vector player = this->impl->frame.toLocal({eye.eye.x, eye.eye.y, eye.eye.z});
@@ -2014,8 +2067,16 @@ void MapGlobeTerrainPhysics::syncVehicleColliders(
             continue;
 
         desired.insert(vehicle.id);
+        const std::optional<double> ground = groundHeightAt(surface, this->impl->frame, initial.center);
         if (existing != this->impl->vehicle_bodies.end())
+        {
+            if (ground && existing->second != 0)
+                this->vehicle_clearances[vehicle.id] = initial.center.y - *ground;
             continue;
+        }
+        const std::unordered_map<std::uint64_t, double>::const_iterator clearance = this->vehicle_clearances.find(vehicle.id);
+        if (vehicle.physical_state && ground && clearance != this->vehicle_clearances.end())
+            initial.center.y = *ground + clearance->second;
         if (!vehicle.physical_state && !liftNewVehicleAboveTerrain(surface, this->impl->frame, collision_extent, initial))
             continue;
 

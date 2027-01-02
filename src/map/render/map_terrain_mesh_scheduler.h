@@ -35,14 +35,19 @@ struct MapTerrainMeshVertex
 // The four DEM tiles beside a mesh's own DEM tile (same zoom), in this
 // order: their samples next to the shared edge give the surface normals of
 // the edge vertices the same central differences as everywhere else, so the
-// hillshading has no seam along DEM tile borders.
+// hillshading has no seam along DEM tile borders. Smoothed walking terrain
+// also needs the four tiles at the corners.
 enum MapTerrainMeshNeighbor
 {
     MapTerrainMeshNeighborWest = 0,
     MapTerrainMeshNeighborEast = 1,
     MapTerrainMeshNeighborNorth = 2,
     MapTerrainMeshNeighborSouth = 3,
-    MapTerrainMeshNeighborCount = 4
+    MapTerrainMeshNeighborNorthWest = 4,
+    MapTerrainMeshNeighborNorthEast = 5,
+    MapTerrainMeshNeighborSouthWest = 6,
+    MapTerrainMeshNeighborSouthEast = 7,
+    MapTerrainMeshNeighborCount = 8
 };
 
 // Everything needed to build one Globe terrain tile, carried entirely by
@@ -76,6 +81,11 @@ struct MapTerrainMeshRequest
     int imagery_zoom = 0;
     int terrain_zoom = 0;
 
+    // EXPERIMENTAL, walk mode only: cells between the DEM samples on a smooth
+    // curve through them (mapGlobeSmoothTerrainCellCount()). 0: one mesh cell
+    // per DEM cell, the provider's heightfield.
+    int smooth_cell_count = 0;
+
     // Generate geodetic WGS84/ECEF positions relative to the same sticky ECEF
     // render origin used by the Globe camera/network. The subtraction happens
     // in double precision before narrowing into float vertices.
@@ -96,8 +106,9 @@ struct MapTerrainMeshResult
     bool terrain_available = false;
     // The request's stand_in_zoom.
     int stand_in_zoom = -1;
-    // mapGlobeTerrainCellCount(imagery_zoom, terrain_zoom): the grid always
-    // has exactly the DEM resolution, every vertex on a DEM sample.
+    // mapGlobeTerrainCellCount(imagery_zoom, terrain_zoom): the grid has
+    // exactly the DEM resolution, every vertex on a DEM sample. Finer only
+    // with the request's smooth_cell_count.
     int cell_count = 0;
     // Bit (1 << MapTerrainMeshNeighbor) per neighbor DEM tile the edge
     // normals needed but the request did not carry (not cached yet); a
@@ -113,6 +124,16 @@ struct MapTerrainMeshResult
 
 // Process-wide experimental maximum tolerance, read once from the launch environment.
 double mapGlobeAdaptiveTerrainToleranceM();
+
+// Cells per side of a smoothed walking tile: about 4 m each, at most 32 per
+// tile (larger tiles are farther away), never fewer than the DEM has there.
+// Tiles of different zooms share one grid wherever that limit does not apply.
+int mapGlobeSmoothTerrainCellCount(int zoom, int tile_y, int terrain_zoom);
+
+// Height between samples p1 and p2 at t (0..1) on a smooth curve through all
+// samples. It never leaves the range of p1 and p2, so steep edges get no
+// false bumps or dips and level ground stays level.
+double mapGlobeSmoothTerrainHeight(double p0, double p1, double p2, double p3, double t);
 
 // Builds one Globe terrain vertex grid and its skirt. Pure and thread-safe.
 MapTerrainMeshResult buildTerrainMeshResult(const MapTerrainMeshRequest &request);

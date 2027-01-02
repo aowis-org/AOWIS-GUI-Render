@@ -857,6 +857,11 @@ if(AOWIS_RENDER_BUILD_GLOBE_TERRAIN)
             add_test(NAME aowis-render-globe-vehicle-slope COMMAND aowis-render-globe-vehicle-slope-tests)
             set_tests_properties(aowis-render-globe-vehicle-slope PROPERTIES
                 LABELS "aowis;physics;integration" ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
+            add_executable(aowis-render-globe-smooth-terrain-tests tests/render_globe_smooth_terrain_test.cpp)
+            target_link_libraries(aowis-render-globe-smooth-terrain-tests PRIVATE AOWIS::RenderGlobeTerrain)
+            add_test(NAME aowis-render-globe-smooth-terrain COMMAND aowis-render-globe-smooth-terrain-tests)
+            set_tests_properties(aowis-render-globe-smooth-terrain PROPERTIES
+                LABELS "aowis;physics;integration" ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
         endif()
     endif()
 endif()

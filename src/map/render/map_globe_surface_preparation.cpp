@@ -428,10 +428,16 @@ void MapGlobeSurfacePreparation::notifyTerrainTileAvailable(const QString &key)
         const qint64 arrived_x = qint64(arrived->address.x);
         const qint64 arrived_y = qint64(arrived->address.y);
         int neighbor = -1;
-        if (arrived_y == terrain_y && arrived_x == (terrain_x + tile_count - 1) % tile_count)
+        const bool west = arrived_x == (terrain_x + tile_count - 1) % tile_count;
+        const bool east = arrived_x == (terrain_x + 1) % tile_count;
+        if (arrived_y == terrain_y && west)
             neighbor = MapTerrainMeshNeighborWest;
-        else if (arrived_y == terrain_y && arrived_x == (terrain_x + 1) % tile_count)
+        else if (arrived_y == terrain_y && east)
             neighbor = MapTerrainMeshNeighborEast;
+        else if (arrived_y == terrain_y - 1 && (west || east))
+            neighbor = west ? MapTerrainMeshNeighborNorthWest : MapTerrainMeshNeighborNorthEast;
+        else if (arrived_y == terrain_y + 1 && (west || east))
+            neighbor = west ? MapTerrainMeshNeighborSouthWest : MapTerrainMeshNeighborSouthEast;
         else if (arrived_x == terrain_x && arrived_y == terrain_y - 1)
             neighbor = MapTerrainMeshNeighborNorth;
         else if (arrived_x == terrain_x && arrived_y == terrain_y + 1)
@@ -783,9 +789,16 @@ void MapGlobeSurfacePreparation::buildWindowTileVertices(MapGlobeSurfaceTile *ti
     std::copy(flat.constBegin(), flat.constEnd(), target);
 }
 
+bool MapGlobeSurfacePreparation::smoothLeaf(const MapGlobeQuadtreeLeaf &leaf) const
+{
+    return this->smooth_walking_terrain && leaf.physics_coverage && this->terrain_repository != nullptr
+        && this->terrain_levels.reliefAtImageryZoom(leaf.zoom);
+}
+
 void MapGlobeSurfacePreparation::rebuildWindow(
     const QVector<MapGlobeQuadtreeLeaf> &leaves)
 {
+    this->window_smooth = this->smooth_walking_terrain;
     QVector<MapGlobeSurfaceTile> previous_tiles = std::move(this->window_tiles);
     QHash<quint64, qsizetype> previous_tiles_by_position;
     if (!this->window_dirty)
@@ -844,7 +857,10 @@ void MapGlobeSurfacePreparation::rebuildWindow(
             tile.terrain_key = mapTerrainTileKey(
                 this->terrain_levels.dataset, terrain_address);
             // The DEM's full resolution: the level of detail is the DEM zoom.
-            tile.terrain_cell_count = mapGlobeTerrainCellCount(leaf.zoom, terrain_zoom);
+            tile.smooth_terrain = smoothLeaf(leaf);
+            tile.terrain_cell_count = tile.smooth_terrain
+                ? mapGlobeSmoothTerrainCellCount(leaf.zoom, leaf.tile_y, terrain_zoom)
+                : mapGlobeTerrainCellCount(leaf.zoom, terrain_zoom);
         }
 
         const int subdivisions = terrain_enabled
@@ -878,6 +894,7 @@ void MapGlobeSurfacePreparation::rebuildWindow(
         if (previous_tile.zoom == tile.zoom
             && previous_tile.terrain_key == tile.terrain_key
             && previous_tile.terrain_cell_count == tile.terrain_cell_count
+            && previous_tile.smooth_terrain == tile.smooth_terrain
             && previous_tile.grid_cell_count == tile.grid_cell_count
             && (previous_tile.vertex_count == tile.vertex_count
                 || (previous_tile.native_dem && !tile.physics_coverage))
@@ -1023,6 +1040,7 @@ bool MapGlobeSurfacePreparation::prepareVisibleWindow(
             *this->map_model, viewport_size, this->terrain_repository, this->terrain_levels);
 
     bool leaves_match_window = !this->window_dirty
+        && this->window_smooth == this->smooth_walking_terrain
         && desired_leaves.size() == this->window_tiles.size()
         && this->window_position_keys.size() == this->window_tiles.size();
     if (leaves_match_window)
@@ -1119,6 +1137,31 @@ void MapGlobeSurfacePreparation::requestMissingTerrainTiles()
         this->terrain_repository->requestTile(
             this->terrain_levels.dataset,
             tile->terrain_zoom, terrain_x, terrain_y);
+    }
+
+    // Smoothed tiles at the edge of a DEM tile need the samples beyond it,
+    // also where nothing of that DEM tile is drawn.
+    for (const MapGlobeSurfaceTile *tile : candidates)
+    {
+        if (!tile->smooth_terrain || tile->terrain_missing_neighbor_mask == 0)
+            continue;
+        constexpr int East[MapTerrainMeshNeighborCount] = {-1, 1, 0, 0, -1, 1, -1, 1};
+        constexpr int South[MapTerrainMeshNeighborCount] = {0, 0, -1, 1, -1, -1, 1, 1};
+        const int zoom_delta = tile->zoom - tile->terrain_zoom;
+        const qint64 tile_count = qint64(1) << tile->terrain_zoom;
+        for (int neighbor = 0; neighbor < MapTerrainMeshNeighborCount; ++neighbor)
+        {
+            const qint64 y = qint64(tile->tile_y >> zoom_delta) + South[neighbor];
+            if ((tile->terrain_missing_neighbor_mask & (1 << neighbor)) == 0 || y < 0 || y >= tile_count)
+                continue;
+            const MapTerrainTileAddress address{tile->terrain_zoom,
+                quint32((qint64(tile->tile_x >> zoom_delta) + East[neighbor] + tile_count) % tile_count), quint32(y)};
+            const QString key = mapTerrainTileKey(this->terrain_levels.dataset, address);
+            if (requested_keys.contains(key) || this->terrain_repository->tile(key) != nullptr)
+                continue;
+            requested_keys.insert(key);
+            this->terrain_repository->requestTile(this->terrain_levels.dataset, address.zoom, address.x, address.y);
+        }
     }
 }
 
@@ -1282,6 +1325,7 @@ MapTerrainMeshRequest MapGlobeSurfacePreparation::terrainMeshRequest(
     request.y = tile.tile_y;
     request.imagery_zoom = tile.zoom;
     request.terrain_zoom = tile.terrain_zoom;
+    request.smooth_cell_count = tile.smooth_terrain ? tile.terrain_cell_count : 0;
     if (this->map_model != nullptr)
         request.globe_vertical_exaggeration = this->map_model->view3dVerticalExaggeration();
     request.globe_render_origin_x = this->render_origin_ecef.x;
@@ -1299,9 +1343,12 @@ MapTerrainMeshRequest MapGlobeSurfacePreparation::terrainMeshRequest(
         const qint64 x = qint64(terrain_tile.address.x);
         const qint64 y = qint64(terrain_tile.address.y);
         const qint64 neighbor_x[MapTerrainMeshNeighborCount] = {
-            (x + tile_count - 1) % tile_count, (x + 1) % tile_count, x, x};
-        const qint64 neighbor_y[MapTerrainMeshNeighborCount] = {y, y, y - 1, y + 1};
-        for (int neighbor = 0; neighbor < MapTerrainMeshNeighborCount; ++neighbor)
+            (x + tile_count - 1) % tile_count, (x + 1) % tile_count, x, x,
+            (x + tile_count - 1) % tile_count, (x + 1) % tile_count,
+            (x + tile_count - 1) % tile_count, (x + 1) % tile_count};
+        const qint64 neighbor_y[MapTerrainMeshNeighborCount] = {y, y, y - 1, y + 1, y - 1, y - 1, y + 1, y + 1};
+        const int used = tile.smooth_terrain ? int(MapTerrainMeshNeighborCount) : int(MapTerrainMeshNeighborNorthWest);
+        for (int neighbor = 0; neighbor < used; ++neighbor)
         {
             if (neighbor_y[neighbor] < 0 || neighbor_y[neighbor] >= tile_count)
                 continue;

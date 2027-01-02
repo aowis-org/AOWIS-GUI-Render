@@ -446,6 +446,20 @@ uniforms, the missing-imagery and polar-cap textures and the draw submission;
   (`MapGlobeSurfacePreparation::refreshTerrainLevels()`). Neighbours from the
   same DEM zoom share their edge vertices exactly; the edge stitching of the
   former in-tile LOD is gone.
+* **Experimental exception: smooth walking terrain**
+  (`MapBgfxMapView::setSmoothWalkingTerrain()`, off by default). The rule above, never finer
+  than the source, is suspended for the tiles around somebody walking or driving
+  (`physics_coverage`, 250 m and the way ahead of a vehicle) and nowhere else. They get cells of
+  about 4 m, at most 32 per tile side (`mapGlobeSmoothTerrainCellCount()`), on a smooth curve
+  through the DEM samples (`mapGlobeSmoothTerrainHeight()`, one axis after the other). Every
+  sample keeps its height, and between two samples the curve stays within their range. This adds
+  no information, only rounder ground. Collision uses the same triangles as the picture. At the
+  edge of a DEM tile the samples of its eight neighbours are needed and requested; until they
+  arrive the slope is continued. Where the smoothed area ends, skirts close the step to the
+  ordinary terrain. The 3D map without a walk, 2D, engineering elevations and the heights stored
+  in the network are not affected; what is laid on the drawn terrain follows it. Vehicles and
+  people are put on the new ground when the setting changes. There is no GPU tessellation: bgfx
+  has none, and collision needs the triangles on the CPU anyway.
 * Every surface tile (terrain mesh, stand-in, flat) is its (cells + 1)^2 grid
   followed by a skirt: the four edges again, lowered by the tile's DEM
   elevation range plus one cell length (at least 20 m), times the vertical

@@ -737,31 +737,49 @@ double MapBgfxHud::eyeHeightFraction(double x) const
 double MapBgfxHud::viewSection(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache, double x, double y, double width,
                                const Palette &palette)
 {
-    const QString heading = tr("View"), panini = tr("Panini projection"), label = tr("Eye height");
+    const QString heading = tr("View"), panini = tr("Panini projection"), smooth = tr("Smooth terrain (experimental)"),
+                  label = tr("Eye height");
     const QSizeF heading_size = cache->measure(heading, this->bold_font);
     const double top = std::ceil(heading_size.height()) + 4.0, row = buttonHeight(cache), gap = 16.0;
-    if (canvas == nullptr)
-        return top + row;
-    drawText(canvas, cache, x + 0.5 * (width - heading_size.width()), y, heading, this->bold_font, palette.text);
-    y += top;
-    // Button, name, slider, value; the slider takes what is left, up to a handy length.
+    // Buttons, name, slider, value; the slider takes what is left, up to a handy length, and
+    // where that is too little it goes below the buttons.
     const bool slider = !this->eye_height_value.isEmpty();
     const QSizeF label_size = cache->measure(label, this->font), value_size = cache->measure(this->eye_height_value, this->font);
     const double value_width = std::max(value_size.width(), cache->measure(this->eye_height_widest, this->font).width());
-    const double button_width = buttonWidth(cache, panini) + 16.0;
-    const double fixed = button_width + (slider ? gap + label_size.width() + 8.0 + 8.0 + value_width : 0.0);
-    const double track_width = slider ? std::clamp(width - fixed, 40.0, 220.0) : 0.0;
-    const double start = std::floor(x + 0.5 * (width - fixed - track_width));
-    const std::function<double(double, double)> place = [this, start, fixed, track_width](double from, double wide)
+    const double button_width = buttonWidth(cache, panini) + 16.0, smooth_width = buttonWidth(cache, smooth) + 16.0;
+    const double buttons_width = button_width + ControlsSpacingPx + smooth_width;
+    const double slider_width = label_size.width() + 8.0 + 8.0 + value_width;
+    constexpr double ShortestTrackPx = 100.0, LongestTrackPx = 220.0;
+    const bool below = slider && buttons_width + gap + slider_width + ShortestTrackPx > width;
+    const double total = top + row + (below ? ControlsSpacingPx + row : 0.0);
+    if (canvas == nullptr)
+        return total;
+    drawText(canvas, cache, x + 0.5 * (width - heading_size.width()), y, heading, this->bold_font, palette.text);
+    y += top;
+    double fixed = buttons_width + (slider && !below ? gap + slider_width : 0.0);
+    double track_width = slider && !below ? std::clamp(width - fixed, 40.0, LongestTrackPx) : 0.0;
+    double start = std::floor(x + 0.5 * (width - fixed - track_width));
+    const std::function<double(double, double)> place = [this, &start, &fixed, &track_width](double from, double wide)
     {
         return this->right_to_left ? start + fixed + track_width - from - wide : start + from;
     };
     drawButton(canvas, cache, MapBgfxHudRect{place(0.0, button_width), y, button_width, row}, panini,
                Target{Element::PaniniToggle, -1, 0}, true, this->panini_projection, palette,
                tr("A wider view without stretched edges"));
+    drawButton(canvas, cache, MapBgfxHudRect{place(button_width + ControlsSpacingPx, smooth_width), y, smooth_width, row}, smooth,
+               Target{Element::SmoothTerrainToggle, -1, 0}, true, this->smooth_terrain, palette,
+               tr("Rounds the terrain around you between the measured heights.\nIt adds no real detail; feet and wheels follow it"));
     if (!slider)
-        return top + row;
-    double from = button_width + gap;
+        return total;
+    double from = buttons_width + gap;
+    if (below)
+    {
+        y += row + ControlsSpacingPx;
+        from = 0.0;
+        fixed = slider_width;
+        track_width = std::clamp(width - fixed, 40.0, LongestTrackPx);
+        start = std::floor(x + 0.5 * (width - fixed - track_width));
+    }
     drawText(canvas, cache, place(from, label_size.width()), y + 0.5 * (row - label_size.height()), label, this->font, palette.text);
     from += label_size.width() + 8.0;
     const MapBgfxHudRect track{place(from, track_width), y, track_width, row};
@@ -781,7 +799,7 @@ double MapBgfxHud::viewSection(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *ca
     from += track_width + 8.0;
     drawText(canvas, cache, place(from, value_size.width()), y + 0.5 * (row - value_size.height()), this->eye_height_value,
              this->font, palette.text);
-    return top + row;
+    return total;
 }
 
 double MapBgfxHud::animationButtons(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache, double x, double y, double width, bool stacked,
@@ -2758,6 +2776,7 @@ bool MapBgfxHud::hitBoxLive(const HitBox &box) const
         case Element::PersonSpawn:
         case Element::RemovePlaced:
         case Element::PaniniToggle:
+        case Element::SmoothTerrainToggle:
         case Element::EyeHeightSlider:
             return this->walking_active && this->vehicle_menu_open && !this->driving_active && !this->boarding_stage;
         case Element::PersonVariants:
@@ -2865,6 +2884,7 @@ bool MapBgfxHud::isClickable(Element element)
         case Element::PlayerFigure:
         case Element::RemovePlaced:
         case Element::PaniniToggle:
+        case Element::SmoothTerrainToggle:
         case Element::PersonChoice:
         case Element::Animation:
         case Element::AnimationStop:
@@ -2915,6 +2935,8 @@ MapBgfxHud::Action MapBgfxHud::actionFor(Element element)
             return Action::RemovePlaced;
         case Element::PaniniToggle:
             return Action::TogglePanini;
+        case Element::SmoothTerrainToggle:
+            return Action::ToggleSmoothTerrain;
         case Element::PersonChoice:
             return Action::ChoosePerson;
         case Element::Animation:

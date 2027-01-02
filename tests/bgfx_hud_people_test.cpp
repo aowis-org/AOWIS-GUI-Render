@@ -131,6 +131,8 @@ int main(int argc, char **argv)
         wide.build();
         const QPointF button = wide.find(Action::TogglePanini, MapBgfxHud::Command().value);
         check(button.x() > 0 && wide.click(button).action == Action::TogglePanini, "the wide view");
+        const QPointF smooth = wide.find(Action::ToggleSmoothTerrain, MapBgfxHud::Command().value);
+        check(smooth.x() > 0 && wide.click(smooth).action == Action::ToggleSmoothTerrain, "the smooth terrain");
         wide.hud.setAnythingPlaced(true);
         wide.build();
         // The slider for the eye height, if there is a text for it.

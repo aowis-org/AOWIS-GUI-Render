@@ -4085,6 +4085,18 @@ void MapBgfxMapView::setPaniniProjection(bool enabled)
     requestRedraw();
 }
 
+void MapBgfxMapView::setSmoothWalkingTerrain(bool enabled)
+{
+    this->globe_surface->setSmoothWalkingTerrain(enabled);
+    this->hud.setSmoothTerrain(enabled);
+    requestRedraw();
+}
+
+bool MapBgfxMapView::smoothWalkingTerrain() const
+{
+    return this->globe_surface->preparation().smoothWalkingTerrain();
+}
+
 std::optional<MapPaniniProjection> MapBgfxMapView::beginPanini(const QSizeF &logical, const QSize &pixels)
 {
     this->map_model->setGlobeViewWidening(1.0);

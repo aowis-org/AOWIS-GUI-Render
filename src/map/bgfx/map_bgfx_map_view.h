@@ -320,6 +320,10 @@ public:
     // MapBgfxHud::Action::TogglePanini.
     void setPaniniProjection(bool enabled);
     bool paniniProjection() const { return this->panini_wanted; }
+    // EXPERIMENTAL, walking and driving only: MapGlobeSurfacePreparation::setSmoothWalkingTerrain().
+    // MapBgfxHud::Action::ToggleSmoothTerrain.
+    void setSmoothWalkingTerrain(bool enabled);
+    bool smoothWalkingTerrain() const;
     // MapBgfxHud::Action::EyeHeight: the slider in the walking menu. The host owns the
     // value and gives it to MapGlobeWalking::setEyeHeightM(). Without a text for a length
     // in metres there is no slider.

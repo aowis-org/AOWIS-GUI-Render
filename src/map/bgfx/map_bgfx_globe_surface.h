@@ -189,6 +189,7 @@ public:
     void terrainMeshProgress(int *completed, int *total, bool *active) const;
     const MapGlobeSurfacePreparation &preparation() const { return this->surface_preparation; }
     // The user's terrain detail setting, read live (host setting).
+    void setSmoothWalkingTerrain(bool enabled) { this->surface_preparation.setSmoothWalkingTerrain(enabled); }
     void setTerrainDetailReductionSource(const std::function<int()> &source)
     {
         this->surface_preparation.setTerrainDetailReductionSource(source);

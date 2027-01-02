@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <functional>
 #include <limits>
 #include <utility>
 #include <vector>
@@ -196,6 +197,62 @@ double extendedTerrainElevationM(const MapTerrainMeshRequest &request, double te
     return double(bilinearTerrainSample(tile, terrain_u, terrain_v));
 }
 
+// DEM sample (column, row) counted from the request's own DEM tile, up to a
+// tile beyond its edges. NaN where unknown; a neighbor tile that is not
+// carried is added to missing_mask.
+double terrainSampleAround(const MapTerrainMeshRequest &request, int column, int row, int *missing_mask)
+{
+    // By south (0..2, 1: same row of tiles) and east.
+    constexpr int Neighbors[3][3] = {
+        {MapTerrainMeshNeighborNorthWest, MapTerrainMeshNeighborNorth, MapTerrainMeshNeighborNorthEast},
+        {MapTerrainMeshNeighborWest, -1, MapTerrainMeshNeighborEast},
+        {MapTerrainMeshNeighborSouthWest, MapTerrainMeshNeighborSouth, MapTerrainMeshNeighborSouthEast}};
+    const int east = column < 0 ? -1 : column > MapTerrainTileCellCount ? 1 : 0;
+    const int south = row < 0 ? -1 : row > MapTerrainTileCellCount ? 1 : 0;
+    const int neighbor = Neighbors[south + 1][east + 1];
+    if (neighbor < 0)
+        return double(terrainSample(request.terrain_tile, row, column));
+    const MapTerrainTile &tile = request.terrain_neighbors[neighbor];
+    if (tile.elevations_m.size() != MapTerrainTileSampleCount)
+    {
+        const qint64 y = qint64(request.terrain_tile.address.y) + south;
+        if (y >= 0 && y < (qint64(1) << request.terrain_zoom))
+            *missing_mask |= 1 << neighbor;
+        return std::numeric_limits<double>::quiet_NaN();
+    }
+    return double(terrainSample(tile, row - south * MapTerrainTileCellCount, column - east * MapTerrainTileCellCount));
+}
+
+// The smooth curve through samples given by their number, at `position`.
+// NaN unless both samples beside it are known; one further out may be missing.
+template <typename Sample>
+double smoothAlong(double position, Sample sample)
+{
+    constexpr double OnSample = 1e-6;
+    const double nearest = std::round(position);
+    if (std::abs(position - nearest) < OnSample)
+        return sample(int(nearest));
+    const int first = int(std::floor(position));
+    // All four at once, so that every missing neighbor is known.
+    const double p0 = sample(first - 1), p1 = sample(first), p2 = sample(first + 1), p3 = sample(first + 2);
+    if (!std::isfinite(p1) || !std::isfinite(p2))
+        return std::numeric_limits<double>::quiet_NaN();
+    return mapGlobeSmoothTerrainHeight(std::isfinite(p0) ? p0 : 2.0 * p1 - p2, p1, p2,
+                                       std::isfinite(p3) ? p3 : 2.0 * p2 - p1, position - first);
+}
+
+double smoothTerrainElevationM(const MapTerrainMeshRequest &request, double terrain_u, double terrain_v,
+                               int *missing_mask)
+{
+    return smoothAlong(terrain_v * MapTerrainTileCellCount, [&](int row)
+    {
+        return smoothAlong(terrain_u * MapTerrainTileCellCount, [&](int column)
+        {
+            return terrainSampleAround(request, column, row, missing_mask);
+        });
+    });
+}
+
 MapTerrainMeshVertex gridVertex(const GridColumn &column, const GridRow &row, double height_m,
                                 const MapTerrainMeshRequest &request, float u, float v)
 {
@@ -221,6 +278,33 @@ double mapGlobeAdaptiveTerrainToleranceM()
         return ok && std::isfinite(value) && value > 0.0 ? std::min(value, MapGlobeAdaptivePolicy::MaximumToleranceM) : 0.0;
     }();
     return tolerance;
+}
+
+int mapGlobeSmoothTerrainCellCount(int zoom, int tile_y, int terrain_zoom)
+{
+    constexpr double CellM = 4.0;
+    constexpr int MostCells = 32;
+    static_assert(MostCells <= MapGlobeTileMaximumCellCount);
+    const int dem_cells = mapGlobeTerrainCellCount(zoom, terrain_zoom);
+    const double latitude_deg = GeoWebMercator::tileYToLat(double(tile_y) + 0.5, zoom);
+    const double tile_width_m = GeoWebMercator::metersPerPixel(latitude_deg, zoom) * GeoWebMercator::TileSize;
+    const int halvings = std::max(0, int(std::lround(std::log2(tile_width_m / CellM))));
+    return std::max(dem_cells, std::min(MostCells, 1 << std::min(halvings, 10)));
+}
+
+double mapGlobeSmoothTerrainHeight(double p0, double p1, double p2, double p3, double t)
+{
+    const std::function<double(double, double)> slope = [](double before, double after)
+    {
+        if (before * after <= 0.0)
+            return 0.0;
+        const double size = std::min(0.5 * std::abs(before + after), 3.0 * std::min(std::abs(before), std::abs(after)));
+        return std::copysign(size, before);
+    };
+    const double rise = p2 - p1;
+    const double start = slope(p1 - p0, rise), end = slope(rise, p3 - p2);
+    const double t2 = t * t, t3 = t2 * t;
+    return p1 + rise * (3.0 * t2 - 2.0 * t3) + start * (t3 - 2.0 * t2 + t) + end * (t3 - t2);
 }
 
 MapTerrainMeshResult buildTerrainMeshResult(const MapTerrainMeshRequest &request)
@@ -277,7 +361,10 @@ MapTerrainMeshResult buildTerrainMeshResult(const MapTerrainMeshRequest &request
     // lies exactly on DEM sample (local_tile_y * cells + row, local_tile_x *
     // cells + column) and the bilinear lookup returns that sample unchanged:
     // the surface is the provider's heightfield, never a thinned copy.
-    const int cell_count = mapGlobeTerrainCellCount(request.imagery_zoom, request.terrain_zoom);
+    // Except for smoothed walking terrain, whose cells are finer.
+    const int dem_cell_count = mapGlobeTerrainCellCount(request.imagery_zoom, request.terrain_zoom);
+    const bool smooth = request.smooth_cell_count > 0 && request.smooth_cell_count <= MapGlobeTileMaximumCellCount;
+    const int cell_count = smooth ? request.smooth_cell_count : dem_cell_count;
     result.cell_count = cell_count;
 
     const MapGlobeVerticalTransform vertical_transform(request.globe_vertical_exaggeration);
@@ -318,9 +405,13 @@ MapTerrainMeshResult buildTerrainMeshResult(const MapTerrainMeshRequest &request
             if (outside_row && outside_column)
                 continue;
             int needed_neighbor = -1;
-            const double elevation_m = extendedTerrainElevationM(
-                request, terrain_u_min + double(column) * cell_u, terrain_v_min + double(row) * cell_v,
-                &needed_neighbor);
+            const double terrain_u = terrain_u_min + double(column) * cell_u;
+            const double terrain_v = terrain_v_min + double(row) * cell_v;
+            double elevation_m = smooth && result.terrain_available
+                ? smoothTerrainElevationM(request, terrain_u, terrain_v, &result.missing_neighbor_mask)
+                : std::numeric_limits<double>::quiet_NaN();
+            if (std::isnan(elevation_m))
+                elevation_m = extendedTerrainElevationM(request, terrain_u, terrain_v, &needed_neighbor);
             if (std::isnan(elevation_m) && needed_neighbor >= 0 && result.terrain_available
                 && (needed_neighbor != MapTerrainMeshNeighborNorth || has_north_neighbor)
                 && (needed_neighbor != MapTerrainMeshNeighborSouth || has_south_neighbor))

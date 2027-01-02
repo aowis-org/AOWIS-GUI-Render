@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <functional>
 #include <map>
+#include <unordered_map>
 #include <memory>
 #include <variant>
 
@@ -59,6 +60,7 @@ public:
     // for missing bodies. The host must submit fresh input on resume.
     bool setVehicleDriveInput(std::uint64_t id, aowis::physics::VehicleDriverInput input);
     void parkVehicles();
+    void raiseBuriedCompanions(const MapGlobeSurfacePreparation &surface);
     // Board at the closest available front/rear entrance. Exit reserves
     // a safe front landing first, then tries the rear; no instant access.
     bool toggleDriving(const MapGlobeSurfacePreparation &surface, MapGlobeWalking &walking,
@@ -288,6 +290,9 @@ private:
     // Keep occupancy across a local physics-frame rebuild, not across
     // a walk-mode reset. IDs refer to the stable Render placements.
     std::uint64_t occupied_vehicle_id = 0;
+    // How high a vehicle's middle was above the drawn ground, by id.
+    std::unordered_map<std::uint64_t, double> vehicle_clearances;
+    bool vehicles_on_smooth = false;
     MapGlobeVehicleBounds occupied_bounds{};
     MapGlobeVehicleKind occupied_kind = MapGlobeVehicleKind::Sherp;
     bool figure_visible = false;
