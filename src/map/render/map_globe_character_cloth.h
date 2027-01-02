@@ -43,8 +43,8 @@ public:
     void sit(bool seated, bool astride = false, std::span<const Support> supports = {});
     // On hands and knees or flat on the ground it is limp in the same way and lies on
     // the ground. It goes over from one to the other without a break.
-    // leaning: bent over, with the hands on the knees. They press the cloth against the legs.
-    void lie(bool lying, bool leaning = false);
+    // pressing: one-sided contact with the forearms and hands.
+    void lie(bool lying, bool pressing = false);
     // Somebody is thrown about, maybe down a slope, faster than the origin of his
     // model follows: cloth and fibres then move with the hips, and up is not always
     // the model's. Ground as a point and the direction away from it, none while it is
@@ -56,6 +56,8 @@ public:
     };
     void tumble(const QVector3D &hips, const QVector3D &up, const std::optional<Ground> &ground);
     void stopTumbling();
+    // Ground plane through the origin, model axes; default level.
+    void setGround(const QVector3D &ground_normal);
     // Somebody else close by, in the same axes as the pose of the next advance(): cloth
     // and fibres give way to his body, and overlapping cloth of both is pushed apart.
     struct Neighbour

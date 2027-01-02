@@ -428,19 +428,18 @@ int main()
         near.obstacles = nowhere;
         check(!beside.advance(1.0 / 60, pose(0), near), "refuses obstacles nowhere");
     }
-    // A hand that presses one way: the cloth ends up on that side of it, although it began on
-    // the other, and comes to rest.
+    // One-sided contact.
     {
-        Cloth under(model.vertices, model.triangles, model.poles, 3);
+        Cloth sided(model.vertices, model.triangles, model.poles, 3);
         Cloth::Motion press;
         press.restart = true;
-        under.advance(1.0 / 60, pose(0), press);
+        sided.advance(1.0 / 60, pose(0), press);
         press.restart = false;
         press.reach = 3.0;
         const std::function<double()> over = [&]()
         {
             std::vector<Cloth::Point> now;
-            under.positions(now);
+            sided.positions(now);
             double most = -1.0;
             for (const Cloth::Point &p : now)
                 if (std::abs(p[2]) < 0.05f && std::abs(p[1] - 0.5f) < 0.035f)
@@ -448,18 +447,46 @@ int main()
             return most;
         };
         for (int i = 0; i < 60; ++i)
-            under.advance(1.0 / 60, pose(0), press);
+            sided.advance(1.0 / 60, pose(0), press);
         const double free = over();
-        const std::array<Cloth::Obstacle, 1> hand{{{{float(free) - 0.08f, 0.5f, -0.1f}, {float(free) - 0.08f, 0.5f, 0.1f}, 0.06f, 1.0e9f, {-1, 0, 0}}}};
-        press.obstacles = hand;
+        const std::array<Cloth::Obstacle, 1> bar{{{{float(free) - 0.08f, 0.5f, -0.1f}, {float(free) - 0.08f, 0.5f, 0.1f}, 0.06f, 1.0e9f, {-1, 0, 0}}}};
+        press.obstacles = bar;
         for (int i = 0; i < 180; ++i)
-            check(under.advance(1.0 / 60, pose(0), press), "goes on under a hand");
-        std::printf("under a hand: %.3f m, free %.3f m\n", over(), free);
-        check(over() < free - 0.09, "stays below the hand");
+            check(sided.advance(1.0 / 60, pose(0), press), "advances with one-sided contact");
+        std::printf("one-sided contact: %.3f m, free %.3f m\n", over(), free);
+        check(over() < free - 0.09, "resolved in the given direction");
         press.obstacles = {};
         for (int i = 0; i < 240; ++i)
-            under.advance(1.0 / 60, pose(0), press);
-        check(over() > free - 0.05, "and comes back without it");
+            sided.advance(1.0 / 60, pose(0), press);
+        check(over() > free - 0.05, "recovers without it");
+    }
+    // Tilted ground plane.
+    for (const double degrees : {0.0, 15.0, 30.0})
+    {
+        Cloth tilted(model.vertices, model.triangles, model.poles, 3);
+        const double climbs = std::tan(degrees / 57.29578);
+        Cloth::Motion stand;
+        stand.around = true;
+        stand.shell_top = 10.0f;
+        stand.upwards = {float(-climbs / std::hypot(1.0, climbs)), float(1.0 / std::hypot(1.0, climbs)), 0.0f};
+        stand.restart = true;
+        tilted.advance(1.0 / 60, pose(0), stand);
+        stand.restart = false;
+        for (int i = 0; i < 150; ++i)
+            check(tilted.advance(1.0 / 60, pose(0), stand), "advances on a tilted plane");
+        std::vector<Cloth::Point> now, then;
+        tilted.positions(then);
+        tilted.advance(1.0 / 60, pose(0), stand);
+        tilted.positions(now);
+        double deepest = 0.0, moved = 0.0;
+        for (std::size_t k = 0; k < now.size(); ++k)
+        {
+            deepest = std::max(deepest, climbs * double(now[k][0]) - double(now[k][1]));
+            moved = std::max(moved, double(std::hypot(now[k][0] - then[k][0], now[k][1] - then[k][1], now[k][2] - then[k][2])));
+        }
+        std::printf("plane tilted by %.0f degrees: penetration %.3f m, %.4f m per frame\n", degrees, deepest, moved);
+        check(deepest < 0.005, "above the plane");
+        check(moved < 0.010, "stable");
     }
     // Turning on the spot beside somebody it turns along instead of winding itself up.
     {

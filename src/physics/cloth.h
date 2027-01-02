@@ -80,9 +80,8 @@ public:
         // Only what is below this height at rest gives way: the figure's own hands
         // push only the lower part of its cloth.
         float below = 1.0e9f;
-        // It presses this way (unit vector), for instance a hand on a knee: the cloth has to
-        // stay on that side of it, unless the figure itself is in the way. 0: any side.
-        // Not with Motion::around.
+        // One-sided contact: particles are resolved in this direction (unit vector) only.
+        // 0: nearest side. Not with Motion::around.
         Point towards{};
     };
     // Cloth of another figure that stands at foot. Where both overlap, they are pushed
@@ -110,6 +109,9 @@ public:
         // It hangs round a figure that stands upright at the origin: what comes near
         // pushes it inwards and never gets inside. Otherwise it gives way to any side.
         bool around = false;
+        // Skinning targets below this height at rest are kept out of the capsules and above the
+        // ground plane. 0: off.
+        float shell_top = 0.0f;
         bool restart = false;   // placed anew: hang as at rest, no swing
     };
     // Transforms from rest to the current pose, one per joint. Returns false

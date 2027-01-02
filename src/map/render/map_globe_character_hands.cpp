@@ -236,7 +236,7 @@ void MapGlobeCharacterHands::bind(const MapGlobeVehicleAsset &asset)
 
 void MapGlobeCharacterHands::keepOut(std::vector<QMatrix4x4> &skin) const
 {
-    // Less and less while he bends down, or the arms would jerk.
+    // Fades out with the tilt of the pelvis.
     constexpr float Bent = 0.88f, Upright = 0.97f;
     if (this->cloth.empty() || this->pelvis >= skin.size())
         return;

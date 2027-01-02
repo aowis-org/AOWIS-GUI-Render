@@ -102,6 +102,7 @@ struct Cloth::Impl {
     JPH::BodyID ground;
     std::vector<float> widths;
     std::vector<float> heights; // at rest, per particle
+    std::vector<float> radii; // from the vertical axis
     std::vector<Obstacle> near_by; // as of the last call
     struct Entry {
         float way = FLT_MAX;
@@ -117,6 +118,19 @@ struct Cloth::Impl {
     };
     std::vector<Solid> supports;
     void setSupports(std::span<const Support> wanted);
+    // Free particles below a height, in polar coordinates about the fixed ones at the top.
+    struct Shell {
+        float top = 0.0f;
+        std::vector<std::uint32_t> ring, below;
+        float top_radius = 0.0f, drop_m = 0.0f;
+        float edge_far = 0.0f, edge_angle = 0.0f; // polar
+        std::vector<float> spread; // largest angle per distance band
+        float lifted = 0.0f; // 0 to 1, smoothed contact
+        float strain = 0.0f; // 0 to 1, correction of the targets
+    } shell;
+    static constexpr float ShellBandM = 0.05f;
+    void findShell(float top);
+    void fitShell(JPH::SoftBodyMotionProperties &cloth, std::span<const JPH::Mat44> joints, const Motion &motion, float step, bool restart);
     JPH::BodyID cloth;
     std::vector<Transform> last;
     JPH::Vec3 last_velocity = JPH::Vec3::sZero();
@@ -184,6 +198,7 @@ Cloth::Cloth(std::span<const Vertex> vertices, std::span<const std::uint32_t> tr
         if (!(vertex.freedom > 0.0f)) own.fixed.push_back(i);
         own.softness.push_back(vertex.softness);
         own.heights.push_back(vertex.position[1]);
+        own.radii.push_back(std::hypot(vertex.position[0], vertex.position[2]));
         if (vertex.freedom > 0.0f && vertex.position[1] > -0.5f * WidthsEveryM) {
             const std::size_t band = std::size_t(vertex.position[1] / WidthsEveryM + 0.5f);
             if (own.widths.size() <= band) own.widths.resize(band + 1, 0.0f);
@@ -350,7 +365,7 @@ Cloth::Impl::Entry Cloth::Impl::entered(JPH::Vec3Arg from, JPH::Vec3Arg directio
     return first;
 }
 
-// How far a place has to go that way to get past it, at most up to the body.
+// Distance along `towards` until the point has left the obstacle, limited by the body.
 float Cloth::Impl::pressed(JPH::Vec3Arg at, const Obstacle &one, std::span<const Obstacle> body, JPH::Vec3Arg towards) const {
     constexpr float Beyond = 3.0f, FarthestM = 0.35f, ApartM = 0.008f;
     const Entry back = entered(at + Beyond * towards, -towards, JPH::Vec3(one.from[0], one.from[1], one.from[2]),
@@ -557,6 +572,131 @@ void Cloth::follow(const Cloth &other) {
     }
 }
 
+void Cloth::Impl::findShell(float top) {
+    this->shell = {};
+    this->shell.top = top;
+    constexpr float RingM = 0.08f;
+    float highest = 0.0f, lowest = top;
+    for (std::uint32_t k = 0; k < this->heights.size(); ++k)
+        if (this->heights[k] < top) highest = std::max(highest, this->heights[k]), lowest = std::min(lowest, this->heights[k]);
+    for (std::uint32_t k : this->fixed)
+        if (this->heights[k] < top && this->heights[k] > highest - RingM) this->shell.ring.push_back(k);
+    if (this->shell.ring.size() < 3) return;
+    for (std::uint32_t k : this->shell.ring) this->shell.top_radius += this->radii[k] / float(this->shell.ring.size());
+    this->shell.drop_m = highest - lowest;
+    for (std::uint32_t k = 0; k < this->heights.size(); ++k) {
+        if (!(this->heights[k] < top) || std::find(this->fixed.begin(), this->fixed.end(), k) != this->fixed.end()) continue;
+        this->shell.below.push_back(k);
+        const float out = this->radii[k] - this->shell.top_radius, down = highest - this->heights[k];
+        const std::size_t band = std::size_t(std::hypot(out, down) / ShellBandM);
+        if (this->shell.spread.size() <= band) this->shell.spread.resize(band + 1, 0.0f);
+        this->shell.spread[band] = std::max(this->shell.spread[band], std::atan2(out, std::max(down, 0.01f)));
+        if (std::hypot(out, down) > this->shell.edge_far) {
+            this->shell.edge_far = std::hypot(out, down);
+            this->shell.edge_angle = std::atan2(out, std::max(down, 0.01f));
+        }
+    }
+}
+
+void Cloth::Impl::fitShell(JPH::SoftBodyMotionProperties &cloth, std::span<const JPH::Mat44> joints, const Motion &motion, float step, bool restart) {
+    const float was = this->shell.strain;
+    this->shell.strain = 0.0f;
+    if (!(motion.shell_top > 0.0f)) return;
+    if (this->shell.top != motion.shell_top) findShell(motion.shell_top);
+    if (this->shell.below.empty()) return;
+    const JPH::StridedPtr<const JPH::Vec3> carried = cloth.GetSkinnedVertexPositions();
+    JPH::Vec3 top = JPH::Vec3::sZero();
+    for (std::uint32_t k : this->shell.ring) top += carried[int(k)] / float(this->shell.ring.size());
+
+    // Skinning targets inside a capsule are rotated about the top until they are outside,
+    // with a smooth falloff. Keeps their distance from the top.
+    struct Push { JPH::Vec3 aside; float out, far, turn, width; };
+    constexpr float ClearM = 0.030f, MostAngle = 1.75f;
+    std::vector<Push> pushes;
+    if (motion.around)
+        for (const Limb &limb : this->limbs) {
+            constexpr int Places = 5;
+            constexpr float FootM = 0.13f, Toes = 1.7f;
+            const float length = limb.from.GetY() < FootM && limb.to.GetY() < FootM ? Toes : 1.0f;
+            for (int i = 0; i < Places; ++i) {
+                const JPH::Vec3 at = joints[limb.joint] * (limb.from + length * float(i) / float(Places - 1) * (limb.to - limb.from)) - top;
+                const JPH::Vec3 flat(at.GetX(), 0.0f, at.GetZ());
+                const float radius = flat.Length(), out = radius - this->shell.top_radius, far = std::hypot(out, at.GetY()), around = limb.radius + ClearM;
+                if (!(radius > 0.05f) || !(far > around) || at.GetY() > 0.12f) continue;
+                const float angle = std::min(MostAngle, std::atan2(out, -at.GetY()) + std::asin(std::min(1.0f, around / far)));
+                const std::size_t band = std::min(std::size_t(far / ShellBandM), this->shell.spread.size() - 1);
+                constexpr float MarginRad = 0.09f;
+                const float turn = angle - this->shell.spread[band] + MarginRad;
+                if (turn > 0.0f) pushes.push_back({flat / radius, radius, far, turn, limb.radius});
+            }
+        }
+    constexpr float GroundS = 0.12f;
+    const bool slopes = motion.upwards[1] < 0.9995f && motion.upwards[1] > 0.3f;
+    this->shell.lifted = restart ? float(motion.grounded) : this->shell.lifted + (float(motion.grounded) - this->shell.lifted) * (1.0f - std::exp(-step / GroundS));
+    const bool lifts = slopes && this->shell.lifted > 0.01f;
+    if (pushes.empty() && !lifts) return;
+    const float east = -motion.upwards[0] / motion.upwards[1], south = -motion.upwards[2] / motion.upwards[1];
+    const float level = motion.ground[1] - east * motion.ground[0] - south * motion.ground[2];
+    const std::function<float(const JPH::Vec3 &)> groundBelow = [&](const JPH::Vec3 &p) { return level + east * p.GetX() + south * p.GetZ(); };
+    const std::function<float(float)> smooth = [](float t) { const float s = std::clamp(t, 0.0f, 1.0f); return s * s * (3.0f - 2.0f * s); };
+    constexpr float AboveM = 0.025f, MostTilt = 0.85f, MostRaised = 1.60f;
+    float most = 0.0f;
+    for (std::uint32_t k : this->shell.below) {
+        const JPH::Vec3 from = carried[int(k)];
+        JPH::Vec3 at = from - top;
+        const JPH::Vec3 flat(at.GetX(), 0.0f, at.GetZ());
+        const float radius = flat.Length();
+        if (!(radius > 1.0e-3f)) continue;
+        const JPH::Vec3 aside = flat / radius;
+        const float out = radius - this->shell.top_radius, far = std::hypot(out, at.GetY());
+        float own = std::atan2(out, -at.GetY());
+        float rise = 0.0f;
+        if (lifts) {
+            // Rotated until the lowest target is above the ground plane, the remainder is a translation.
+            const JPH::Vec3 ring = top + this->shell.top_radius * aside;
+            const float climbs = aside.GetX() * east + aside.GetZ() * south, high = ring.GetY() - groundBelow(ring) - AboveM;
+            const float length = std::sqrt(1.0f + climbs * climbs), share = high / std::max(0.05f, this->shell.edge_far * length);
+            const float needed = std::atan(climbs) + std::acos(std::clamp(share, -1.0f, 1.0f)) - this->shell.edge_angle;
+            const float tilt = this->shell.lifted * std::clamp(needed, 0.0f, MostTilt);
+            const float turned = this->shell.edge_angle + tilt;
+            const JPH::Vec3 edge = ring + this->shell.edge_far * (std::sin(turned) * aside - JPH::Vec3(0, std::cos(turned), 0));
+            rise = this->shell.lifted * std::max(0.0f, groundBelow(edge) + AboveM - edge.GetY());
+            const float along = std::min(1.0f, far / std::max(0.1f, this->shell.edge_far));
+            const float tilted = std::max(own, std::min(own + tilt * (0.55f + 0.45f * along), MostRaised));
+            if (tilted > own) {
+                own = tilted;
+                at = (this->shell.top_radius + far * std::sin(own)) * aside - JPH::Vec3(0, far * std::cos(own), 0);
+            }
+        }
+        if (!pushes.empty()) {
+            float angle = own;
+            constexpr float BesideM = 0.34f, BeforeM = 0.22f, BehindM = 0.60f;
+            for (const Push &one : pushes) {
+                if (!(own + one.turn > angle) || one.aside.Dot(aside) < 0.1f) continue;
+                const float beside = std::acos(std::min(1.0f, one.aside.Dot(aside))) * std::max(0.25f, one.out) - one.width;
+                const float along = far - one.far;
+                const float share = smooth(1.0f - std::max(0.0f, beside) / BesideM) * smooth(1.0f - std::max(0.0f, std::abs(along) - 0.03f) / (along < 0.0f ? BeforeM : BehindM));
+                angle = std::min(MostAngle, std::max(angle, own + share * one.turn));
+            }
+            if (angle > own + 1.0e-4f) {
+                at = (this->shell.top_radius + far * std::sin(angle)) * aside - JPH::Vec3(0, far * std::cos(angle), 0);
+                most = std::max(most, far * (angle - own));
+            }
+        }
+        at += top;
+        if (lifts) {
+            const float down = std::clamp(far / std::max(0.1f, this->shell.edge_far), 0.0f, 1.0f);
+            const float higher = std::max(at.GetY() + rise * down * std::sqrt(down), std::min(groundBelow(at) + AboveM, top.GetY()));
+            at.SetY(std::lerp(at.GetY(), higher, this->shell.lifted));
+        }
+        const_cast<JPH::Vec3 &>(carried[int(k)]) = at;
+        if (restart) cloth.GetVertex(k).mPosition = at;
+    }
+    constexpr float FullM = 0.30f, LetsGoS = 0.15f;
+    const float strained = std::min(1.0f, most / FullM);
+    this->shell.strain = restart ? strained : std::max(strained, was * std::exp(-step / LetsGoS));
+}
+
 bool Cloth::advance(double seconds, std::span<const Transform> joints, const Motion &motion) {
     Impl &own = *this->impl;
     const JPH::Vec3 velocity(float(motion.velocity.x), float(motion.velocity.y), float(motion.velocity.z));
@@ -648,8 +788,11 @@ bool Cloth::advance(double seconds, std::span<const Transform> joints, const Mot
             if (!lock.Succeeded()) return false;
             JPH::Body &body = lock.GetBody();
             JPH::SoftBodyMotionProperties &cloth = *static_cast<JPH::SoftBodyMotionProperties *>(body.GetMotionProperties());
-            cloth.SetSkinnedMaxDistanceMultiplier(own.fibres ? 1.0f : std::max(1.0f + 3.0f * crouch, 1.0f) * float(motion.reach));
+            constexpr float StrainedReach = 1.0f;
+            cloth.SetSkinnedMaxDistanceMultiplier(own.fibres ? 1.0f
+                : std::max({1.0f + 3.0f * crouch, 1.0f + StrainedReach * own.shell.strain, 1.0f}) * float(motion.reach));
             cloth.SkinVertices(body.GetCenterOfMassTransform(), matrices.data(), JPH::uint(matrices.size()), i == 0, own.allocator);
+            own.fitShell(cloth, matrices, motion, step, i == 0);
             if (i == 0 || i == steps) {
                 own.before.clear();
                 for (const JPH::SoftBodyVertex &vertex : cloth.GetVertices()) own.before.push_back(vertex.mPosition);

@@ -1069,8 +1069,7 @@ void MapBgfxMapView::PlayerFigure::advanceLoose(std::span<const QMatrix4x4> matr
     this->gpu.setFibreShare(float(std::clamp(AllStrandsM / std::max(distance_m, 0.1), FewestStrands, 1.0)));
     this->loose_seconds += this->cloth_seconds;
     this->cloth_seconds = 0.0;
-    // In a closed cabin it settles once and then goes along with him as it is,
-    // wherever it is looked at from, until he gets out.
+    // Closed cabin: simulated once after sitting down, then static.
     if (still)
     {
         if (settled())
@@ -1233,7 +1232,6 @@ void MapBgfxMapView::advancePlayerFigure(const MapGlobeWalking &walking, double 
         figure.animator.beginIdling(1);
         this->player_animation.reset();
         const bool shown = this->terrain_physics.seatedFigureVisible() || this->own_view == OwnView::Seated;
-        // Looking through his eyes for a while is not getting out of the closed cabin.
         const bool inside = this->terrain_physics.drivingVehicle() && this->terrain_physics.occupiedKind() == MapGlobeVehicleKind::Sherp;
         if (!shown && !inside)
             figure.seated = false;
@@ -2524,7 +2522,6 @@ void MapBgfxMapView::appendSeatedFigures(const MapGlobeVehiclePlacement &vehicle
     const MapBgfxGlobeVehicleDrawPose pose = poses.back();
     const bool own = this->own_view == OwnView::Seated;
     const bool shown = this->terrain_physics.seatedFigureVisible() || own;
-    // In the closed cabin his hair and cloth settle right after sitting down, also unseen.
     const bool settles = vehicle.kind == MapGlobeVehicleKind::Sherp && this->player_figure.ready
         && !(this->player_figure.seated && this->player_figure.settled());
     if (shown || settles)
@@ -2730,6 +2727,13 @@ void MapBgfxMapView::appendFiguresOnFoot(std::vector<MapBgfxGlobeVehicleDrawPose
     const std::function<void(Step &)> hang = [this](Step &step)
     {
         PlayerFigure &figure = *step.figure;
+        if (!figure.ground_normal.isNull())
+        {
+            const QMatrix4x4 basis = figureBasis(figure);
+            figure.cloth.setGround(QVector3D(QVector3D::dotProduct(figure.ground_normal, basis.column(0).toVector3D()),
+                                           QVector3D::dotProduct(figure.ground_normal, basis.column(2).toVector3D()),
+                                           QVector3D::dotProduct(figure.ground_normal, basis.column(1).toVector3D())));
+        }
         figure.advanceLoose(step.matrices, figure.animator.headingDeg(),
                             figure.carried_mps + QVector3D(float(figure.animator.eastMps()), float(figure.animator.northMps()), float(figure.up_mps)),
                             figure.airborne, std::max(figure.animator.crouchShare(), figure.animator.posture().low()),

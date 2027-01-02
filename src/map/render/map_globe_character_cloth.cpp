@@ -222,7 +222,7 @@ struct MapGlobeCharacterCloth::Impl
         std::function<std::unique_ptr<Cloth>()> make;
     };
     std::array<Draped, 3> draped; // as Drape
-    bool seated = false, astride = false, lying = false, leaning = false;
+    bool seated = false, astride = false, lying = false, pressing = false;
     std::vector<Support> supports;
     std::vector<Neighbour> neighbours;
     // Forearms and hands of the figure, at rest; the lower part of the cloth gives way to them.
@@ -250,6 +250,7 @@ struct MapGlobeCharacterCloth::Impl
     std::optional<double> heading_deg;
     bool tumbling = false, tumbled = false;
     std::optional<Ground> ground;
+    QVector3D ground_normal{0, 1, 0};
     bool advanceCloth(double seconds, std::span<const Cloth::Transform> joints, Cloth::Motion motion);
     std::vector<quint32> target; // index into shown
     std::vector<quint32> triangles;
@@ -481,10 +482,10 @@ void MapGlobeCharacterCloth::sit(bool seated, bool astride, std::span<const Supp
         stopTumbling();
 }
 
-void MapGlobeCharacterCloth::lie(bool lying, bool leaning)
+void MapGlobeCharacterCloth::lie(bool lying, bool pressing)
 {
     this->impl->lying = lying;
-    this->impl->leaning = lying && leaning;
+    this->impl->pressing = lying && pressing;
 }
 
 Cloth *MapGlobeCharacterCloth::Impl::worn()
@@ -532,10 +533,11 @@ bool MapGlobeCharacterCloth::Impl::advanceCloth(double seconds, std::span<const 
         const double over = std::clamp(1.0 - this->worn_s / GoOverS, 0.0, 1.0);
         if (one != hanging)
         {
-            moving.reach = (one == now ? 1.0 + 5.0 * over * over : 1.0) * (this->seated ? 0.75 : this->tumbling ? 1.5 : this->leaning ? 2.5 : 1.15);
+            moving.reach = (one == now ? 1.0 + 5.0 * over * over : 1.0) * (this->seated ? 0.75 : this->tumbling ? 1.5 : this->pressing ? 2.5 : 1.15);
             moving.crouch = 0.0;
         }
         moving.around = one == hanging && !this->tumbling;
+        moving.shell_top = !this->tumbling && !this->seated && (one == hanging || this->pressing) ? this->hip_height : 0.0f;
         // Pushed aside it gets farther away from where it hangs.
         moving.reach *= 1.0 + (one == hanging ? 3.0 : 0.5) * double(this->pressed);
         return one->advance(seconds, joints, moving);
@@ -574,6 +576,19 @@ void MapGlobeCharacterCloth::tumble(const QVector3D &hips, const QVector3D &up, 
     own.next_origin = hips;
     own.up = up.normalized();
     own.ground = ground;
+}
+
+void MapGlobeCharacterCloth::setGround(const QVector3D &ground_normal)
+{
+    constexpr float Steepest = 0.5f;
+    const QVector3D flat(ground_normal.x(), 0.0f, ground_normal.z());
+    const float level = flat.length();
+    if (!(ground_normal.lengthSquared() > 0.25f) || !std::isfinite(level))
+        this->impl->ground_normal = {0, 1, 0};
+    else if (const QVector3D up = ground_normal.normalized(); up.y() >= Steepest || !(level > 0.0f))
+        this->impl->ground_normal = up;
+    else
+        this->impl->ground_normal = flat / level * std::sqrt(1.0f - Steepest * Steepest) + QVector3D(0, Steepest, 0);
 }
 
 void MapGlobeCharacterCloth::stopTumbling()
@@ -768,6 +783,8 @@ void MapGlobeCharacterCloth::advance(double seconds, std::span<const QMatrix4x4>
         motion.ground = axes.into(upwards * std::clamp(QVector3D::dotProduct(place, upwards), -50.0f, -ClearM));
         motion.upwards = axes.into(upwards);
     }
+    if (!own.tumbling && !own.seated)
+        motion.upwards = axes.into(own.ground_normal);
     motion.crouch = std::clamp(crouch_share, 0.0, 1.0);
     if (!own.begin && !own.tumbling && own.heading_deg && seconds > 0.0)
         motion.turning = std::remainder(heading_deg - *own.heading_deg, 360.0) * std::numbers::pi / 180.0 / seconds;
@@ -804,10 +821,8 @@ void MapGlobeCharacterCloth::advance(double seconds, std::span<const QMatrix4x4>
         for (const Impl::Hand &hand : own.hands)
             around.push_back({axes.into(skin[hand.slot].map(hand.from) - own.origin), axes.into(skin[hand.slot].map(hand.to) - own.origin),
                               hand.radius, own.hip_height});
-    if (own.leaning && !own.seated && !own.tumbling)
+    if (own.pressing && !own.seated && !own.tumbling)
     {
-        // Forearms and hands press it against the legs, and so does what is stretched
-        // between the hands; else it would bulge over them.
         struct Press { QVector3D from, to, towards; };
         std::vector<Press> presses;
         for (const Impl::Hand &hand : own.hands)
@@ -818,12 +833,11 @@ void MapGlobeCharacterCloth::advance(double seconds, std::span<const QMatrix4x4>
             const QVector3D hip = skin[std::size_t(hand.thigh)].map(hand.hip), along = skin[std::size_t(hand.thigh)].map(hand.knee) - hip;
             const float share = std::clamp(QVector3D::dotProduct(lower - hip, along) / std::max(1.0e-6f, along.lengthSquared()), 0.0f, 1.0f);
             presses.push_back({from, to, (hip + share * along - lower).normalized()});
-            constexpr float BeyondFingers = 0.9f;
-            around.push_back({axes.into(from - own.origin), axes.into(to + (hand.hand ? BeyondFingers * (to - from) : QVector3D()) - own.origin),
+            constexpr float Beyond = 0.9f;
+            around.push_back({axes.into(from - own.origin), axes.into(to + (hand.hand ? Beyond * (to - from) : QVector3D()) - own.origin),
                               hand.radius, own.hip_height, axes.into(presses.back().towards)});
         }
         constexpr float BetweenM = 0.020f;
-        // Only once both are in front of the legs.
         constexpr float TogetherAtLeast = 1.5f;
         const QVector3D both = presses.size() == 4 ? presses[1].towards + presses[3].towards : QVector3D();
         if (both.length() > TogetherAtLeast)
@@ -856,6 +870,7 @@ void MapGlobeCharacterCloth::build(const MapGlobeVehicleAsset &) {}
 void MapGlobeCharacterCloth::sit(bool, bool, std::span<const Support>) {}
 void MapGlobeCharacterCloth::lie(bool, bool) {}
 void MapGlobeCharacterCloth::tumble(const QVector3D &, const QVector3D &, const std::optional<Ground> &) {}
+void MapGlobeCharacterCloth::setGround(const QVector3D &) {}
 void MapGlobeCharacterCloth::stopTumbling() {}
 void MapGlobeCharacterCloth::setNeighbours(std::vector<Neighbour>) {}
 std::vector<float> MapGlobeCharacterCloth::hangingWidths() const { return {}; }

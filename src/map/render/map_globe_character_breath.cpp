@@ -165,7 +165,6 @@ void mapGlobeCatchBreath(const MapGlobeVehicleAsset &asset, std::vector<QMatrix4
             }
         }
     };
-    // Loose cloth over the legs lies between hand and knee.
     float above_leg = 0.215f * thigh_length;
     const std::function<bool(const MapGlobeVehiclePrimitive &)> loose = [](const MapGlobeVehiclePrimitive &one) { return !one.clothFreedom.empty(); };
     if (std::any_of(asset.meshes.begin(), asset.meshes.end(),
@@ -173,8 +172,8 @@ void mapGlobeCatchBreath(const MapGlobeVehicleAsset &asset, std::vector<QMatrix4
         for (const MapGlobeVehicleSkin::Collider &collider : asset.skin.clothColliders)
             if (!collider.fibres && asset.skin.nodes.at(std::size_t(collider.slot)) == limbs[0].thigh)
             {
-                constexpr float HandAndClothM = 0.050f;
-                above_leg = std::max(above_leg, collider.radius + HandAndClothM);
+                constexpr float ClearanceM = 0.050f;
+                above_leg = std::max(above_leg, collider.radius + ClearanceM);
             }
     struct Hold { QVector3D wrist, reach, thumb, elbow; };
     const std::function<Hold(std::size_t, bool)> hold = [&](std::size_t s, bool knee)

@@ -923,7 +923,7 @@ private:
         std::vector<QMatrix4x4> fall_start; // the pose in which that began
         bool airborne = false;
         bool seated = false; // as shown last
-        double settled_seconds = 0.0; // hair and cloth, since he sat down in a closed cabin
+        double settled_seconds = 0.0; // in a closed cabin
         bool settled() const { return this->settled_seconds >= 1.5; }
         double rest_seconds = 0.0; // since the vehicle stopped
         MapGlobeExertion exertion;
