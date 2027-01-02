@@ -555,7 +555,7 @@ double MapModel::globeFieldOfViewDeg() const
     const std::optional<MapGlobeEyePose> &view_pose = globeViewPose();
     if (!view_pose)
         return GlobeFieldOfViewDeg;
-    const double tangent = std::tan(qDegreesToRadians(GlobeFieldOfViewDeg * 0.5));
+    const double tangent = std::tan(qDegreesToRadians(GlobeFieldOfViewDeg * 0.5)) * this->m_view_widening;
     return 2.0 * qRadiansToDegrees(std::atan(tangent / view_pose->magnification));
 }
 

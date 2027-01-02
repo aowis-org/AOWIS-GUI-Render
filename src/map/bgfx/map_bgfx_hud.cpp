@@ -1024,7 +1024,7 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
         const double width = std::ceil(std::max({title_size.width(), detail_size.width(),
             cards_visible ? card_count * card_width + (card_count - 1.0) * gap : 0.0}) + 2.0 * FramePaddingPx);
         const double header_height = std::ceil(title_size.height() + detail_size.height() + 2.0 * FramePaddingPx + 3.0);
-        const double footer_height = cards_visible && this->anything_placed ? buttonHeight(cache) + gap : 0.0;
+        const double footer_height = cards_visible ? buttonHeight(cache) + gap : 0.0;
         const double animation_height = cards_visible
             ? animationButtons(nullptr, cache, 0.0, 0.0, width - 2.0 * FramePaddingPx, false, palette) : 0.0;
         const double animation_room = animation_height > 0.0 ? animation_height + gap : 0.0;
@@ -1088,10 +1088,22 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
             if (footer_height > 0.0)
             {
                 const QString remove = tr("Remove all vehicles and people");
-                const double button_width = std::min(width - 2.0 * FramePaddingPx, buttonWidth(cache, remove) + 16.0);
-                drawButton(canvas, cache, MapBgfxHudRect{std::floor(panel.x + 0.5 * (width - button_width)),
-                               panel.y + height - footer_height, button_width, footer_height - gap},
-                           remove, Target{Element::RemovePlaced, -1, 0}, true, false, palette);
+                const QString panini = tr("Panini projection");
+                const double panini_width = buttonWidth(cache, panini) + 16.0;
+                const double remove_width = this->anything_placed ? buttonWidth(cache, remove) + 16.0 : 0.0;
+                const double between = this->anything_placed ? gap : 0.0;
+                // Both in one row, narrower if they have to be.
+                const double fitting = std::min(1.0, (width - 2.0 * FramePaddingPx - between) / (panini_width + remove_width));
+                const double start = std::floor(panel.x + 0.5 * (width - fitting * (panini_width + remove_width) - between));
+                const double top = panel.y + height - footer_height;
+                const double panini_x = this->right_to_left ? start + fitting * remove_width + between : start;
+                drawButton(canvas, cache, MapBgfxHudRect{panini_x, top, fitting * panini_width, footer_height - gap}, panini,
+                           Target{Element::PaniniToggle, -1, 0}, true, this->panini_projection, palette,
+                           tr("A wider view without stretched edges"));
+                if (this->anything_placed)
+                    drawButton(canvas, cache, MapBgfxHudRect{this->right_to_left ? start : start + fitting * panini_width + between, top,
+                                   fitting * remove_width, footer_height - gap},
+                               remove, Target{Element::RemovePlaced, -1, 0}, true, false, palette);
             }
             if (animation_room > 0.0)
                 animationButtons(canvas, cache, panel.x + FramePaddingPx, panel.y + height - footer_height - animation_room,
@@ -2686,6 +2698,7 @@ bool MapBgfxHud::hitBoxLive(const HitBox &box) const
         case Element::VehicleSpawn:
         case Element::PersonSpawn:
         case Element::RemovePlaced:
+        case Element::PaniniToggle:
             return this->walking_active && this->vehicle_menu_open && !this->driving_active && !this->boarding_stage;
         case Element::PersonVariants:
             return this->walking_active && this->vehicle_menu_open && !this->driving_active && !this->boarding_stage;
@@ -2791,6 +2804,7 @@ bool MapBgfxHud::isClickable(Element element)
         case Element::PersonOption:
         case Element::PlayerFigure:
         case Element::RemovePlaced:
+        case Element::PaniniToggle:
         case Element::PersonChoice:
         case Element::Animation:
         case Element::AnimationStop:
@@ -2839,6 +2853,8 @@ MapBgfxHud::Action MapBgfxHud::actionFor(Element element)
             return Action::SetPlayerFigure;
         case Element::RemovePlaced:
             return Action::RemovePlaced;
+        case Element::PaniniToggle:
+            return Action::TogglePanini;
         case Element::PersonChoice:
             return Action::ChoosePerson;
         case Element::Animation:

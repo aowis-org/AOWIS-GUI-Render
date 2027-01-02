@@ -535,6 +535,14 @@ uniforms, the missing-imagery and polar-cap textures and the draw submission;
   (flat 100 -> 100, facing the light 133 (formula 133.1), facing away 20
   (20.0), off 100); normal tests (slope direction and size, no seam across
   a DEM tile border with the neighbour carried, missing-neighbour mask).
+* Panini projection (`MapBgfxMapView::setPaniniProjection()`, walking and driving only): a
+  wide view without stretched edges. The scene (sky, terrain, network, models, ambient
+  occlusion, overlay) is drawn in ordinary perspective into a picture of its own, up to
+  1.5 times as large as the screen each way (`MapBgfxPaniniGpu`), and then bent onto the screen
+  with a fine grid (`MapPaniniProjection`, no shader of its own); the HUD stays as it is. The middle
+  keeps its size and the view gets wider: at 16:9 about 128 instead of 102 degrees
+  across, 140 at most. `MapModel::setGlobeViewWidening()` tells everything that
+  depends on the field of view.
 * Depth: from 0.1 m before the eyes to the horizon one depth buffer is not enough.
   24 bits are 60 m at a distance of 10 km, and rounding relative to the render
   origin costs as much or more, so the skirts and the far side of a hill showed through its

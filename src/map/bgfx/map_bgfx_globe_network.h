@@ -112,8 +112,10 @@ public:
     // frame's camera (viewport and origin already synchronized);
     // icon_atlas: the shared network icon atlas (MapBgfx2dGpu);
     // entity_style: the network's colours, synchronized for this frame.
+    // widening: MapModel::setGlobeViewWidening(), with a viewport as many times as large.
     FrameResult render(bgfx::ViewId view, const MapGlobeCamera &camera, const QSize &logical_viewport,
-                       bgfx::TextureHandle icon_atlas, const MapBgfxEntityStyle &entity_style);
+                       bgfx::TextureHandle icon_atlas, const MapBgfxEntityStyle &entity_style,
+                       double widening = 1.0);
 
     // Globe picking (slice 4), the QRhi globe's rules: the screen position
     // (logical px) against the network as the camera shows it now - tank /

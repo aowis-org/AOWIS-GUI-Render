@@ -491,6 +491,10 @@ if(AOWIS_RENDER_BUILD_GLOBE_MODELS)
         target_link_libraries(aowis-render-globe-character-eyes-tests PRIVATE AOWIS::RenderGlobe)
         add_test(NAME aowis-render-globe-character-eyes COMMAND aowis-render-globe-character-eyes-tests)
         set_tests_properties(aowis-render-globe-character-eyes PROPERTIES LABELS "aowis;geometry")
+        add_executable(aowis-render-panini-projection-tests tests/render_panini_projection_test.cpp)
+        target_link_libraries(aowis-render-panini-projection-tests PRIVATE AOWIS::RenderGlobe)
+        add_test(NAME aowis-render-panini-projection COMMAND aowis-render-panini-projection-tests)
+        set_tests_properties(aowis-render-panini-projection PROPERTIES LABELS "aowis;geometry")
         add_executable(aowis-render-globe-idling-tests tests/render_globe_idling_test.cpp)
         target_link_libraries(aowis-render-globe-idling-tests PRIVATE AOWIS::RenderGlobe)
         add_test(NAME aowis-render-globe-idling COMMAND aowis-render-globe-idling-tests)
@@ -579,6 +583,7 @@ if(AOWIS_RENDER_BUILD_VIEW)
         src/map/core/map_model.cpp
         src/map/render/map_camera_view_state.h
         src/map/render/map_globe_picking.h
+        src/map/render/map_panini_projection.h
         src/map/render/map_globe_picking.cpp
         src/map/render/map_globe_camera_clearance.h
         src/map/render/map_globe_walking.h
@@ -1193,6 +1198,8 @@ if(AOWIS_RENDER_BUILD_MAP)
         src/map/bgfx/map_bgfx_globe_surface.h
         src/map/bgfx/map_bgfx_globe_surface.cpp
         src/map/bgfx/map_bgfx_ambient_occlusion_camera.h
+        src/map/bgfx/map_bgfx_panini_gpu.h
+        src/map/bgfx/map_bgfx_panini_gpu.cpp
         src/map/bgfx/map_bgfx_ambient_occlusion_gpu.h
         src/map/bgfx/map_bgfx_ambient_occlusion_gpu.cpp
         src/map/bgfx/map_bgfx_globe_vehicle_shadow_gpu.h

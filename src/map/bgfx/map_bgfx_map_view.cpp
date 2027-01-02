@@ -129,8 +129,8 @@ std::array<float, 16> deviceDepthMatrix(const QMatrix4x4 &view_projection)
     return matrix;
 }
 
-// Main, heatmap bakes, vehicle silhouette atlas, minimap.
-constexpr uint16_t kMapBgfxViewCount = 5 + MapBgfxGlobeSurface::HeatmapPageCount;
+// Main, heatmap bakes, vehicle silhouette atlas, minimap, ambient occlusion (2), Panini.
+constexpr uint16_t kMapBgfxViewCount = 6 + MapBgfxGlobeSurface::HeatmapPageCount;
 // Room for the editor overlay (one icon quad per visible node) on top of the
 // HUD and imagery: bgfx's defaults are 6 MiB vertices / 2 MiB indices.
 constexpr uint32_t kTransientVertexBytes = 16u << 20;
@@ -3109,6 +3109,7 @@ void MapBgfxMapView::releaseGpuResources()
     this->overlay_label_gpu.release();
     this->label_gpu.release();
     this->panorama_gpu.release();
+    this->panini_gpu.release();
     this->panorama_upload_pending = !this->panorama_image.isNull();
     // Everything staged on the GPU is gone with the device.
     this->highlights_dirty = true;
@@ -3666,7 +3667,7 @@ void MapBgfxMapView::drawOverlayGlyphs(const MapBgfxOverlayGlyphs &glyphs,
     if (!this->overlay_label_gpu.ready() || this->overlay_glyph_canvas.vertices().isEmpty())
         return;
     this->overlay_label_gpu.uploadAtlas(this->overlay_glyph_atlas.get());
-    this->overlay_label_gpu.draw(this->map_view_id, this->overlay_glyph_canvas, logical,
+    this->overlay_label_gpu.draw(this->scene_view_id, this->overlay_glyph_canvas, logical,
                                  MapBgfxOverlayGlyphs::HaloColor, MapBgfxOverlayGlyphs::HaloPx,
                                  viewDevicePixelRatio(), offset);
 }
@@ -4054,22 +4055,59 @@ void MapBgfxMapView::renderPanorama(const QSizeF &logical)
     this->panorama_gpu.draw(this->map_view_id, this->panorama_vertices);
 }
 
+void MapBgfxMapView::setPaniniProjection(bool enabled)
+{
+    this->panini_wanted = enabled;
+    this->hud.setPaniniProjection(enabled);
+    requestRedraw();
+}
+
+std::optional<MapPaniniProjection> MapBgfxMapView::beginPanini(const QSizeF &logical, const QSize &pixels)
+{
+    this->map_model->setGlobeViewWidening(1.0);
+    this->scene_view_id = this->map_view_id;
+    this->scene_pixels = pixels;
+    this->scene_widening = 1.0;
+    if (this->panini_share <= 0.0 || logical.isEmpty())
+    {
+        this->panini_gpu.releaseTarget();
+        return std::nullopt;
+    }
+    const int samples = this->antialiasing_samples_source ? this->antialiasing_samples_source() : BgfxAntialiasingDefaultSamples;
+    if (!this->panini_gpu.begin(this->panini_view_id, pixels.width(), pixels.height(), samples,
+                                MapBgfxGlobeSurface::SpaceColorRgba, &MapBgfxBackend::loadProgram))
+        return std::nullopt;
+    const double share = this->panini_share, strength = share * share * (3.0 - 2.0 * share);
+    const MapPaniniProjection projection = MapPaniniProjection::make(
+        std::tan(qDegreesToRadians(0.5 * this->map_model->globeFieldOfViewDeg())), logical.width() / logical.height(), strength);
+    const double ordinary = std::tan(qDegreesToRadians(0.5 * this->map_model->globeFieldOfViewDeg()));
+    this->map_model->setGlobeViewWidening(projection.source_y / ordinary);
+    this->scene_widening = projection.magnification();
+    this->scene_view_id = this->panini_view_id;
+    this->scene_pixels = QSize(this->panini_gpu.width(), this->panini_gpu.height());
+    return projection;
+}
+
 void MapBgfxMapView::renderGlobe(const QSizeF &logical, bool camera_moving)
 {
     // The camera is the model's, sampled for this frame like the 2D one; its
     // viewport is logical pixels (as the QRhi globe's), its sticky origin is
     // advanced once per frame.
-    const QSize viewport(std::max(1, qRound(logical.width())), std::max(1, qRound(logical.height())));
+    const QSize screen(std::max(1, qRound(logical.width())), std::max(1, qRound(logical.height())));
+    // A wider picture with more of the same pixels: what is in the middle stays as large.
+    const QSize viewport(std::max(1, qRound(screen.width() * this->scene_widening)),
+                         std::max(1, qRound(screen.height() * this->scene_widening)));
     this->globe_camera.setViewportSize(viewport);
     // Rays between frames use the viewport drawn last.
-    this->terrain_navigation.setViewportSize(viewport);
+    this->terrain_navigation.setViewportSize(screen);
     this->globe_camera.syncFromMapModel(*this->map_model);
     // Hair and chest are closer to the eyes than anything else.
     this->globe_camera.setNearestM(this->own_view != OwnView::None ? 0.05 : MapGlobeCamera::NearestM);
     this->globe_camera.updateRenderOrigin();
     MapBgfxGlobeSurface::FrameInputs inputs;
     inputs.logical_viewport = viewport;
-    inputs.physical_viewport = physicalSize();
+    inputs.physical_viewport = QSize(qRound(physicalSize().width() * this->scene_widening),
+                                     qRound(physicalSize().height() * this->scene_widening));
     inputs.background = this->host->mapViewPalette().color(QPalette::Window);
     inputs.background_opacity = double(this->background_opacity) / 100.0;
     inputs.upload_budget = imageryUploadBudget(true, camera_moving);
@@ -4329,7 +4367,7 @@ void MapBgfxMapView::renderGlobe(const QSizeF &logical, bool camera_moving)
             inputs.vehicle_shadows = &shadows;
     }
     const MapBgfxGlobeSurface::FrameResult result =
-        this->globe_surface->render(this->map_view_id, this->globe_camera, &this->imagery_gpu, inputs);
+        this->globe_surface->render(this->scene_view_id, this->globe_camera, &this->imagery_gpu, inputs);
     // The atlas' frame (LRU, budget trim) advances in either mode.
     this->imagery_gpu.endFrame();
     this->globe_pending = result.pending || entranceAnimating;
@@ -4352,7 +4390,7 @@ void MapBgfxMapView::renderGlobe(const QSizeF &logical, bool camera_moving)
     this->imagery_quad_count = result.tiles_drawn;
     const std::optional<MapBgfxAmbientOcclusionCamera> occlusion =
         drawAmbientOcclusion(vehicle_poses, vehicle_resources);
-    if (shadows.draw_calls>0 || occlusion)
+    if (shadows.draw_calls>0 || occlusion || this->scene_view_id != this->map_view_id)
     {
         // The surface orders its existing heatmap bakes before main.
         // Include our silhouette atlas and the ambient occlusion in that
@@ -4372,8 +4410,8 @@ void MapBgfxMapView::renderGlobe(const QSizeF &logical, bool camera_moving)
         this->entity_style.setIconDefaultFill(globeSymbology().icon_default_fill_color);
         synchronizeEntityStyle();
         const MapBgfxGlobeNetwork::FrameResult network = this->globe_network.render(
-            this->map_view_id, this->globe_camera, viewport, this->gpu_2d_scene.iconAtlasTexture(),
-            this->entity_style);
+            this->scene_view_id, this->globe_camera, viewport, this->gpu_2d_scene.iconAtlasTexture(),
+            this->entity_style, this->scene_widening);
         this->network_frame_stats.draw_calls += network.draw_calls;
     }
     // Visible vehicles use the identical poses (including wheel motion)
@@ -4401,7 +4439,7 @@ void MapBgfxMapView::renderGlobe(const QSizeF &logical, bool camera_moving)
             const QMatrix4x4 correction(1,0,0,0, 0,1,0,0, 0,0,0.5f,0.5f, 0,0,0,1);
             clip = correction * clip;
         }
-        this->network_frame_stats.draw_calls += pose.gpu->draw(this->map_view_id,
+        this->network_frame_stats.draw_calls += pose.gpu->draw(this->scene_view_id,
             vehicle_resources.programs[static_cast<std::size_t>(MapBgfxGlobeProgram::Model)],
             vehicle_resources.uniforms.view_projection,vehicle_resources.albedo_sampler,clip,
             pose.wheels,vehicle_resources.uniforms.model_light,lightLocal,BGFX_INVALID_HANDLE,pose.entrance,
@@ -4409,7 +4447,7 @@ void MapBgfxMapView::renderGlobe(const QSizeF &logical, bool camera_moving)
     }
     if (occlusion)
     {
-        this->ambient_occlusion_gpu.apply(this->map_view_id, *occlusion);
+        this->ambient_occlusion_gpu.apply(this->scene_view_id, *occlusion);
         this->network_frame_stats.draw_calls += 1;
     }
 }
@@ -4441,7 +4479,7 @@ std::optional<MapBgfxAmbientOcclusionCamera> MapBgfxMapView::drawAmbientOcclusio
         resources.programs[static_cast<std::size_t>(MapBgfxGlobeProgram::Model)];
     if (!camera.valid() || !bgfx::isValid(program) || !bgfx::isValid(resources.uniforms.model_light)
         || !this->ambient_occlusion_gpu.begin(this->occlusion_depth_view_id, this->occlusion_view_id,
-            this->last_physical_size.width(), this->last_physical_size.height(), &MapBgfxBackend::loadProgram))
+            this->scene_pixels.width(), this->scene_pixels.height(), &MapBgfxBackend::loadProgram))
         return std::nullopt;
     const bool from_zero = deviceDepthFromZero();
     unsigned draws = unsigned(this->globe_surface->drawDepth(this->occlusion_depth_view_id,
@@ -4505,7 +4543,7 @@ bool MapBgfxMapView::drawnTerrainHeight(double longitude_deg, double latitude_de
 
 MapBgfxTerrainLinesGpu::Screen MapBgfxMapView::terrainLineScreen(const QSizeF &logical) const
 {
-    return {this->map_view_id, logical.width(), logical.height(), viewDevicePixelRatio()};
+    return {this->scene_view_id, logical.width(), logical.height(), viewDevicePixelRatio()};
 }
 
 void MapBgfxMapView::drawGlobeTerrainLines(const QSizeF &logical, const MapBgfxTerrainLineMesh::Sight &sight)
@@ -4735,7 +4773,7 @@ void MapBgfxMapView::renderGlobeOverlay(const QSizeF &logical)
                                           viewport.width(), viewport.height(), deviceDepthFromZero());
     const MapBgfxHudCanvas::GroundMark *placed_mark = nullptr;
     MapBgfxGroundDepth::Vector mark_centre, mark_up;
-    this->overlay_gpu.draw(this->map_view_id, this->overlay_canvas, logical, QPointF(), [&]
+    this->overlay_gpu.draw(this->scene_view_id, this->overlay_canvas, logical, QPointF(), [&]
     {
         drawGlobeTerrainLines(logical, {frustum, {eye_x, eye_y, eye_z}});
     }, [&](const MapBgfxHudCanvas::GroundMark &mark, double x, double y) -> float
@@ -5377,10 +5415,12 @@ bool MapBgfxMapView::adoptInitializedDevice()
         return false;
     }
     this->map_view_id = views.at(0);
-    this->vehicle_shadow_view_id = views.at(kMapBgfxViewCount - 4);
-    this->minimap_view_id = views.at(kMapBgfxViewCount - 3);
-    this->occlusion_depth_view_id = views.at(kMapBgfxViewCount - 2);
-    this->occlusion_view_id = views.at(kMapBgfxViewCount - 1);
+    this->vehicle_shadow_view_id = views.at(kMapBgfxViewCount - 5);
+    this->minimap_view_id = views.at(kMapBgfxViewCount - 4);
+    this->occlusion_depth_view_id = views.at(kMapBgfxViewCount - 3);
+    this->occlusion_view_id = views.at(kMapBgfxViewCount - 2);
+    this->panini_view_id = views.at(kMapBgfxViewCount - 1);
+    this->scene_view_id = this->map_view_id;
     bgfx::setViewFrameBuffer(this->minimap_view_id, BGFX_INVALID_HANDLE);
     // Keep the existing native window on bgfx's default swapchain.
     // Secondary-window framebuffer ownership is deliberately separate.
@@ -5611,6 +5651,16 @@ void MapBgfxMapView::renderFrameAt(double elapsed_seconds)
         this->minimap_layout_key = 0;
         this->minimap_request_batch = 0;
     }
+    // Only while walking or driving, and not before the camera has arrived there.
+    const double panini_target = this->panini_wanted && minimap_active && !this->map_model->globeFlightPose() ? 1.0 : 0.0;
+    if (!minimap_active)
+        this->panini_share = 0.0;
+    else if (this->panini_share != panini_target)
+    {
+        const double step = std::clamp(elapsed_seconds, 0.0, 0.1) / 0.5;
+        this->panini_share += std::clamp(panini_target - this->panini_share, -step, step);
+        requestRedraw();
+    }
     const double minimap_target = this->minimap_expanded ? 1.0 : 0.0;
     if (minimap_active && this->minimap_progress != minimap_target)
     {
@@ -5820,11 +5870,15 @@ void MapBgfxMapView::renderFrameAt(double elapsed_seconds)
         }
         else if (globe_shown)
         {
+            const std::optional<MapPaniniProjection> panini = beginPanini(logical, pixels);
             renderGlobe(logical, camera_moved);
             // Project the selected map/terrain tile lattice independently of
             // the distribution-network visibility, also on the 3D globe.
             if (layers.editor_overlay_3d)
-                renderGlobeOverlay(logical);
+                renderGlobeOverlay(logical * this->scene_widening);
+            if (panini)
+                this->panini_gpu.draw(this->map_view_id, *panini);
+            this->scene_view_id = this->map_view_id;
         }
     }
     // The HUD is submitted last into the Sequential map view: always on top.

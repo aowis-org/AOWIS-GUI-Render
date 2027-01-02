@@ -125,6 +125,9 @@ public:
     MapCameraViewState cameraViewState() const;
     const std::optional<MapGlobeEyePose> &globeEyePose() const { return this->m_eye_pose; }
     double globeFieldOfViewDeg() const;
+    // For a picture that is bent afterwards (MapPaniniProjection): that many times as
+    // much of the picture plane is needed, 1 without.
+    void setGlobeViewWidening(double factor) { this->m_view_widening = factor; }
     void zoomGlobeEyeBy(double steps);
     void setGlobeEyePose(const std::optional<MapGlobeEyePose> &pose);
     // Only what is drawn, while the camera is still on its way: where somebody walks
@@ -364,6 +367,7 @@ private:
     QString m_provider_id = QStringLiteral("a0d790c2-f231-55fd-b95e-23c9bd6cb3fc");
     std::optional<MapGlobeEyePose> m_eye_pose;
     std::optional<MapGlobeEyePose> m_flight_pose;
+    double m_view_widening = 1.0;
     quint64 m_pose_revision = 0;
     MapViewMode m_view_mode = MapViewMode::TwoD;
     double m_view_3d_network_ground_offset_m = 0.0;

@@ -23,6 +23,7 @@
 #include "map/bgfx/map_bgfx_labels.h"
 #include "map/bgfx/map_bgfx_overlay_glyphs.h"
 #include "map/bgfx/map_bgfx_pan_reuse.h"
+#include "map/bgfx/map_bgfx_panini_gpu.h"
 #include "map/bgfx/map_bgfx_panorama_gpu.h"
 #include "map/bgfx/map_bgfx_terrain_lines_gpu.h"
 #include "map/core/map_frame_pacer.h"
@@ -315,6 +316,10 @@ public:
     void turnPlacedPerson(double steps);
     // False if he cannot stand there; then it goes on.
     bool finishPlacingPerson(bool confirmed);
+    // Walking and driving only: a wide view without stretched edges (MapPaniniProjection).
+    // MapBgfxHud::Action::TogglePanini.
+    void setPaniniProjection(bool enabled);
+    bool paniniProjection() const { return this->panini_wanted; }
     // MapBgfxHud::Action::RemovePlaced: all vehicles and people.
     void removeAllPlaced();
     // A figure of the host's (a GLB as in docs/host-integration.md) for the
@@ -664,6 +669,9 @@ private:
     // Draws the editor overlay (when a builder is set) for this frame.
     void renderOverlay(const QSizeF &logical, const MapBgfx2d::Camera &camera);
     // Globe mode: terrain surface with the frame's camera (slice 1).
+    // Where the scene of this frame goes, and how wide the view is; what bends it
+    // afterwards, if anything does.
+    std::optional<MapPaniniProjection> beginPanini(const QSizeF &logical, const QSize &pixels);
     void renderGlobe(const QSizeF &logical, bool camera_moving);
     void renderPanorama(const QSizeF &logical);
     // Draws the globe overlay (when a builder is set) after renderGlobe().
@@ -746,6 +754,15 @@ private:
     double globe_raster_opacity = 0.0;
     // Panorama test mode (setPanorama()).
     MapBgfxPanoramaGpu panorama_gpu;
+    // The ground view bent into a Panini projection. The scene is then drawn into a
+    // picture of its own (scene_view_id), otherwise into the map view.
+    MapBgfxPaniniGpu panini_gpu;
+    bool panini_wanted = false;
+    double panini_share = 0.0; // gradually 0 to 1
+    bgfx::ViewId panini_view_id = 0;
+    bgfx::ViewId scene_view_id = 0;
+    QSize scene_pixels;
+    double scene_widening = 1.0;
     QImage panorama_image;
     bool panorama_upload_pending = false;
     std::vector<MapPanoramaVertex> panorama_vertices;

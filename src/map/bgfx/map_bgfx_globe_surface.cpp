@@ -685,7 +685,9 @@ MapBgfxGlobeSurface::FrameResult MapBgfxGlobeSurface::render(
     const float *matrix = view_projection.constData();
     const float heatmap_style[4] = {float(std::clamp(inputs.heatmap_opacity, 0.0, 1.0)), 0.0f, 0.0f, 0.0f};
     // The heatmap bake views run before this map's main view.
-    this->heatmap_gpu.orderViews(view, this->heatmap_bake_first_view);
+    // With another target for the scene the owner orders its views itself.
+    if (this->heatmap_bake_first_view == bgfx::ViewId(view + 1))
+        this->heatmap_gpu.orderViews(view, this->heatmap_bake_first_view);
     const float background[4] = {
         float(inputs.background.redF()), float(inputs.background.greenF()),
         float(inputs.background.blueF()),

@@ -117,6 +117,8 @@ public:
         PlayAnimation,
         // "Remove all" in the menu: every vehicle and person placed.
         RemovePlaced,
+        // The wide view in the same menu, on or off.
+        TogglePanini,
         // A map credit clicked: Command::url, to be opened in a browser.
         OpenMapCredit
     };
@@ -317,6 +319,8 @@ public:
     void setFigureLoading(std::optional<double> share) { this->figure_loading = share; }
     // Offers to remove everything.
     void setAnythingPlaced(bool placed) { this->anything_placed = placed; }
+    // Checks its button in the menu.
+    void setPaniniProjection(bool enabled) { this->panini_projection = enabled; }
     // Animations offered in the open menu; none, and it does not mention them.
     struct AnimationGroup
     {
@@ -573,6 +577,7 @@ private:
         PersonOption,
         PlayerFigure, // in the small menu of somebody there
         RemovePlaced,
+        PaniniToggle,
         PersonChoice,
         AnimationGroup, // opens a list
         Animation, // and in it, index as group * AnimationsPerGroup + place
@@ -792,6 +797,7 @@ private:
     QPointF open_animations_at;
     void personPopup(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache, const FrameInputs &inputs, const Palette &palette);
     bool anything_placed = false;
+    bool panini_projection = false;
     std::optional<double> figure_loading;
     bool placing = false;
     bool placing_failed = false;

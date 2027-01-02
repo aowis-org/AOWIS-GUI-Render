@@ -124,6 +124,19 @@ int main(int argc, char **argv)
     menu.hud.mousePressRight(guide.x(), guide.y());
     menu.hud.setVehicleMenu(false, false);
     check(!menu.hud.popupOpen(), "closes with the menu");
+    {
+        Menu wide;
+        wide.hud.setWalkingActive(true);
+        wide.hud.setVehicleMenu(true, false);
+        wide.build();
+        const QPointF button = wide.find(Action::TogglePanini, MapBgfxHud::Command().value);
+        check(button.x() > 0 && wide.click(button).action == Action::TogglePanini, "the wide view");
+        wide.hud.setAnythingPlaced(true);
+        wide.build();
+        check(wide.find(Action::TogglePanini, MapBgfxHud::Command().value).x() > 0
+                  && wide.find(Action::RemovePlaced, MapBgfxHud::Command().value).x() > 0, "beside the other button");
+    }
+
     // Animations, in the menu with the vehicles and in that of a person.
     for (const bool person : {false, true})
     {

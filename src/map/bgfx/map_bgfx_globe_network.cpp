@@ -452,7 +452,8 @@ void MapBgfxGlobeNetwork::updateIconDrawOrder(const QVector3D &eye, FrameResult 
 MapBgfxGlobeNetwork::FrameResult MapBgfxGlobeNetwork::render(bgfx::ViewId view, const MapGlobeCamera &camera,
                                                              const QSize &logical_viewport,
                                                              bgfx::TextureHandle icon_atlas,
-                                                             const MapBgfxEntityStyle &entity_style)
+                                                             const MapBgfxEntityStyle &entity_style,
+                                                             double widening)
 {
     FrameResult result;
     if (!ready() || !entity_style.ready() || !logical_viewport.isValid())
@@ -480,7 +481,7 @@ MapBgfxGlobeNetwork::FrameResult MapBgfxGlobeNetwork::render(bgfx::ViewId view, 
     const double reference_depth_m = std::max(1.0, camera.orbitDistanceM());
     const double tan_half_fov = std::tan(qDegreesToRadians(MapModel::GlobeFieldOfViewDeg / 2.0));
     if (this->network_scene.setFlowDirectionPixelsPerMeter(
-            double(logical_viewport.height()) / (2.0 * reference_depth_m * tan_half_fov)))
+            double(logical_viewport.height()) / (widening * 2.0 * reference_depth_m * tan_half_fov)))
         markDirty(FlowStream | IconStream);
     if (this->dirty_streams != 0)
         uploadStreams(&result);
@@ -515,6 +516,11 @@ MapBgfxGlobeNetwork::FrameResult MapBgfxGlobeNetwork::render(bgfx::ViewId view, 
         ? -float(resources.icon_size_m) : float(resources.icon_size_px);
     uniforms.params[2] = homogeneous_depth ? 0.5f : 1.0f;
     uniforms.params[3] = homogeneous_depth ? 0.5f : 0.0f;
+    // The shaders turn metres into pixels and back with the ordinary view.
+    if (uniforms.viewport[3] > 0.0f)
+        uniforms.viewport[3] *= float(widening);
+    if (uniforms.params[1] < 0.0f)
+        uniforms.params[1] /= float(widening);
     updateIconDrawOrder(frame.camera_basis.eye, &result);
     const QVector3D *basis[3] = {&frame.camera_basis.right, &frame.camera_basis.up, &frame.camera_basis.eye};
     float *targets[3] = {uniforms.camera_right, uniforms.camera_up, uniforms.camera_eye};
