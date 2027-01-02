@@ -1466,7 +1466,7 @@ void MapBgfxMapView::advanceCompanionFigure(CompanionFigure &own, const MapGlobe
         // Moved, but not on his own feet.
         own.crouch = 0.0;
         own.posture.advance(MapGlobeStance::Upright, seconds);
-        // Hair and clothes feel the way, up to a brisk walk.
+        // Hair and cloth feel the way, up to a brisk walk.
         constexpr double MostMps = 2.5;
         if (seconds > 0.0)
         {
@@ -1744,6 +1744,7 @@ void MapBgfxMapView::copyFigure(PlayerFigure &figure, const PlayerFigure &from, 
     figure.ragdoll = look.ragdoll;
     figure.face.bind(figure.asset, face);
     figure.eyes.bind(figure.asset);
+    figure.hands.bind(figure.asset);
     figure.ready = figure.gpu.uploadLike(from.gpu, look.outfit);
 }
 
@@ -2138,7 +2139,7 @@ void MapBgfxMapView::measurePlacing(const MapGlobeWalking &walking, const GeoWgs
                                                                    {}, animator.headingDeg());
     const std::vector<QVector3D> second = him.surface->places(him.animator.skinMatrices(him.asset), {}, now.heading);
     const double higher = double(QVector3D::dotProduct(fromTo(this->player_feet, now.feet), frame.up));
-    // Hair and loose clothes give way.
+    // Hair and cloth give way.
     now.contact_m = mapGlobeFigureContactM(std::span(first).first(player.surface->bodyPlaces()),
                                            std::span(second).first(him.surface->bodyPlaces()), direction, higher);
 }
@@ -2575,7 +2576,7 @@ void MapBgfxMapView::appendFiguresOnFoot(std::vector<MapBgfxGlobeVehicleDrawPose
     {
         PlayerFigure &figure = *step.figure;
         figure.cloth.sit(false);
-        // Bent over, long clothes have to follow the legs as well.
+        // Bent over, cloth has to follow the legs as well.
         figure.cloth.lie(figure.animator.posture().low() > 0.0 || figure.animator.leansOnKnees());
         if (figure.fallen && figure.ragdoll && figure.ragdoll->ready())
         {
@@ -2588,6 +2589,9 @@ void MapBgfxMapView::appendFiguresOnFoot(std::vector<MapBgfxGlobeVehicleDrawPose
             step.matrices = figure.animator.skinMatrices(figure.asset);
         }
         mapGlobeBreathe(figure.asset, step.matrices, figure.exertion, figure.fallen || step.own_look ? 1.0 : figure.animator.posture().low());
+        constexpr float HandsSeenM = 30.0f;
+        if (!figure.fallen && figure.animator.posture().low() <= 0.0 && step.camera.length() < HandsSeenM)
+            figure.hands.keepOut(step.matrices);
         if (step.own_look)
             figure.eyes.look(step.matrices, *step.own_look);
         else
@@ -2624,7 +2628,7 @@ void MapBgfxMapView::appendFiguresOnFoot(std::vector<MapBgfxGlobeVehicleDrawPose
     std::vector<Body> bodies;
     for (const Step &step : steps)
         bodies.push_back({step.figure, *step.figure->feet, figureBasis(*step.figure), step.parts, step.figure->cloth.hangingWidths()});
-    // Clothes give way to the player also when his own view does not show him.
+    // Cloth gives way to the player also when his own view does not show him.
     if (on_ground && (steps.empty() || steps.front().figure != &this->player_figure))
     {
         double longitude = 0.0, latitude = 0.0;

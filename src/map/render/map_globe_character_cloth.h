@@ -9,7 +9,7 @@
 #include <span>
 #include <vector>
 
-// Moves loose clothing and fibres of a figure (primitives with clothFreedom or
+// Moves the cloth and fibres of a figure (primitives with clothFreedom or
 // fibrePoint) with Jolt: they hang from the skeleton, keep off the body and
 // swing when it moves. Without physics, or without either in the figure,
 // vertices() stays empty and the skeleton alone carries them.
@@ -37,8 +37,8 @@ public:
         QVector3D middle;
         QVector3D half;
     };
-    // Sitting down, long clothing is limp, follows the legs and lies over them and on
-    // the supports; astride it is open between the knees. There is no ground at the
+    // Sitting down, cloth is limp, follows the legs and lies over them and on
+    // the supports; astride it is split in the middle. There is no ground at the
     // origin, and the pose is one of mapGlobeSeatedPose(). Restarts.
     void sit(bool seated, bool astride = false, std::span<const Support> supports = {});
     // On hands and knees or flat on the ground it is limp in the same way and lies on
@@ -55,8 +55,8 @@ public:
     };
     void tumble(const QVector3D &hips, const QVector3D &up, const std::optional<Ground> &ground);
     void stopTumbling();
-    // Somebody else close by, in the same axes as the pose of the next advance(): clothes
-    // and fibres give way to his body, and wide clothes of both press against each other.
+    // Somebody else close by, in the same axes as the pose of the next advance(): cloth
+    // and fibres give way to his body, and overlapping cloth of both is pushed apart.
     struct Neighbour
     {
         struct Limb
@@ -70,7 +70,7 @@ public:
     };
     // Until the next call.
     void setNeighbours(std::vector<Neighbour> neighbours);
-    // How wide the clothes hang round an upright figure, by height; nothing while he
+    // Extent of the cloth of an upright figure, by height; nothing while he
     // lies, sits or falls.
     std::vector<float> hangingWidths() const;
     // The next pose is a new beginning, not a movement.
@@ -95,7 +95,7 @@ private:
     std::unique_ptr<Impl> impl;
 };
 
-// Between the vertices of its loose clothing a figure gets others, so that folds look
+// Between the vertices of its cloth a figure gets others, so that folds look
 // round that are simulated with few. Before anything else is made of the asset.
 void mapGlobeRefineCloth(MapGlobeVehicleAsset &asset);
 

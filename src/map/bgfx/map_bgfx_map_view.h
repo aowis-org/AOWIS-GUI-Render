@@ -34,6 +34,7 @@
 #include "map/render/map_globe_character_cloth.h"
 #include "map/render/map_globe_character_face.h"
 #include "map/render/map_globe_character_eyes.h"
+#include "map/render/map_globe_character_hands.h"
 #include "map/render/map_globe_character_ragdoll.h"
 #include "map/render/map_globe_figure_contact.h"
 #include "map/render/map_globe_character_seat.h"
@@ -776,7 +777,7 @@ private:
     // False if he does not lie about.
     bool showFallenFigure(PlayerFigure &figure, int person, double seconds);
     std::vector<QMatrix4x4> fallenPose(const PlayerFigure &figure) const;
-    // Clothes and hair of somebody who falls, over the ground below him.
+    // Cloth and hair of somebody who falls, over the ground below him.
     void tumbleCloth(PlayerFigure &figure, const std::vector<QMatrix4x4> &pose) const;
     // Where the middle of the view meets the hips of somebody who stands on the
     // ground, seen from the player, east and north [m].
@@ -870,8 +871,9 @@ private:
         MapGlobeCharacterCloth cloth;
         MapGlobeCharacterFace face;
         MapGlobeCharacterEyes eyes;
+        MapGlobeCharacterHands hands;
         double cloth_seconds = 0.0; // since he was shown last
-        // Hair and loose clothes: how they are to be shown now. Far away they are
+        // Hair and cloth: how they are to be shown now. Far away they are
         // simulated less often, and farther still the skeleton carries them.
         enum class Loose { Moved, AsBefore, Carried };
         Loose loose = Loose::Moved;
@@ -879,7 +881,7 @@ private:
         void advanceLoose(std::span<const QMatrix4x4> matrices, double heading_deg, const QVector3D &moving_mps, bool airborne,
                           double crouch, double distance_m);
         double up_mps = 0.0;
-        QVector3D carried_mps; // wind for hair and clothes of whoever is carried
+        QVector3D carried_mps; // wind for hair and cloth of whoever is carried
         std::shared_ptr<const MapGlobeFigureSurface> surface;
         std::shared_ptr<const MapGlobeCharacterRagdoll> ragdoll;
         std::optional<MapGlobeTerrainPhysics::Fallen> fallen; // as he is shown, until he lies on his belly
@@ -997,7 +999,7 @@ private:
         MapGlobeCharacterRagdoll::Parts parts;
         std::vector<float> hanging; // MapGlobeCharacterCloth::hangingWidths()
     };
-    // Who is so close to one of them that clothes touch.
+    // Who is so close to one of them that cloth touches.
     static std::vector<MapGlobeCharacterCloth::Neighbour> neighboursOf(const PlayerFigure *figure, std::span<const Body> bodies);
     // Its right, forward and up in ECEF; lying down it follows the slope.
     QMatrix4x4 figureBasis(const PlayerFigure &figure) const;

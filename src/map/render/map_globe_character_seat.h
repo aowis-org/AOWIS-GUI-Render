@@ -38,7 +38,7 @@ struct MapGlobeSeat
 MapGlobeSeat mapGlobeSeat(MapGlobeVehicleKind kind);
 // Next to him or behind him, if the vehicle has a second seat.
 std::optional<MapGlobeSeat> mapGlobePassengerSeat(MapGlobeVehicleKind kind);
-// Boxes that long clothing lies on or keeps away from, in the same axes: cushion, floor
+// Boxes that cloth lies on or keeps away from, in the same axes: cushion, floor
 // and the room to the sides, or what somebody sits astride.
 struct MapGlobeSeatSupport
 {

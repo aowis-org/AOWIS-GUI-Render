@@ -335,10 +335,10 @@ people of different height fit; who would touch the roof leans back, who cannot 
 the grips bends forwards or rounds the back. This needs the joint names of the built-in figure (`pelvis`, `spine`, `spine1`,
 `spine2`, `neck`, `head`, and with `_L`/`_R` `clavicle`, `upper_arm`, `forearm`,
 `hand`, `finger1`, `finger4`, `thigh`, `calf`, `foot`, `toe`); a figure without them
-walks, but does not show in vehicles. Seated, long clothing such as a coat goes limp, lies over the
+walks, but does not show in vehicles. Seated, simulated cloth goes limp, lies over the
 legs and on cushion, floor and frame (`mapGlobeSeatSupports()`, `MapGlobeCharacterCloth::sit()`).
 With a turned handlebar the shoulders turn along; if an arm is still too short, he bends and slides forwards on the saddle.
-On the motorbike it is open between the knees and flutters.
+On the motorbike it is split in the middle and flutters.
 
 `MapGlobeWalking::setCrouch()` is held down like the handbrake: the capsule shrinks
 from 1.80 to 1.25 m, the eyes come down, the pace drops to 1.3 m/s, and the player
@@ -395,7 +395,7 @@ until another stance is set (`map_globe_posture.h`): the capsule shrinks to 0.90
 0.72 m, the pace drops to 0.9 and 0.7 m/s (1.4 and 1.1 when running). Without room
 overhead he gets up only as far as there is (`takenStance()`). The figure plays its clips
 `crawl` and `prone`, driven by the distance covered like the others and with `strideM` of
-their own, and lies along the slope; long clothing goes limp, follows the legs
+their own, and lies along the slope; cloth goes limp, follows the legs
 and lies on them and on the ground, in its full size (`MapGlobeCharacterCloth::lie()`). A figure without these clips crouches instead.
 
 Other people are placed from the walk-mode menu, up to twelve, by a click on their picture
@@ -420,7 +420,7 @@ facing him, a click opens his menu (`openPersonMenu()`, `closePersonMenu()`, `Ac
 - *Remove*.
 - *Place*: his hips go to the middle of the view, at most 15 m away, with his feet on the ground below
   (`placingPerson()`). The nearest he comes is where the bodies of the
-  two figures would touch (`MapGlobeFigureSurface`); hair and loose clothes swing on the way and give way; the host passes the mouse wheel to
+  two figures would touch (`MapGlobeFigureSurface`); hair and cloth swing on the way and give way; the host passes the mouse wheel to
   `turnPlacedPerson()` and a click or Esc to `finishPlacingPerson()`. Put down, he stands there; otherwise he is
   back where he was.
 
@@ -437,7 +437,7 @@ key is pressed anew, or may get up after 6 s if he keeps sliding; the others get
 belly where there is room to stand and gets up over hands and knees. Meanwhile `MapGlobeWalking::falling()` holds
 and the camera follows his hips from outside in the direction it had, also if the player otherwise looks through
 his own eyes. Hosts have nothing to do for this.
-Clothes and hair then move with the hips (`MapGlobeCharacterCloth::tumble()`), since `Fallen::feet` is smoothed for the
+Cloth and hair then move with the body (`MapGlobeCharacterCloth::tumble()`), since `Fallen::feet` is smoothed for the
 camera and metres behind in a fast fall.
 
 `MapGlobeCharacterFace` moves the face on top of any pose: blinks, glances, a look at the
@@ -452,10 +452,10 @@ lids throw on it, drawn as it is (alphaMode `BLEND`).
 The graphics card moves the vertices of people (`MapBgfxFigurePosing`, `figure_pose.sh`): they stay there as they are
 at rest, once for all who look alike, and per picture each figure only sends a small RGBA32F texture with the matrices of
 its joints and fibre points, and its simulated cloth. Where vertex shaders cannot read such a texture
-`MapBgfxGlobeVehicleGpu::pose()` moves and sends every vertex itself. Beyond 8 m hair and clothes are simulated 30 times
+`MapBgfxGlobeVehicleGpu::pose()` moves and sends every vertex itself. Beyond 8 m hair and cloth are simulated 30 times
 a second at most, beyond 30 m the skeleton carries them, and from 5 m on fewer strands of hair are drawn.
 
-Loose clothing (a coat, a cape, rain wear) can be simulated by Jolt (`MapGlobeCharacterCloth`, `physics/cloth.h`): a
+Loose cloth (a coat, rain wear) can be simulated by Jolt (`MapGlobeCharacterCloth`, `physics/cloth.h`): a
 skinned primitive with the float attribute `_CLOTH_FREEDOM` hangs from the
 skeleton where the value is 0 and may otherwise move that many metres away from
 where the joints carry it. `clothColliders` in the `extras` of the skin lists the
@@ -463,16 +463,19 @@ capsules it cannot enter: `joint` (index into the skin), `from` and `to` in the 
 pose, `radius`. It trails, swings and falls back to its shape; the ground is
 taken as flat at the feet, and as the slope below the hips while somebody falls. Without physics the skeleton alone carries it.
 `clothStiffness` in the same `extras` (0 falls softly, 1 is stiff like canvas, default 0.5) sets
-how it folds and swings. Parts that should be limp all the same, such as sleeves on
-a stiff coat, carry the optional float attribute `_CLOTH_SOFTNESS` from 0 (as the
+how it folds and swings. Parts that should be limp all the same carry the optional float attribute `_CLOTH_SOFTNESS` from 0 (as the
 material) to 1 (folds and creases freely).
 Some 2000 vertices are enough: `mapGlobeRefineCloth()` puts one between every two of them for drawing, which
-follows the curve of the simulated ones. Limp clothes lie in layers that stay apart.
+follows the curve of the simulated ones. Limp cloth lies in layers that stay apart.
 
-Clothes and fibres give way to whoever stands or walks close by (`MapGlobeCharacterCloth::setNeighbours()`): his body,
-as the capsules of `MapGlobeCharacterRagdoll::parts()`, pushes them inwards, and where the wide clothes of two
-would overlap they press against each other half-way. The player's body does so in his own view, too. What hangs from the hips also gives way to the figure's own
+Cloth and fibres give way to whoever stands or walks close by (`MapGlobeCharacterCloth::setNeighbours()`): his body,
+as the capsules of `MapGlobeCharacterRagdoll::parts()`, pushes them inwards, and where the cloth of two
+would overlap it is pushed apart half-way. The player's body does so in his own view, too. Cloth also gives way to the figure's own
 forearms and hands, as far as its own body lets it.
+
+`MapGlobeCharacterHands` avoids arm clipping: where a forearm or hand would go through cloth farther than `_CLOTH_FREEDOM`
+allows, the arm is turned about the shoulder and the hand about the wrist. This works on the finished pose of an upright
+figure, whatever the clip.
 
 Fibres (hair, fur, rope) work the same way with strands: `extras.fibres` of the skin has accessors
 `POSITION`, `JOINTS_0`, `WEIGHTS_0` and `FREEDOM` for the points along the middle

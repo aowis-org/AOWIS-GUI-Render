@@ -24,7 +24,7 @@ float smoothStep(float from, float to, float x)
     return t * t * (3.0f - 2.0f * t);
 }
 
-// Clothing for sitting: what hangs below the hips is gathered into a tube
+// Cloth for sitting: its lower part is gathered into a tube
 // around the legs and carried by thighs and calves instead of the pelvis.
 // Empty if the figure lacks the joints.
 enum class Drape { Lying, Sitting, Astride };
@@ -78,8 +78,8 @@ std::vector<Cloth::Vertex> gathered(const MapGlobeVehicleAsset &asset, std::span
     for (Cloth::Vertex &v : result)
     {
         const float y = v.position[1];
-        // From the belt to the knees it changes from the cut of the clothes to a tube around
-        // the legs; where that happens within a hand's breadth the fabric piles up.
+        // Changes gradually from its shape at rest to a tube around the legs; within a short
+        // distance the cloth would pile up.
         const float below = smoothStep(hip + 0.06f, hip - 0.10f, y), narrow = smoothStep(hip + 0.02f, knee + 0.02f, y);
         if (!(v.freedom > 0.0f) || y > hip + 0.13f)
             continue;
@@ -96,7 +96,7 @@ std::vector<Cloth::Vertex> gathered(const MapGlobeVehicleAsset &asset, std::span
         const float gx = std::min(1.0f, width / across), gz = std::min(1.0f, depth / along);
         const float x = v.position[0] * std::lerp(1.0f, gx, narrow);
         const float z = std::lerp(v.position[2], leg.z() + v.position[2] * gz, narrow);
-        // Between the knees of somebody who sits astride is what he sits on: there it
+        // Who sits astride has the seat in the middle: there the cloth
         // is pushed up.
         const float up = kind == Drape::Astride ? std::lerp(0.45f, 1.0f, smoothStep(0.25f * leg.x(), 0.9f * leg.x(), std::abs(x))) : 1.0f;
         v.carried = {x, hip - (hip - y) * std::lerp(1.0f, 0.94f * up, narrow), z};
@@ -225,7 +225,7 @@ struct MapGlobeCharacterCloth::Impl
     bool seated = false, astride = false, lying = false;
     std::vector<Support> supports;
     std::vector<Neighbour> neighbours;
-    // Forearms and hands of the figure, at rest; what hangs from the hips gives way to them.
+    // Forearms and hands of the figure, at rest; the lower part of the cloth gives way to them.
     struct Hand
     {
         std::size_t slot = 0;
@@ -493,7 +493,7 @@ Cloth *MapGlobeCharacterCloth::Impl::worn()
         }
         catch (const std::exception &problem)
         {
-            qWarning() << "Clothes stay as they hang when standing:" << problem.what();
+            qWarning() << "Cloth keeps its standing shape:" << problem.what();
         }
         wanted.make = nullptr;
     }
@@ -502,13 +502,12 @@ Cloth *MapGlobeCharacterCloth::Impl::worn()
 
 bool MapGlobeCharacterCloth::Impl::advanceCloth(double seconds, std::span<const Cloth::Transform> joints, Cloth::Motion motion)
 {
-    // Lying down, the hanging clothes go limp and get their new bounds little by little.
-    // Getting up, freshly hung ones take over: pleats that have been folded the other
-    // way round would keep the crease.
+    // Lying down, the cloth goes limp and gets its new bounds little by little.
+    // Getting up, a fresh one takes over: folds the wrong way round would stay.
     constexpr double GoOverS = 0.7;
     Cloth *const now = worn();
     Cloth *const hanging = this->cloth.get();
-    // Who falls from his feet begins with the clothes as they hung.
+    // Who falls from his feet begins with the cloth as it hung.
     if (motion.restart && this->tumbling && now != hanging && (!this->last_worn || this->last_worn == hanging) && hanging->advance(0.0, joints, motion))
     {
         this->last_worn = hanging;
@@ -800,11 +799,11 @@ void MapGlobeCharacterCloth::advance(double seconds, std::span<const QMatrix4x4>
                               hand.radius, own.hip_height});
     const float press = own.neighbours.empty() ? 0.0f : 1.0f;
     own.pressed = own.begin ? press : own.pressed + (press - own.pressed) * float(1.0 - std::exp(-seconds / 0.25));
-    Cloth::Motion clothes = motion;
-    clothes.others = others;
-    clothes.obstacles = around;
-    clothes.supports = supports;
-    if ((own.cloth && !own.advanceCloth(seconds, joints, clothes)) || (own.fibres && !own.fibres->advance(seconds, joints, motion)))
+    Cloth::Motion hanging_motion = motion;
+    hanging_motion.others = others;
+    hanging_motion.obstacles = around;
+    hanging_motion.supports = supports;
+    if ((own.cloth && !own.advanceCloth(seconds, joints, hanging_motion)) || (own.fibres && !own.fibres->advance(seconds, joints, motion)))
         return;
     own.begin = false;
     own.shown.resize(own.drawn_target.size() + own.strands.size());

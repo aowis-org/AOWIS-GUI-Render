@@ -26,7 +26,7 @@ constexpr JPH::ObjectLayer ClothLayer = 1;
 constexpr double StepS = 1.0 / 120.0;
 // At fewer than 30 pictures a second it falls behind rather than slow them down further.
 constexpr int MostSteps = 4;
-// Counts as walking: the edge of a wide garment is about this far out [m].
+// Counts as walking: lever arm of the cloth when the figure turns [m].
 constexpr float TurningReachM = 0.5f;
 // The most a jerk of the figure throws the cloth per call [m/s].
 constexpr float StillMps = 0.3f, StirringMps = 1.1f;
@@ -79,11 +79,11 @@ struct Cloth::Impl {
     std::vector<std::uint32_t> fixed; // particles without freedom
     std::vector<float> softness; // per particle
     std::vector<float> hold;
-    // Limp clothes lie in layers, which stay apart: the front of a long coat under its back.
-    // What is opposite in the cut of the garment meets with the insides only.
+    // Limp cloth lies in layers, which stay apart. What is opposite at rest meets with
+    // the insides only.
     struct Layer {
         std::array<std::uint32_t, 3> corner;
-        JPH::Vec3 aside; // from the middle of the garment, at rest
+        JPH::Vec3 aside; // from the middle of the cloth, at rest
     };
     std::vector<Layer> layers_of;
     std::vector<std::uint32_t> layered; // the particles of them

@@ -77,12 +77,12 @@ public:
     struct Obstacle {
         Point from{}, to{}; // ends of a capsule
         float radius = 0;
-        // Only what is below this height at rest gives way: the wearer's own hands
-        // push what hangs from his hips, not his sleeves.
+        // Only what is below this height at rest gives way: the figure's own hands
+        // push only the lower part of its cloth.
         float below = 1.0e9f;
     };
-    // Wide clothes that somebody else wears, hanging round him: he stands at foot. Where
-    // both would be, they press against each other half-way.
+    // Cloth of another figure that stands at foot. Where both overlap, they are pushed
+    // apart half-way.
     struct Hanging {
         Point foot{};
         std::span<const float> widths; // as widths()
