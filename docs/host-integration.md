@@ -370,6 +370,25 @@ What a figure does while it stands still is up to a second file, `FigureFile::co
 - `weight`: how often one comes, compared with the others. 1 if it is missing, 0 never.
 - `playerAfterS`: how long the player's own figure stands still before it begins; 0 never. Others begin at once.
 
+A figure's animations can also be chosen by hand, in the menu opened with Tab for the player's own figure and in the
+menu of a person. Only a figure whose file asks for it offers that:
+
+```json
+  "animations": {
+    "menu": true,
+    "groups": [{ "name": "Dances", "clips": ["dance_slow", { "name": "dance_2", "title": "Fast" }, { "name": "bow", "repeat": false }] }]
+  }
+```
+
+- `menu`: offers them; without it, or `false`, the menus do not mention animations.
+- `groups`: shown in this order, optional. The gestures and resting poses of `idle` follow by themselves as "Gestures" and
+  "Poses", without those that are in a group already. The names Dances, Gestures and Poses are translated.
+- `title`: shown in the menu, also for the clips of `idle`; otherwise made from the clip's name, "Look around" from `look_around`.
+- `repeat`: goes on until something else happens, as groups and poses do; gestures are played once.
+
+It begins as soon as the figure stands and ends when it walks or does anything else, or with "Stop animation". The
+player sees himself from outside meanwhile (`MapBgfxMapView::playAnimation()`, for `MapBgfxHud::Action::PlayAnimation`).
+
 The same file may offer the figure in several outfits. They share the GLB, and everybody who looks like it shares
 the vertices and images on the graphics card, whatever he wears (`MapGlobeFigureVariant`):
 

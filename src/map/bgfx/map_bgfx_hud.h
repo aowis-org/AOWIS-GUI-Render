@@ -112,6 +112,9 @@ public:
         TogglePersonOption,
         // What the person the player talks to shall do: Command::value is a PersonChoice.
         ChoosePerson,
+        // An animation in the open menu, of the player's figure or of the person he talks to:
+        // Command::group and value are its place in setAnimations(), both -1 to stop.
+        PlayAnimation,
         // "Remove all" in the menu: every vehicle and person placed.
         RemovePlaced,
         // A map credit clicked: Command::url, to be opened in a browser.
@@ -314,6 +317,14 @@ public:
     void setFigureLoading(std::optional<double> share) { this->figure_loading = share; }
     // Offers to remove everything.
     void setAnythingPlaced(bool placed) { this->anything_placed = placed; }
+    // Animations offered in the open menu; none, and it does not mention them.
+    struct AnimationGroup
+    {
+        QString name; // "Dances", "Gestures" and "Poses" are translated
+        QStringList animations;
+        int playing = -1; // one of them
+    };
+    void setAnimations(const QVector<AnimationGroup> &groups) { this->animations = groups; }
     enum class PersonChoice { Stand, Roam, Follow, Remove, Place };
     // The menu of a click on somebody; `now` is what he does already.
     void setPersonMenu(bool open, const QString &name = {}, PersonChoice now = PersonChoice::Stand);
@@ -481,7 +492,7 @@ public:
     void clearHover();
     // Escape: closes an open popup. True when one was open.
     bool closePopup();
-    bool popupOpen() const { return this->open_combo >= 0 || this->open_palette_menu >= 0 || this->open_person >= 0; }
+    bool popupOpen() const { return this->open_combo >= 0 || this->open_palette_menu >= 0 || this->open_person >= 0 || this->open_animations >= 0; }
     // Any blocking HUD panel at (x, y).
     bool blocksInput(double x, double y) const;
     Cursor cursor() const;
@@ -563,6 +574,9 @@ private:
         PlayerFigure, // in the small menu of somebody there
         RemovePlaced,
         PersonChoice,
+        AnimationGroup, // opens a list
+        Animation, // and in it, index as group * AnimationsPerGroup + place
+        AnimationStop,
         GlobeWireframe,
         GlobeMapTiles,
         GlobeHillshade,
@@ -581,6 +595,8 @@ private:
     static constexpr int PopupComboList = 0;
     static constexpr int PopupPaletteMenu = 1;
     static constexpr int PopupPersonMenu = 2;
+    static constexpr int PopupAnimations = 3;
+    static constexpr int AnimationsPerGroup = 1000;
     struct Target
     {
         Element element = Element::None;
@@ -606,6 +622,13 @@ private:
     static QString personName(const QString &name);
     void personMenu(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache, const FrameInputs &inputs,
                     const Palette &palette);
+    // Buttons for the groups of animations; without a canvas only their height.
+    double animationButtons(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache, double x, double y, double width, bool stacked,
+                            const Palette &palette);
+    double animationButtonWidth(MapBgfxHudTextCache *cache) const; // of the widest
+    bool animationPlaying() const;
+    static QString animationGroupName(const QString &name);
+    void animationPopup(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache, const FrameInputs &inputs, const Palette &palette);
     // One picture with a name in the menu.
     void menuCard(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache, const MapBgfxHudRect &card, double label_height,
                   const QString &key, const QImage &picture, const QString &label, const Target &target,
@@ -764,6 +787,9 @@ private:
     QVector<Person> people;
     int open_person = -1; // whose small menu is open, where the right button was pressed
     QPointF open_person_at;
+    QVector<AnimationGroup> animations;
+    int open_animations = -1; // whose list is open
+    QPointF open_animations_at;
     void personPopup(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache, const FrameInputs &inputs, const Palette &palette);
     bool anything_placed = false;
     std::optional<double> figure_loading;

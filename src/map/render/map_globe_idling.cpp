@@ -10,6 +10,7 @@ namespace
 constexpr double BeginS = 1.2, StopS = 0.35;
 constexpr double GoOverS = 2.0;             // from one resting pose to another
 constexpr double GestureInS = 0.7, GestureOutS = 0.8;
+constexpr double LongestWaitS = 3.0;        // until he is free for what somebody chose
 
 double eased(double share)
 {
@@ -37,6 +38,8 @@ void MapGlobeIdling::begin(unsigned seed)
     this->random.discard(3);
     this->at_it = 0.0;
     this->resting = this->before = this->made = {};
+    this->asked = this->asked_before = {};
+    this->asked_ending = false;
     this->made_last = -1;
     this->ending = false;
     this->rest_left_s = 0.0;
@@ -68,10 +71,63 @@ int MapGlobeIdling::chosen(const std::vector<MapGlobeFigureConfig::Choice> &choi
     return last;
 }
 
+void MapGlobeIdling::play(int clip, bool repeats)
+{
+    if (clip < 0 || std::size_t(clip) >= this->durations.size() || !(duration(clip) > 0.0))
+        return;
+    if (this->asked.share > 0.0)
+        this->asked_before = this->asked;
+    this->asked = {clip, 0.0, 0.0};
+    this->asked_repeats = repeats;
+    this->asked_begun = this->asked_ending = false;
+    this->asked_waiting_s = 0.0;
+}
+
+void MapGlobeIdling::stop()
+{
+    this->asked_ending = this->asked.clip >= 0;
+}
+
+void MapGlobeIdling::advanceAsked(double seconds, bool free)
+{
+    if (this->asked.clip < 0)
+        return;
+    if (!free && !this->asked_begun && !this->asked_ending)
+    {
+        this->asked_waiting_s += seconds;
+        if (this->asked_waiting_s > LongestWaitS)
+            stop();
+        return;
+    }
+    this->asked_begun = true;
+    const double length = duration(this->asked.clip), out = std::min(GestureOutS, 0.4 * length);
+    this->asked.seconds += seconds;
+    if (this->asked_repeats)
+        this->asked.seconds = std::fmod(this->asked.seconds, length);
+    this->asked_ending = this->asked_ending || !free || (!this->asked_repeats && this->asked.seconds >= length - out);
+    if (this->asked_before.clip >= 0)
+        this->asked_before.seconds = std::fmod(this->asked_before.seconds + seconds, duration(this->asked_before.clip));
+    if (this->asked_ending)
+    {
+        this->asked.share = std::max(0.0, this->asked.share - seconds / out);
+        this->asked_before.share = std::max(0.0, this->asked_before.share - seconds / out);
+        if (this->asked.share <= 0.0 && this->asked_before.share <= 0.0)
+        {
+            this->asked = this->asked_before = {};
+            this->asked_ending = false;
+        }
+        return;
+    }
+    this->asked.share = std::min(1.0, this->asked.share + seconds / GestureInS);
+    if (this->asked.share >= 1.0)
+        this->asked_before = {};
+}
+
 void MapGlobeIdling::advance(double seconds, bool free)
 {
-    if (!this->config.idles() || !std::isfinite(seconds) || seconds <= 0.0)
+    if ((!this->config.idles() && !playing() && this->at_it <= 0.0) || !std::isfinite(seconds) || seconds <= 0.0)
         return;
+    advanceAsked(seconds, free);
     this->at_it = free ? std::min(1.0, this->at_it + seconds / BeginS) : std::max(0.0, this->at_it - seconds / StopS);
     for (Playing *const one : {&this->resting, &this->before})
         if (one->clip >= 0)
@@ -84,6 +140,11 @@ void MapGlobeIdling::advance(double seconds, bool free)
             this->resting = this->before = this->made = {};
             this->ending = false;
             this->rest_left_s = 0.0;
+            if (this->asked_begun)
+            {
+                this->asked = this->asked_before = {};
+                this->asked_ending = false;
+            }
         }
         this->gesture_left_s = std::max(this->gesture_left_s, 0.25 * this->config.gesture_every_s.least);
         return;
@@ -114,7 +175,7 @@ void MapGlobeIdling::advance(double seconds, bool free)
     }
     this->rest_left_s -= seconds;
     this->gesture_left_s -= seconds;
-    if (this->before.clip >= 0)
+    if (this->before.clip >= 0 || playing())
         return;
     if (this->gesture_left_s <= 0.0 && !this->config.gestures.empty())
     {
@@ -133,15 +194,19 @@ void MapGlobeIdling::advance(double seconds, bool free)
     }
 }
 
-std::array<MapGlobeIdling::Layer, 3> MapGlobeIdling::layers() const
+std::array<MapGlobeIdling::Layer, 5> MapGlobeIdling::layers() const
 {
     const double all = eased(this->at_it);
-    std::array<Layer, 3> result;
+    std::array<Layer, 5> result;
     if (this->before.clip >= 0)
         result[0] = {this->before.clip, this->before.seconds, all};
     if (this->resting.clip >= 0)
         result[1] = {this->resting.clip, this->resting.seconds, all * eased(this->resting.share)};
     if (this->made.clip >= 0)
         result[2] = {this->made.clip, std::min(this->made.seconds, duration(this->made.clip)), all * eased(this->made.share)};
+    if (this->asked_before.clip >= 0)
+        result[3] = {this->asked_before.clip, this->asked_before.seconds, all * eased(this->asked_before.share)};
+    if (this->asked.clip >= 0)
+        result[4] = {this->asked.clip, std::min(this->asked.seconds, duration(this->asked.clip)), all * eased(this->asked.share)};
     return result;
 }

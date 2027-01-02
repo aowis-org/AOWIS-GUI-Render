@@ -306,6 +306,9 @@ public:
     void closePersonMenu();
     // MapBgfxHud::Action::ChoosePerson, of the open menu.
     void choosePerson(MapBgfxHud::PersonChoice choice);
+    // MapBgfxHud::Action::PlayAnimation, of the open menu: the person it belongs to does
+    // it, otherwise the player's figure, which is then seen from outside until it ends.
+    void playAnimation(int group, int animation);
     // PersonChoice::Place: he stands where the crosshair points at the ground,
     // until the host finishes it. Not confirmed, he is back where he was.
     bool placingPerson() const { return this->placing.has_value(); }
@@ -755,6 +758,8 @@ private:
     bool lying_vehicle_in_reach = false;
     int person_in_reach = 0; // MapGlobeTerrainPhysics::Companion::id
     int person_menu_id = 0;
+    std::optional<MapGlobeFigureConfig::Animation> player_animation; // to begin; clip -1 to stop
+    bool outside_for_animation = false; // the camera goes back to the eyes afterwards
     struct PlayerFigure;
     struct Placing
     {
@@ -949,6 +954,7 @@ private:
     // True once it can be drawn; the first call starts loading it.
     bool loadPlayerFigure();
     void loadPlayerTemplate();
+    void showAnimations(); // in the open menu
     bool loadCompanionFigure(CompanionFigure &own);
     // What all who look like this copy, in whatever variant; player_template if it is
     // the player's of the start. Null while it is being loaded.

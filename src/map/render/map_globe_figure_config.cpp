@@ -9,6 +9,47 @@
 
 namespace
 {
+// "look_around" as "Look around", without the "rest_" that says what it is for.
+QString titleOf(const QString &clip)
+{
+    QString title = clip.startsWith(QStringLiteral("rest_")) ? clip.mid(5) : clip;
+    title = title.replace(QLatin1Char('_'), QLatin1Char(' ')).simplified();
+    return title.isEmpty() ? clip : title.left(1).toUpper() + title.mid(1);
+}
+
+// What the menus show of a list of clips; each clip once in all groups.
+void addAnimations(std::vector<MapGlobeFigureConfig::AnimationGroup> &groups, const QString &name, const QJsonValue &list,
+                   const std::vector<MapGlobeFigureClip> &clips, bool repeats, QStringList *problems)
+{
+    using Group = MapGlobeFigureConfig::AnimationGroup;
+    for (const QJsonValue &item : list.toArray())
+    {
+        const QJsonObject one = item.toObject();
+        const QString clip_name = item.isObject() ? one.value(QStringLiteral("name")).toString() : item.toString();
+        const std::vector<MapGlobeFigureClip>::const_iterator found = std::find_if(clips.begin(), clips.end(),
+            [&clip_name](const MapGlobeFigureClip &clip) { return clip.name == clip_name; });
+        if (found == clips.end() || !(found->duration > 0.1))
+        {
+            if (problems)
+                problems->append(QStringLiteral("there is no clip \"%1\"").arg(clip_name));
+            continue;
+        }
+        const int clip = int(found - clips.begin());
+        const bool there = std::any_of(groups.begin(), groups.end(), [clip](const Group &group)
+        {
+            return std::any_of(group.animations.begin(), group.animations.end(),
+                [clip](const MapGlobeFigureConfig::Animation &animation) { return animation.clip == clip; });
+        });
+        if (there)
+            continue;
+        std::vector<Group>::iterator group = std::find_if(groups.begin(), groups.end(), [&name](const Group &other) { return other.name == name; });
+        if (group == groups.end())
+            group = groups.insert(groups.end(), Group{name, {}});
+        group->animations.push_back({clip, one.value(QStringLiteral("title")).toString(titleOf(clip_name)),
+                                     one.value(QStringLiteral("repeat")).toBool(repeats)});
+    }
+}
+
 // A name, or {"name": ..., "weight": ...}.
 std::vector<MapGlobeFigureConfig::Choice> choices(const QJsonValue &list, const std::vector<MapGlobeFigureClip> &clips, QStringList &problems)
 {
@@ -85,6 +126,20 @@ MapGlobeFigureConfig mapGlobeReadFigureConfig(const QByteArray &json, const std:
             result.player_after_s = seconds;
         else
             problems.append(QStringLiteral("\"playerAfterS\" needs seconds, 0 for never"));
+    }
+    const QJsonObject menu = root.value(QStringLiteral("animations")).toObject();
+    if (menu.value(QStringLiteral("menu")).toBool(false))
+    {
+        for (const QJsonValue &group : menu.value(QStringLiteral("groups")).toArray())
+        {
+            const QString name = group.toObject().value(QStringLiteral("name")).toString();
+            if (name.isEmpty())
+                problems.append(QStringLiteral("a group of animations needs a \"name\""));
+            else
+                addAnimations(result.animation_groups, name, group.toObject().value(QStringLiteral("clips")), clips, true, &problems);
+        }
+        addAnimations(result.animation_groups, QStringLiteral("Gestures"), gestures.value(QStringLiteral("clips")), clips, false, nullptr);
+        addAnimations(result.animation_groups, QStringLiteral("Poses"), rest.value(QStringLiteral("clips")), clips, true, nullptr);
     }
     return result;
 }

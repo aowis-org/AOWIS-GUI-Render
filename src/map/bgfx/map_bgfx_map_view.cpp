@@ -936,8 +936,16 @@ MapGlobeWalkingStep MapBgfxMapView::advanceWalkingPhysics(
     MapGlobeWalking &walking, double right, double forward, double seconds, bool running)
 {
     // On foot the camera also changes without physics or terrain.
-    if (this->vehicle_camera_toggle_pending && !walking.drivingVehicle() && !walking.boardingVehicle())
+    const bool on_foot = !walking.drivingVehicle() && !walking.boardingVehicle();
+    if (this->vehicle_camera_toggle_pending || walking.drivingVehicle())
+        this->outside_for_animation = false; // the player's own choice counts
+    const bool begins = this->player_animation && this->player_animation->clip >= 0 && !walking.outsideView();
+    const bool ended = this->outside_for_animation && !this->player_animation && !this->player_figure.animator.idlesBy().playing();
+    if (ended)
+        this->outside_for_animation = false;
+    if (on_foot && (this->vehicle_camera_toggle_pending || begins || (ended && walking.outsideView())))
     {
+        this->outside_for_animation = begins;
         this->vehicle_camera_toggle_pending = false;
         walking.toggleWalkingCamera();
         this->player_figure.animator.reset(walking.headingDeg());
@@ -1191,11 +1199,13 @@ void MapBgfxMapView::advancePlayerFigure(const MapGlobeWalking &walking, double 
     const bool on_foot = !walking.drivingVehicle() && !walking.boardingVehicle() && !walking.falling();
     exert(figure, on_foot ? std::optional<GeoWgs84Ellipsoid::EcefPositionD>(walking.feetPosition()) : std::nullopt,
           this->terrain_physics.playerAirborne(), walking.posture().low(),
-          !own && walking.crouchShare() <= 0.0 && this->terrain_physics.playerJumpPreparation() <= 0.0, seconds);
+          !own && !figure.animator.idlesBy().playing() && walking.crouchShare() <= 0.0 && this->terrain_physics.playerJumpPreparation() <= 0.0, seconds);
     if (!figure.visible)
     {
         figure.feet.reset();
         figure.fallen.reset();
+        figure.animator.beginIdling(1);
+        this->player_animation.reset();
         if (!this->terrain_physics.seatedFigureVisible() && this->own_view != OwnView::Seated)
             figure.seated = false;
         else if (seconds > 0.0)
@@ -1204,7 +1214,10 @@ void MapBgfxMapView::advancePlayerFigure(const MapGlobeWalking &walking, double 
     }
     figure.seated = false;
     if (showFallenFigure(figure, MapGlobeTerrainPhysics::Player, seconds))
+    {
+        this->player_animation.reset();
         return;
+    }
     if (!figure.feet)
     {
         figure.animator.reset(walking.headingDeg());
@@ -1221,6 +1234,14 @@ void MapBgfxMapView::advancePlayerFigure(const MapGlobeWalking &walking, double 
     else if (seconds > 0.0)
         movePlayerFigure(figure, walking.feetPosition(), this->terrain_physics.playerAirborne(),
                          this->terrain_physics.playerGroundNormal(), seconds);
+    if (this->player_animation && figure.ready)
+    {
+        if (this->player_animation->clip >= 0)
+            figure.animator.playAnimation(this->player_animation->clip, this->player_animation->repeats);
+        else
+            figure.animator.stopAnimation();
+        this->player_animation.reset();
+    }
     // He also breathes and looks around while standing.
     if (figure.visible)
         requestRedraw();
@@ -1441,7 +1462,7 @@ void MapBgfxMapView::advanceCompanionFigure(CompanionFigure &own, const MapGlobe
     const GeoWgs84Ellipsoid::LocalFrame frame = GeoWgs84Ellipsoid::localFrameAtGeodetic(longitude, latitude, 0.0);
     const bool arrived = own.arrivals != companion.arrivals;
     // Who follows looks at the player; the others only when they have a reason.
-    const bool turns = arrived || companion.behaviour == Companion::Behaviour::Follow || companion.looks_at;
+    const bool turns = arrived || (figure.animator.idlesBy().animation() < 0 && (companion.behaviour == Companion::Behaviour::Follow || companion.looks_at));
     const GeoWgs84Ellipsoid::EcefPositionD target = arrived ? player : companion.looks_at.value_or(player);
     const QVector3D towards(float(target.x - companion.feet.x), float(target.y - companion.feet.y),
                             float(target.z - companion.feet.z));
@@ -2049,6 +2070,68 @@ void MapBgfxMapView::choosePerson(MapBgfxHud::PersonChoice choice)
                         this->hud.setPlacing(true);
                     }
             break;
+    }
+    requestRedraw();
+}
+
+void MapBgfxMapView::showAnimations()
+{
+    const PlayerFigure *figure = nullptr;
+    if (this->person_menu_id != 0)
+    {
+        for (const std::unique_ptr<CompanionFigure> &own : this->companion_figures)
+            if (own->id == this->person_menu_id && own->figure.ready)
+                figure = &own->figure;
+    }
+    else if (this->hud.walkingMenuOpen() && loadPlayerFigure())
+        figure = &this->player_figure;
+    QVector<MapBgfxHud::AnimationGroup> groups;
+    if (figure)
+        for (const MapGlobeFigureConfig::AnimationGroup &group : figure->asset.config.animation_groups)
+        {
+            MapBgfxHud::AnimationGroup shown{group.name, {}, -1};
+            for (const MapGlobeFigureConfig::Animation &animation : group.animations)
+            {
+                if (animation.clip == figure->animator.idlesBy().animation())
+                    shown.playing = int(shown.animations.size());
+                shown.animations.append(animation.title);
+            }
+            groups.append(shown);
+        }
+    this->hud.setAnimations(groups);
+}
+
+void MapBgfxMapView::playAnimation(int group, int animation)
+{
+    PlayerFigure *figure = &this->player_figure;
+    for (const std::unique_ptr<CompanionFigure> &own : this->companion_figures)
+        if (this->person_menu_id != 0 && own->id == this->person_menu_id)
+            figure = &own->figure;
+    const bool player = figure == &this->player_figure;
+    if (player != (this->person_menu_id == 0))
+        return; // gone meanwhile
+    MapGlobeFigureConfig::Animation chosen;
+    if (animation >= 0)
+    {
+        const std::vector<MapGlobeFigureConfig::AnimationGroup> &groups = figure->asset.config.animation_groups;
+        if (group < 0 || std::size_t(group) >= groups.size() || std::size_t(animation) >= groups[std::size_t(group)].animations.size())
+            return;
+        chosen = groups[std::size_t(group)].animations[std::size_t(animation)];
+    }
+    if (player)
+        this->player_animation = chosen;
+    else if (chosen.clip < 0)
+        figure->animator.stopAnimation();
+    else
+    {
+        // Who walks about has to stand for it; who follows does so until the player goes on.
+        for (const MapGlobeTerrainPhysics::Companion &one : this->terrain_physics.companions())
+            if (one.id == this->person_menu_id && one.behaviour == MapGlobeTerrainPhysics::Companion::Behaviour::Roam)
+            {
+                this->terrain_physics.setCompanionBehaviour(one.id, MapGlobeTerrainPhysics::Companion::Behaviour::Stand);
+                break;
+            }
+        figure->animator.playAnimation(chosen.clip, chosen.repeats);
     }
     requestRedraw();
 }
@@ -4799,6 +4882,7 @@ void MapBgfxMapView::renderHud(const QSizeF &logical, const MapBgfx2d::Camera &c
     this->hud.setDrivingActive(this->terrain_physics.drivingVehicle(),this->terrain_physics.occupiedMotorbike(),this->terrain_physics.occupiedBuggy());
     const std::optional<MapGlobeBoarding::Sample> boarding = this->terrain_physics.boardingSample();
     this->hud.setBoardingStage(boarding ? std::optional(boarding->stage) : std::nullopt);
+    showAnimations();
     MapBgfxHud::FrameInputs inputs;
     inputs.viewport = logical;
     inputs.layout_direction = this->host->mapViewLayoutDirection();

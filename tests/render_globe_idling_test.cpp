@@ -43,6 +43,74 @@ void config()
     check(!mapGlobeReadFigureConfig(R"({"version": 2, "idle": {"rest": {"clips": ["a"]}}})", Clips, problems).idles() && problems.size() == 1, "another version");
 }
 
+void menu()
+{
+    QStringList problems;
+    check(mapGlobeReadFigureConfig(Good, Clips, problems).animation_groups.empty(), "no menu unless asked for");
+    const QByteArray json = R"({"animations": {"menu": true, "groups": [{"name": "Dances", "clips": ["a", {"name": "nod", "title": "Yes", "repeat": false}, "nobody"]}]},
+        "idle": {"rest": {"clips": ["a", "b"]}, "gestures": {"clips": ["nod", {"name": "wave", "weight": 0}, "yawn"]}}})";
+    const MapGlobeFigureConfig read = mapGlobeReadFigureConfig(json, Clips, problems);
+    check(problems.size() == 1 && read.animation_groups.size() == 3, "groups", double(read.animation_groups.size()));
+    if (read.animation_groups.size() != 3)
+        return;
+    const std::vector<MapGlobeFigureConfig::AnimationGroup> &groups = read.animation_groups;
+    check(groups[0].name == "Dances" && groups[0].animations.size() == 2 && groups[0].animations[0].title == "A" && groups[0].animations[0].repeats
+              && groups[0].animations[1].title == "Yes" && !groups[0].animations[1].repeats, "those of the file");
+    check(groups[1].name == "Gestures" && groups[1].animations.size() == 2 && !groups[1].animations[0].repeats, "gestures, each clip once");
+    check(groups[2].name == "Poses" && groups[2].animations.size() == 1 && groups[2].animations[0].clip == 5 && groups[2].animations[0].repeats, "poses");
+}
+
+void chosen()
+{
+    QStringList problems;
+    std::vector<double> durations;
+    for (const MapGlobeFigureClip &clip : Clips)
+        durations.push_back(clip.duration);
+    for (const char *const json : {Good, ""})
+    {
+        MapGlobeIdling who;
+        who.use(mapGlobeReadFigureConfig(json, Clips, problems), durations);
+        const std::function<void(double, bool)> run = [&who](double seconds, bool free)
+        {
+            std::array<MapGlobeIdling::Layer, 5> before = who.layers();
+            for (double t = 0.0; t < seconds; t += 1.0 / 60.0)
+            {
+                who.advance(1.0 / 60.0, free);
+                const std::array<MapGlobeIdling::Layer, 5> now = who.layers();
+                check(now[4].clip != before[4].clip || std::abs(now[4].share - before[4].share) < 0.1, "no jerk", now[4].share - before[4].share);
+                before = now;
+            }
+        };
+        who.play(4, true);
+        run(1.0, false);
+        check(who.playing() && who.layers()[4].share == 0.0, "waits until he stands");
+        run(20.0, true);
+        check(who.animation() == 4 && who.layers()[4].share == 1.0, "goes on and on");
+        who.play(7, false);
+        run(1.5, true);
+        check(who.animation() == 7 && who.layers()[4].share == 1.0, "another one");
+        run(3.0, true);
+        check(!who.playing(), "once");
+        who.play(4, true);
+        run(3.0, true);
+        who.stop();
+        check(who.animation() < 0, "stopped");
+        run(1.0, true);
+        check(!who.playing(), "and gone");
+        who.play(4, true);
+        run(3.0, true);
+        run(0.5, false);
+        check(!who.playing(), "ends when he walks");
+        run(5.0, true);
+        check(!who.playing(), "and does not come back");
+        who.play(4, true);
+        run(4.0, false);
+        check(!who.playing(), "does not wait for ever");
+        who.play(99, true);
+        check(!who.playing(), "no such clip");
+    }
+}
+
 void idling()
 {
     QStringList problems;
@@ -57,7 +125,7 @@ void idling()
     std::set<int> rests, gestures;
     int last_rest = -1, last_gesture = -1, same_twice = 0, both = 0, made = 0;
     double jump = 0.0;
-    std::array<MapGlobeIdling::Layer, 3> before = one.layers();
+    std::array<MapGlobeIdling::Layer, 5> before = one.layers();
     for (int i = 0; i < 60 * 600; ++i)
     {
         one.advance(1.0 / 60.0, true);
@@ -72,7 +140,7 @@ void idling()
             gestures.insert(previous);
         }
         both += one.gesture() >= 0 && one.gesture() == other.gesture() && one.rest() == other.rest();
-        const std::array<MapGlobeIdling::Layer, 3> now = one.layers();
+        const std::array<MapGlobeIdling::Layer, 5> now = one.layers();
         for (std::size_t k = 1; k < now.size(); ++k)
             if (now[k].clip == before[k].clip)
                 jump = std::max(jump, std::abs(now[k].share - before[k].share));
@@ -230,6 +298,8 @@ void variants()
 int main()
 {
     config();
+    menu();
+    chosen();
     variants();
     idling();
     animator();

@@ -5,6 +5,7 @@
 #include <QGuiApplication>
 
 #include <cstdio>
+#include <functional>
 
 // The people in the walking menu: the left button places somebody, the right
 // one offers to make him the player character.
@@ -123,6 +124,47 @@ int main(int argc, char **argv)
     menu.hud.mousePressRight(guide.x(), guide.y());
     menu.hud.setVehicleMenu(false, false);
     check(!menu.hud.popupOpen(), "closes with the menu");
+    // Animations, in the menu with the vehicles and in that of a person.
+    for (const bool person : {false, true})
+    {
+        Menu with;
+        with.hud.setPeople({{QStringLiteral("explorer"), {}, {}, true}});
+        with.hud.setWalkingActive(true);
+        if (person)
+            with.hud.setPersonMenu(true, QStringLiteral("Guide"));
+        else
+            with.hud.setVehicleMenu(true, false);
+        const std::function<QPointF()> opener = [&with]()
+        {
+            for (double y = 4; y < 800; y += 8)
+                for (double x = 4; x < 1200; x += 8)
+                {
+                    Menu probe;
+                    probe.hud = with.hud;
+                    probe.hud.mousePress(x, y);
+                    if (probe.hud.popupOpen())
+                        return QPointF(x, y);
+                }
+            return QPointF(-1, -1);
+        };
+        with.build();
+        check(opener().x() < 0 && with.find(Action::PlayAnimation, -1).x() < 0, "no animations unless there are some");
+        with.hud.setAnimations({{QStringLiteral("Dances"), {QStringLiteral("Slow"), QStringLiteral("Fast")}, -1}});
+        with.build();
+        const QPointF list = opener();
+        check(list.x() > 0 && with.find(Action::PlayAnimation, -1).x() < 0, "a list, and nothing to stop");
+        with.hud.mousePress(list.x(), list.y());
+        with.hud.mouseRelease(list.x(), list.y(), nullptr, nullptr);
+        with.build();
+        const QPointF fast = with.find(Action::PlayAnimation, 1);
+        const MapBgfxHud::Command command = with.click(fast);
+        check(command.action == Action::PlayAnimation && command.group == 0 && command.value == 1 && !with.hud.popupOpen(), "chosen");
+        with.hud.setAnimations({{QStringLiteral("Dances"), {QStringLiteral("Slow"), QStringLiteral("Fast")}, 1}});
+        with.build();
+        const QPointF stop = with.find(Action::PlayAnimation, -1);
+        check(stop.x() > 0 && with.click(stop).group == -1, "and stopped");
+    }
+
     if (failures == 0)
         std::puts("people in the menu: ok");
     return failures == 0 ? 0 : 1;

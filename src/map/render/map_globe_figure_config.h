@@ -30,6 +30,21 @@ struct MapGlobeFigureConfig
     // The player's own figure begins after standing still for so long, 0 never.
     double player_after_s = 10.0;
 
+    // What can be chosen in the menus: the groups of the file, then the gestures and
+    // the resting poses. Empty unless the file asks for the menu.
+    struct Animation
+    {
+        int clip = -1;
+        QString title;
+        bool repeats = false; // until he does something else; otherwise once
+    };
+    struct AnimationGroup
+    {
+        QString name;
+        std::vector<Animation> animations;
+    };
+    std::vector<AnimationGroup> animation_groups;
+
     bool idles() const { return !this->rests.empty() || !this->gestures.empty(); }
 };
 

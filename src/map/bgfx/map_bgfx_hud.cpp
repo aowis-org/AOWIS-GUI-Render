@@ -249,7 +249,7 @@ void MapBgfxHud::setVehicleMenu(bool open, bool failed)
         this->press_consumed = false;
     }
     if (!open)
-        this->open_person = -1;
+        this->open_person = this->open_animations = -1;
     this->vehicle_menu_open = open;
     this->vehicle_spawn_failed = failed;
     this->vehicle_interaction_failed = false;
@@ -266,6 +266,8 @@ void MapBgfxHud::setPersonMenu(bool open, const QString &name, PersonChoice now)
         this->hovered = Target();
         this->press_consumed = false;
     }
+    if (!open)
+        this->open_animations = -1;
     this->person_menu_open = open;
     this->person_menu_name = name;
     this->person_menu_now = now;
@@ -672,9 +674,12 @@ void MapBgfxHud::personMenu(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache
     double button_width = std::ceil(title_size.width());
     for (const std::pair<PersonChoice, QString> &choice : choices)
         button_width = std::max(button_width, buttonWidth(cache, choice.second) + 24.0);
+    button_width = std::max(button_width, animationButtonWidth(cache));
+    const double animations_height = animationButtons(nullptr, cache, 0.0, 0.0, button_width, true, palette);
     const double title_height = std::ceil(title_size.height()) + ControlsSpacingPx;
     const double width = button_width + 2.0 * FramePaddingPx;
-    const double height = title_height + 2.0 * FramePaddingPx + double(choices.size()) * button_height + double(choices.size() - 1) * ControlsSpacingPx;
+    const double height = title_height + 2.0 * FramePaddingPx + double(choices.size()) * button_height + double(choices.size() - 1) * ControlsSpacingPx
+        + (animations_height > 0.0 ? 2.0 * ControlsSpacingPx + animations_height : 0.0);
     const MapBgfxHudRect panel{std::floor(0.5 * (inputs.viewport.width() - width)),
                                std::max(MarginPx, std::floor(0.5 * (inputs.viewport.height() - height))), width, height};
     drawPanel(canvas, panel, palette);
@@ -687,6 +692,98 @@ void MapBgfxHud::personMenu(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache
                    Target{Element::PersonChoice, -1, int(choice.first)}, true,
                    choice.first == this->person_menu_now && choice.first != PersonChoice::Remove, palette);
         y += button_height + ControlsSpacingPx;
+    }
+    if (animations_height > 0.0)
+        animationButtons(canvas, cache, panel.x + FramePaddingPx, y + ControlsSpacingPx, button_width, true, palette);
+    animationPopup(canvas, cache, inputs, palette);
+}
+
+QString MapBgfxHud::animationGroupName(const QString &name)
+{
+    return name == QStringLiteral("Dances") ? tr("Dances") : name == QStringLiteral("Gestures") ? tr("Gestures")
+        : name == QStringLiteral("Poses") ? tr("Poses") : name;
+}
+
+bool MapBgfxHud::animationPlaying() const
+{
+    return std::any_of(this->animations.begin(), this->animations.end(), [](const AnimationGroup &group) { return group.playing >= 0; });
+}
+
+double MapBgfxHud::animationButtonWidth(MapBgfxHudTextCache *cache) const
+{
+    double width = 0.0;
+    for (const AnimationGroup &group : this->animations)
+        width = std::max(width, buttonWidth(cache, animationGroupName(group.name) + QStringLiteral(" \u25be")) + 24.0);
+    return this->animations.isEmpty() ? 0.0 : std::max(width, buttonWidth(cache, tr("Stop animation")) + 24.0);
+}
+
+double MapBgfxHud::animationButtons(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache, double x, double y, double width, bool stacked,
+                                    const Palette &palette)
+{
+    if (this->animations.isEmpty())
+        return 0.0;
+    const QString heading = stacked ? tr("Animations") : tr("Animations of the player character");
+    const QSizeF heading_size = cache->measure(heading, this->bold_font);
+    if (canvas != nullptr)
+        drawText(canvas, cache, x + 0.5 * (width - heading_size.width()), y, heading, this->bold_font, palette.text);
+    const double button_height = buttonHeight(cache) + (stacked ? 6.0 : 0.0);
+    const int count = int(this->animations.size()) + (animationPlaying() ? 1 : 0);
+    const double button_width = stacked ? width : std::min(width, animationButtonWidth(cache));
+    const int per_row = stacked ? 1 : std::clamp(int((width + ControlsSpacingPx) / (button_width + ControlsSpacingPx)), 1, count);
+    const int rows = (count + per_row - 1) / per_row;
+    const double top = y + std::ceil(heading_size.height()) + 4.0;
+    for (int i = 0; canvas != nullptr && i < count; ++i)
+    {
+        const int row = i / per_row, in_row = std::min(per_row, count - row * per_row);
+        const int column = this->right_to_left ? in_row - 1 - i % per_row : i % per_row;
+        const double row_width = in_row * button_width + (in_row - 1) * ControlsSpacingPx;
+        const MapBgfxHudRect rect{std::floor(x + 0.5 * (width - row_width) + column * (button_width + ControlsSpacingPx)),
+                                  top + row * (button_height + ControlsSpacingPx), button_width, button_height};
+        if (i == int(this->animations.size()))
+            drawButton(canvas, cache, rect, tr("Stop animation"), Target{Element::AnimationStop, -1, 0}, true, false, palette);
+        else
+            drawButton(canvas, cache, rect, animationGroupName(this->animations.at(i).name) + QStringLiteral(" \u25be"),
+                       Target{Element::AnimationGroup, -1, i}, true, this->animations.at(i).playing >= 0 || this->open_animations == i, palette);
+    }
+    return top - y + rows * button_height + (rows - 1) * ControlsSpacingPx;
+}
+
+void MapBgfxHud::animationPopup(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache, const FrameInputs &inputs,
+                                const Palette &palette)
+{
+    if (this->open_animations >= int(this->animations.size()))
+        this->open_animations = -1;
+    if (this->open_animations < 0)
+        return;
+    const AnimationGroup &group = this->animations.at(this->open_animations);
+    const int count = std::min(int(group.animations.size()), AnimationsPerGroup);
+    if (count == 0)
+        return;
+    const double button_height = buttonHeight(cache) + 6.0;
+    double button_width = 0.0;
+    for (const QString &title : group.animations)
+        button_width = std::max(button_width, buttonWidth(cache, title) + 16.0);
+    // As many columns as it takes, a few more entries than are comfortable in one.
+    constexpr int Comfortable = 10;
+    const int fitting = std::max(1, int((inputs.viewport.height() - 2.0 * (MarginPx + FramePaddingPx) + ControlsSpacingPx) / (button_height + ControlsSpacingPx)));
+    const int rows_most = std::min(fitting, Comfortable), columns = (count + rows_most - 1) / rows_most, rows = (count + columns - 1) / columns;
+    const double outer_width = columns * button_width + (columns - 1) * ControlsSpacingPx + 2.0 * FramePaddingPx;
+    const double outer_height = rows * button_height + (rows - 1) * ControlsSpacingPx + 2.0 * FramePaddingPx;
+    const MapBgfxHudRect menu{
+        std::floor(std::clamp(this->open_animations_at.x() - (this->right_to_left ? outer_width : 0.0), 0.0,
+                              std::max(0.0, double(inputs.viewport.width()) - outer_width))),
+        std::floor(std::clamp(this->open_animations_at.y(), 0.0, std::max(0.0, double(inputs.viewport.height()) - outer_height))),
+        outer_width, outer_height};
+    canvas->fillRoundedRect(menu, ButtonRadiusPx, palette.window);
+    canvas->strokeRoundedRect(menu, ButtonRadiusPx, PopupFramePx, palette.border);
+    addHitBox(menu, Target{Element::Popup, this->open_animations, PopupAnimations}, true, Cursor::Arrow);
+    for (int i = 0; i < count; ++i)
+    {
+        const int column = this->right_to_left ? columns - 1 - i / rows : i / rows;
+        drawButton(canvas, cache, MapBgfxHudRect{menu.x + FramePaddingPx + column * (button_width + ControlsSpacingPx),
+                       menu.y + FramePaddingPx + (i % rows) * (button_height + ControlsSpacingPx), button_width, button_height},
+                   group.animations.at(i), Target{Element::Animation, -1, this->open_animations * AnimationsPerGroup + i}, true,
+                   i == group.playing, palette);
     }
 }
 
@@ -928,6 +1025,9 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
             cards_visible ? card_count * card_width + (card_count - 1.0) * gap : 0.0}) + 2.0 * FramePaddingPx);
         const double header_height = std::ceil(title_size.height() + detail_size.height() + 2.0 * FramePaddingPx + 3.0);
         const double footer_height = cards_visible && this->anything_placed ? buttonHeight(cache) + gap : 0.0;
+        const double animation_height = cards_visible
+            ? animationButtons(nullptr, cache, 0.0, 0.0, width - 2.0 * FramePaddingPx, false, palette) : 0.0;
+        const double animation_room = animation_height > 0.0 ? animation_height + gap : 0.0;
         // People below: upright pictures, all of them in two rows at most.
         const double heading_height = title_size.height() + 4.0;
         const int people_count = int(this->people.size());
@@ -939,7 +1039,7 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
         if (cards_visible && people_count > 0)
         {
             const double inner = width - 2.0 * FramePaddingPx;
-            const double room = viewport_height - 2.0 * MarginPx - header_height - card_height - heading_height - footer_height - 3.0 * gap;
+            const double room = viewport_height - 2.0 * MarginPx - header_height - card_height - heading_height - footer_height - animation_room - 3.0 * gap;
             for (int rows = 1; rows <= 2; ++rows)
             {
                 const int per_row = (people_count + rows - 1) / rows;
@@ -957,7 +1057,7 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
         }
         const double person_height = std::floor(person_width * 4.0 / 3.0) + card_label_height + 6.0 + choice_height;
         const double height = header_height + (cards_visible ? card_height + gap : 0.0)
-            + (people_rows > 0 ? heading_height + people_rows * (person_height + gap) : 0.0) + footer_height;
+            + (people_rows > 0 ? heading_height + people_rows * (person_height + gap) : 0.0) + animation_room + footer_height;
         const MapBgfxHudRect panel{std::floor((viewport_width - width) * 0.5), MarginPx, width, height};
         canvas->fillRoundedRect(panel, PanelRadiusPx, palette.panel);
         canvas->strokeRoundedRect(panel, PanelRadiusPx, 1.0, palette.border);
@@ -993,6 +1093,9 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
                                panel.y + height - footer_height, button_width, footer_height - gap},
                            remove, Target{Element::RemovePlaced, -1, 0}, true, false, palette);
             }
+            if (animation_room > 0.0)
+                animationButtons(canvas, cache, panel.x + FramePaddingPx, panel.y + height - footer_height - animation_room,
+                                 width - 2.0 * FramePaddingPx, false, palette);
             if (people_rows > 0)
             {
                 double row_y = y + card_height + gap;
@@ -1022,6 +1125,7 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
                 }
                 personPopup(canvas, cache, inputs, palette);
             }
+            animationPopup(canvas, cache, inputs, palette);
         }
         return;
     }
@@ -2574,6 +2678,11 @@ bool MapBgfxHud::hitBoxLive(const HitBox &box) const
     {
         case Element::PersonChoice:
             return this->walking_active && this->person_menu_open;
+        case Element::AnimationGroup:
+        case Element::AnimationStop:
+            return this->walking_active && walkingMenuOpen() && !this->driving_active && !this->boarding_stage;
+        case Element::Animation:
+            return this->walking_active && walkingMenuOpen() && this->open_animations == box.target.index / AnimationsPerGroup;
         case Element::VehicleSpawn:
         case Element::PersonSpawn:
         case Element::RemovePlaced:
@@ -2594,6 +2703,7 @@ bool MapBgfxHud::hitBoxLive(const HitBox &box) const
             return this->open_palette_menu == box.target.group;
         case Element::Popup:
             return box.target.index == PopupPersonMenu ? this->open_person == box.target.group
+                : box.target.index == PopupAnimations ? this->open_animations == box.target.group
                 : box.target.index == PopupComboList ? this->open_combo == box.target.group
                                                       : this->open_palette_menu == box.target.group;
         default:
@@ -2658,6 +2768,7 @@ bool MapBgfxHud::isPopupElement(Element element)
         case Element::PlayerFigure:
         case Element::PersonVariant:
         case Element::PersonOption:
+        case Element::Animation:
         case Element::Popup:
             return true;
         default:
@@ -2681,6 +2792,8 @@ bool MapBgfxHud::isClickable(Element element)
         case Element::PlayerFigure:
         case Element::RemovePlaced:
         case Element::PersonChoice:
+        case Element::Animation:
+        case Element::AnimationStop:
         case Element::Fullscreen:
         case Element::ZoomIn:
         case Element::ZoomOut:
@@ -2728,6 +2841,9 @@ MapBgfxHud::Action MapBgfxHud::actionFor(Element element)
             return Action::RemovePlaced;
         case Element::PersonChoice:
             return Action::ChoosePerson;
+        case Element::Animation:
+        case Element::AnimationStop:
+            return Action::PlayAnimation;
         case Element::Fullscreen:
             return Action::ToggleFullscreen;
         case Element::ZoomIn:
@@ -2774,6 +2890,13 @@ MapBgfxHud::Command MapBgfxHud::commandFor(const Target &target)
             command.group = this->open_person;
             command.value = target.index;
         }
+        if (target.element == Element::Animation)
+        {
+            command.group = target.index / AnimationsPerGroup;
+            command.value = target.index % AnimationsPerGroup;
+        }
+        if (target.element == Element::AnimationStop)
+            command.value = -1;
         if (target.element == Element::MapCredit && target.index >= 0 && target.index < int(this->credits.size()))
             command.url = this->credits.at(target.index).url;
         return command;
@@ -2841,7 +2964,7 @@ bool MapBgfxHud::closePopup()
         return false;
     this->open_combo = -1;
     this->open_palette_menu = -1;
-    this->open_person = -1;
+    this->open_person = this->open_animations = -1;
     this->combo_wheel_remainder = 0.0;
     if (isPopupElement(this->armed.element))
         this->armed = Target();
@@ -2913,6 +3036,11 @@ bool MapBgfxHud::mousePress(double x, double y)
         case Element::LegendRamp:
             // MapSymbologyRampWidget opens the palette menu on press.
             openPaletteMenu(target.group);
+            this->press_consumed = true;
+            return true;
+        case Element::AnimationGroup:
+            this->open_animations = target.index;
+            this->open_animations_at = QPointF(x, y);
             this->press_consumed = true;
             return true;
         case Element::PersonVariants:
@@ -3034,7 +3162,7 @@ MapBgfxHud::Action MapBgfxHud::mouseRelease(double x, double y, bool *consumed, 
     if (armed_target.element == Element::CancelTerrain)
         this->terrain_cancel_pending = true;
     Command result = commandFor(armed_target);
-    if (armed_target.element == Element::PlayerFigure)
+    if (armed_target.element == Element::PlayerFigure || armed_target.element == Element::Animation)
         closePopup();
     if (result.action == Action::EnterWalkingMode)
         result.position = QPointF(x, y);
@@ -3108,7 +3236,7 @@ bool MapBgfxHud::mousePressRight(double x, double y)
         this->armed = Target();
         return true;
     }
-    if (this->open_person >= 0 && !isPopupElement(target.element))
+    if ((this->open_person >= 0 || this->open_animations >= 0) && !isPopupElement(target.element))
     {
         closePopup();
         return true;

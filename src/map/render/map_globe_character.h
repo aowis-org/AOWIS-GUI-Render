@@ -36,6 +36,9 @@ public:
     void idleAsPlayer(bool player) { this->steered = player; }
     // What he does then, and when; the same seed, the same things.
     void beginIdling(unsigned seed) { this->idling.begin(seed); }
+    // One of the figure's clips, chosen by somebody, while he stands still.
+    void playAnimation(int clip, bool repeats) { this->idling.play(clip, repeats); }
+    void stopAnimation() { this->idling.stop(); }
     const MapGlobeIdling &idlesBy() const { return this->idling; }
     // Not in step with others who started at the same time.
     void startLater(double seconds) { this->clock_s = seconds; this->step_phase = seconds - std::floor(seconds); }

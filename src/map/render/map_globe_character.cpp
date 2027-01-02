@@ -474,7 +474,7 @@ void MapGlobeCharacterAnimator::advance(double seconds, double east_m, double no
         && this->exertion.onKnees() + this->exertion.onHips() < 0.01;
     this->held = false;
     this->still_s = still ? this->still_s + seconds : 0.0;
-    this->idling.advance(seconds, still && (!this->steered
+    this->idling.advance(seconds, still && (!this->steered || this->idling.playing()
         || (this->player_idles_after_s > 0.0 && this->still_s >= this->player_idles_after_s)));
     // Small bumps lift the feet for a moment without being a jump.
     this->air_seconds = airborne ? this->air_seconds + seconds : 0.0;
