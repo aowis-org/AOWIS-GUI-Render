@@ -22,8 +22,9 @@
 //
 // Pages are at most maximum_page_size texels wide and high (GPU limit, at
 // most 4096) and sized for the tile budget: a page is only as high as the
-// cells the budget still needs (256 px tiles at 4096: 15 columns, the budget
-// of 384 tiles fits into a 4096 x 3870 and a 4096 x 2838 page).
+// cells the budget still needs (256 px tiles at 4096: 15 columns, a budget
+// of 384 tiles fits into a 4096 x 3870 and a 4096 x 2838 page). Further pages
+// are only created once the ones before are full.
 //
 // Pure bookkeeping (no bgfx): unit-tested without a GPU.
 class MapBgfx2dImageryAtlas
@@ -31,6 +32,7 @@ class MapBgfx2dImageryAtlas
 public:
     static constexpr int Gutter = 1;
     static constexpr int MaximumPageSize = 4096;
+    static constexpr int UsualTileSize = 256;
 
     struct Page
     {
@@ -67,6 +69,12 @@ public:
     // MaximumPageSize); tile_budget: tiles kept resident (pages are sized for
     // it). Drops everything.
     void reset(int maximum_page_size, int tile_budget);
+    // Tiles of width x height kept resident within memory_bytes (RGBA8), at
+    // least minimum_tiles.
+    static int budgetFor(qint64 memory_bytes, int tile_width, int tile_height, int minimum_tiles);
+    // Another budget from now on, the tiles and pages stay (trim() applies it).
+    void setBudget(int tile_budget);
+    int budget() const { return this->tile_budget; }
     // Drops all pages and tiles (provider switch); sizes stay.
     void clear();
 

@@ -351,9 +351,12 @@ is coloured by, in the legend's unit (`MapLabelSettings`,
   and by resident children on top; never a hole while tiles stream in.
 * `map_bgfx_2d_imagery_gpu.*` with `map_bgfx_2d_imagery_atlas.*`: tiles are
   cells of a few atlas pages (edge-replicating 1-texel gutters, so bilinear
-  sampling equals clamp-to-edge), LRU budget of 384 tiles or the tiles a
-  frame draws plus 128 (the coarser fallbacks of not yet uploaded tiles;
-  the globe draws 400+). Atlas uploads are budgeted nearest-first: at most
+  sampling equals clamp-to-edge), LRU memory budget of 256 MiB (1024 tiles
+  of 256 px; browser 128 MiB; never below 384 tiles) or the tiles a frame
+  draws plus 128 (the coarser fallbacks of not yet uploaded tiles; the globe
+  draws 400+). Culling only decides what is drawn: tiles out of view stay
+  resident within the budget, so that looking around does not upload them
+  again. Pages are created as they fill up. Atlas uploads are budgeted nearest-first: at most
   **2 in 2D / 3 on the globe while the camera moves**, rising to **8 / 12
   when stationary**, so newly streaming tiles do not monopolize navigation
   frames. Set `AOWIS_MAP_2D_TILE_UPLOAD_BUDGET` or

@@ -135,6 +135,46 @@ void testBudgetPagesAndReuse()
     req(slot_reuse.page_created && slot_reuse.page == 1, "a dropped page index is reused");
 }
 
+// Looking around: a turn over more tiles than the former budget of 384 is
+// uploaded once, turning again uploads nothing.
+void testTurningAround()
+{
+    constexpr qint64 Memory = qint64(256) * 1024 * 1024;
+    req(MapBgfx2dImageryAtlas::budgetFor(Memory, 256, 256, 384) == 1024, "256 px tiles: as many as fit");
+    req(MapBgfx2dImageryAtlas::budgetFor(Memory, 512, 512, 384) == 384, "large tiles: never below the minimum");
+
+    MapBgfx2dImageryAtlas atlas;
+    atlas.reset(4096, MapBgfx2dImageryAtlas::budgetFor(Memory, 256, 256, 384));
+    constexpr int Around = 450, InView = 150;
+    quint64 frame = 1;
+    for (int turn = 0; turn < 3; ++turn)
+    {
+        int uploads = 0;
+        for (int first = 0; first < Around; first += 10, ++frame)
+        {
+            for (int i = 0; i < InView; ++i)
+            {
+                const quint64 key = quint64((first + i) % Around);
+                MapBgfx2dImageryAtlas::Slot *slot = atlas.slot(key);
+                if (slot != nullptr)
+                {
+                    slot->last_used_frame = frame;
+                    continue;
+                }
+                atlas.allocate(key, 256, 256, frame);
+                ++uploads;
+            }
+            atlas.trim(std::max(atlas.budget(), atlas.tilesUsedIn(frame) + 128), frame);
+        }
+        req(uploads == (turn == 0 ? Around : 0), "every tile is uploaded once");
+    }
+    req(atlas.pageCount() == 2, "only the pages in use exist");
+
+    atlas.setBudget(200);
+    atlas.trim(atlas.budget(), frame);
+    req(atlas.tileCount() == 200, "a smaller budget applies with the next trim");
+}
+
 void testSmallLimits()
 {
     // WebGL 2 minimum texture size: 2048 -> 7 x 7 cells per page.
@@ -204,6 +244,7 @@ int main()
 {
     testPlacement();
     testBudgetPagesAndReuse();
+    testTurningAround();
     testSmallLimits();
     testGlobeAncestorFallback();
     if (fails == 0)

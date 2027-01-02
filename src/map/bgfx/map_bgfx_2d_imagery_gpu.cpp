@@ -53,7 +53,8 @@ bool MapBgfx2dImageryGpu::initialize()
     const bgfx::Caps *caps = bgfx::getCaps();
     this->atlas.reset(caps != nullptr ? int(caps->limits.maxTextureSize)
                                       : MapBgfx2dImageryAtlas::MaximumPageSize,
-                      TextureBudget);
+                      MapBgfx2dImageryAtlas::budgetFor(TextureMemoryBytes, MapBgfx2dImageryAtlas::UsualTileSize,
+                                                       MapBgfx2dImageryAtlas::UsualTileSize, MinimumTextureBudget));
     this->tile_sampler = bgfx::createUniform("s_tile", bgfx::UniformType::Sampler);
     this->background_uniform = bgfx::createUniform("u_imagery_background", bgfx::UniformType::Vec4);
     return bgfx::isValid(this->tile_sampler) && bgfx::isValid(this->background_uniform);
@@ -141,6 +142,7 @@ bool MapBgfx2dImageryGpu::uploadTexture(const MapBgfx2dImagery::TileId &tile,
     const int width = rgba.width();
     const int height = rgba.height();
     const quint64 key = keyFor(tile);
+    this->atlas.setBudget(MapBgfx2dImageryAtlas::budgetFor(TextureMemoryBytes, width, height, MinimumTextureBudget));
     const MapBgfx2dImageryAtlas::Allocation allocation =
         this->atlas.allocate(key, width, height, this->frame);
     if (allocation.page < 0)
@@ -305,7 +307,7 @@ void MapBgfx2dImageryGpu::draw(bgfx::ViewId view, const MapBgfx2dImagery::Layout
 
 void MapBgfx2dImageryGpu::endFrame()
 {
-    const int budget = std::max(TextureBudget, this->atlas.tilesUsedIn(this->frame) + FallbackReserve);
+    const int budget = std::max(this->atlas.budget(), this->atlas.tilesUsedIn(this->frame) + FallbackReserve);
     const QVector<int> dropped = this->atlas.trim(budget, this->frame);
     for (const int page : dropped)
         destroyPage(page);

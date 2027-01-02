@@ -22,9 +22,18 @@
 class MapBgfx2dImageryGpu
 {
 public:
-    // Tiles kept resident. ~256 KiB each for 256x256 RGBA8: a 4K viewport
-    // needs ~190 target tiles plus fallbacks, so this keeps one extra level.
-    static constexpr int TextureBudget = 384;
+    // Memory for tiles kept resident, also those out of view: looking around
+    // must not upload the same tiles again and again. A full turn on foot
+    // needs more than 400 tiles, a tilted view from above over 3000, of which
+    // a part is kept. 1024 tiles of 256x256 (512 in the browser).
+#ifdef __EMSCRIPTEN__
+    static constexpr qint64 TextureMemoryBytes = qint64(128) * 1024 * 1024;
+#else
+    static constexpr qint64 TextureMemoryBytes = qint64(256) * 1024 * 1024;
+#endif
+    // At least these, however large the tiles are: a 4K viewport needs ~190
+    // target tiles plus fallbacks.
+    static constexpr int MinimumTextureBudget = 384;
     // Kept beyond the tiles a frame draws when that exceeds the budget (the
     // globe at a tilted, wide view draws 400+): the coarser tiles that new
     // tiles show until their own image is uploaded. Trimming down to the
@@ -56,7 +65,7 @@ public:
               const QColor &background, double background_opacity);
 
     // Evicts least recently drawn tiles above
-    // max(TextureBudget, tiles drawn in this frame + FallbackReserve).
+    // max(the budget, tiles drawn in this frame + FallbackReserve).
     void endFrame();
 
     int textureCount() const { return this->atlas.tileCount(); }

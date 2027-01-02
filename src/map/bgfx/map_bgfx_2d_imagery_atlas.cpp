@@ -11,6 +11,17 @@ void MapBgfx2dImageryAtlas::reset(int maximum_page_size, int tile_budget)
     clear();
 }
 
+int MapBgfx2dImageryAtlas::budgetFor(qint64 memory_bytes, int tile_width, int tile_height, int minimum_tiles)
+{
+    const qint64 tile_bytes = qint64(std::max(1, tile_width)) * std::max(1, tile_height) * 4;
+    return int(std::clamp<qint64>(memory_bytes / tile_bytes, std::max(1, minimum_tiles), 1 << 20));
+}
+
+void MapBgfx2dImageryAtlas::setBudget(int tile_budget)
+{
+    this->tile_budget = std::max(1, tile_budget);
+}
+
 void MapBgfx2dImageryAtlas::clear()
 {
     this->tile_slots.clear();
