@@ -21,6 +21,9 @@ inline constexpr double AllFoursHurryMps = 1.4;
 inline constexpr double ProneSpeedMps = 0.7;
 inline constexpr double ProneHurryMps = 1.1;
 inline constexpr double ReferenceDistanceM = 30.0;
+// A camera on its way down is so near that the render origin follows it closely enough
+// for exact ground below: walking can begin.
+inline constexpr double NearGroundM = 3000.0;
 
 struct Offset
 {

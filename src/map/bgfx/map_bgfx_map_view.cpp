@@ -1180,7 +1180,7 @@ void MapBgfxMapView::exert(PlayerFigure &figure, const std::optional<GeoWgs84Ell
 void MapBgfxMapView::advancePlayerFigure(const MapGlobeWalking &walking, double seconds)
 {
     PlayerFigure &figure = this->player_figure;
-    this->own_view = !this->caps_lock || !walking.ownEyes() ? OwnView::None
+    this->own_view = !this->caps_lock || !walking.ownEyes() || this->map_model->globeFlightPose() ? OwnView::None
         : walking.drivingVehicle() ? OwnView::Seated : OwnView::OnFoot;
     const bool own = this->own_view == OwnView::OnFoot;
     figure.visible = walking.playerFigureVisible() || own;
@@ -5984,7 +5984,7 @@ QJsonObject MapBgfxMapView::globeBenchmarkScene() const
         {"swap_chain_flags", double(this->last_swap_chain_flags)},
         {"renderer", graphicsApiName()}
     };
-    if (const std::optional<MapGlobeEyePose> &pose = this->map_model->globeEyePose(); pose)
+    if (const std::optional<MapGlobeEyePose> &pose = this->map_model->globeViewPose(); pose)
     {
         scene.insert("eye_ecef", QJsonArray{pose->eye.x, pose->eye.y, pose->eye.z});
         scene.insert("eye_orientation", QJsonArray{double(pose->orientation.scalar()),

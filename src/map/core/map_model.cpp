@@ -259,8 +259,9 @@ double MapModel::viewGlobeZoomLevelForDistanceM(
 
 double MapModel::viewGlobeZoomLevel(const QSize &viewport) const
 {
-    const double distance_m = this->m_eye_pose && this->m_eye_pose->transition_distance_m > 0.0
-        ? this->m_eye_pose->transition_distance_m : this->m_view_globe_distance_m;
+    const std::optional<MapGlobeEyePose> &view_pose = globeViewPose();
+    const double distance_m = view_pose && view_pose->transition_distance_m > 0.0
+        ? view_pose->transition_distance_m : this->m_view_globe_distance_m;
     return viewGlobeZoomLevelForDistanceM(
         distance_m, this->m_centerLat,
         viewport.height() > 0 ? viewport.height() : this->m_camera_viewport_height_px);
@@ -268,8 +269,9 @@ double MapModel::viewGlobeZoomLevel(const QSize &viewport) const
 
 double MapModel::viewGlobeImageryZoomLevel(const QSize &viewport) const
 {
-    const double distance_m = this->m_eye_pose && this->m_eye_pose->transition_distance_m > 0.0
-        ? this->m_eye_pose->transition_distance_m : this->m_view_globe_distance_m;
+    const std::optional<MapGlobeEyePose> &view_pose = globeViewPose();
+    const double distance_m = view_pose && view_pose->transition_distance_m > 0.0
+        ? view_pose->transition_distance_m : this->m_view_globe_distance_m;
     return viewGlobeZoomLevelForDistanceM(
         distance_m,
         qBound(-GlobeZoomFormulaMaxLatitudeDeg, this->m_centerLat, GlobeZoomFormulaMaxLatitudeDeg),
@@ -550,10 +552,11 @@ void MapModel::panByPixels(const QPoint &delta, const QSize &viewport)
 
 double MapModel::globeFieldOfViewDeg() const
 {
-    if (!this->m_eye_pose)
+    const std::optional<MapGlobeEyePose> &view_pose = globeViewPose();
+    if (!view_pose)
         return GlobeFieldOfViewDeg;
     const double tangent = std::tan(qDegreesToRadians(GlobeFieldOfViewDeg * 0.5));
-    return 2.0 * qRadiansToDegrees(std::atan(tangent / this->m_eye_pose->magnification));
+    return 2.0 * qRadiansToDegrees(std::atan(tangent / view_pose->magnification));
 }
 
 void MapModel::zoomGlobeEyeBy(double steps)
@@ -576,13 +579,22 @@ void MapModel::setGlobeEyePose(const std::optional<MapGlobeEyePose> &pose)
     emit viewGlobeCameraChanged();
 }
 
+void MapModel::setGlobeFlightPose(const std::optional<MapGlobeEyePose> &pose)
+{
+    if (!pose && !this->m_flight_pose)
+        return;
+    this->m_flight_pose = pose;
+    ++this->m_pose_revision;
+    emit viewGlobeCameraChanged();
+}
+
 bool MapModel::globeScreenRay(
     const QPointF &screen_position, const QSize &viewport, MapGlobeScreenRay *ray) const
 {
     // The rendered camera's ray (MapGlobeCamera::screenRay()), eye in double
     // precision: an Earth-scale float eye is quantised by about half a metre.
     MapGlobeScreenRayParameters parameters;
-    parameters.eye_pose = this->m_eye_pose;
+    parameters.eye_pose = globeViewPose();
     parameters.target_lon_deg = this->m_centerLon;
     parameters.target_lat_deg = this->m_centerLat;
     parameters.yaw_deg = this->m_view_globe_yaw_deg;
@@ -931,6 +943,7 @@ void MapModel::setViewMode(MapViewMode view_mode, const QSize &viewport)
     }
 
     this->m_eye_pose.reset();
+    this->m_flight_pose.reset();
     this->m_view_mode = view_mode;
 
     // A Globe center may legitimately sit anywhere up to the true poles.

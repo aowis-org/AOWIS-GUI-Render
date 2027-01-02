@@ -200,7 +200,44 @@ void testWalkCameraTransition()
             && restored.magnification == start.magnification,
             "ascent ends at the exact orbit pose");
         model.setGlobeEyePose(std::nullopt);
+
+        // The picture alone flies: who walks is on the ground already, and the map
+        // can be moved while the camera still rises to it.
+        model.setGlobeEyePose(walking.eyePose());
+        transition.entering = true;
+        transition.progress = 0.3;
+        const MapGlobeEyePose shown = transition.pose();
+        model.setGlobeFlightPose(shown);
+        camera.syncFromMapModel(model);
+        expectTrue(camera.screenRay(QPointF(480, 270), &flight_ray)
+            && std::hypot(flight_ray.origin_ecef.x - shown.eye.x, flight_ray.origin_ecef.y - shown.eye.y, flight_ray.origin_ecef.z - shown.eye.z) < 1e-6
+            && model.globeEyePose()->ground_walk && !model.globeViewPose()->ground_walk,
+            "the camera is on its way while the walk is on the ground");
+        expectTrue(camera.orbitDistanceM() == shown.transition_distance_m, "depth precision of the flight");
+        model.setGlobeFlightPose(std::nullopt);
+        camera.syncFromMapModel(model);
+        expectTrue(camera.orbitDistanceM() == MapGlobeWalkingMotion::ReferenceDistanceM, "and then of the walk");
+        model.setGlobeEyePose(std::nullopt);
+        MapGlobeWalkTransition rising{camera.orbitEyePose(), shown, model.viewGlobeDistanceM(), 1.0, false, shown.transition_distance_m};
+        expectTrue(rising.pose().eye.x == shown.eye.x && rising.pose().transition_distance_m == shown.transition_distance_m,
+            "turning round on the way goes on from there");
+        for (int i = 0; i < 400; ++i)
+        {
+            if (i < 40)
+                model.orbitViewGlobeByPointerDelta(QPoint(5, 0), true);
+            camera.syncFromMapModel(model);
+            rising.orbit = camera.orbitEyePose();
+            if (rising.advance(0.016))
+                break;
+        }
+        const MapGlobeEyePose turned = camera.orbitEyePose();
+        expectTrue(rising.progress == 0.0 && rising.pose().eye.x == turned.eye.x && rising.pose().orientation == turned.orientation
+            && std::abs(turned.eye.x - start.eye.x) + std::abs(turned.eye.y - start.eye.y) > 1.0,
+            "the camera rises to where the map has been turned meanwhile");
     }
+    model.setGlobeFlightPose(MapGlobeEyePose());
+    model.setViewMode(MapViewMode::TwoD, viewport);
+    expectTrue(!model.globeFlightPose() && !model.globeViewPose(), "no flight in 2D");
 }
 
 void testForeshorteningFloor()

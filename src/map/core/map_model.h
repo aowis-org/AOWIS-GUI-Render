@@ -127,6 +127,12 @@ public:
     double globeFieldOfViewDeg() const;
     void zoomGlobeEyeBy(double steps);
     void setGlobeEyePose(const std::optional<MapGlobeEyePose> &pose);
+    // Only what is drawn, while the camera is still on its way: where somebody walks
+    // (globeEyePose()) and the orbit camera are already where the input has brought them.
+    void setGlobeFlightPose(const std::optional<MapGlobeEyePose> &pose);
+    const std::optional<MapGlobeEyePose> &globeFlightPose() const { return this->m_flight_pose; }
+    // The explicit eye of the picture, if it has one.
+    const std::optional<MapGlobeEyePose> &globeViewPose() const { return this->m_flight_pose ? this->m_flight_pose : this->m_eye_pose; }
     // The one 2D camera zoom (Web Mercator level, MinZoom..MaxZoom, any
     // fraction). There is no integer zoom state: the imagery tile level is
     // derived from it where tiles are drawn (MapBgfx2dImagery::imageryZoomFor()).
@@ -357,6 +363,7 @@ private:
     MapProvider m_provider = MapProvider::ArcGISSat;
     QString m_provider_id = QStringLiteral("a0d790c2-f231-55fd-b95e-23c9bd6cb3fc");
     std::optional<MapGlobeEyePose> m_eye_pose;
+    std::optional<MapGlobeEyePose> m_flight_pose;
     quint64 m_pose_revision = 0;
     MapViewMode m_view_mode = MapViewMode::TwoD;
     double m_view_3d_network_ground_offset_m = 0.0;

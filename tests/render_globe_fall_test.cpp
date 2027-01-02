@@ -1,5 +1,7 @@
 #include "geo/geo_wgs84_ellipsoid.h"
 #include "map/core/map_model.h"
+#include "map/render/map_globe_walk_transition.h"
+#include "map/render/map_globe_camera.h"
 #include "map/render/map_globe_surface_preparation.h"
 #include "map/render/map_globe_terrain_body_cache.h"
 #include "map/render/map_globe_terrain_physics.h"
@@ -203,6 +205,65 @@ void rideFar()
     check(ahead > 290.0 && ahead < 351.0, "the ground ahead is asked for early");
 }
 
+// Walking begins below the camera while it still comes down, as a host does it: W is held
+// from the start, and the view turns on the way.
+void comeDown(double from_m)
+{
+    const QSize viewport(1280, 720);
+    Session session(0.0);
+    session.model.setGlobeEyePose(std::nullopt);
+    session.model.setViewGlobeFocusAnchor(Lon, Lat, 0.0, 30.0, 50.0, from_m, 0.0, viewport);
+    MapGlobeCamera camera;
+    camera.setViewportSize(viewport);
+    camera.syncFromMapModel(session.model);
+    MapGlobeWalkTransition flight{camera.orbitEyePose(), session.walking.eyePose(), camera.orbitDistanceM()};
+    const GeoWgs84Ellipsoid::EcefPositionD start = session.walking.feetPosition();
+    double controls = -1.0, walks = -1.0, arrives = -1.0, lowest = 1.0e9, apart = flight.lengthM();
+    MapGlobeEyePose last = flight.pose();
+    for (int i = 0; i < 60 * 8 && arrives < 0.0; ++i)
+    {
+        const double now = i * Frame;
+        flight.walk = session.walking.eyePose();
+        const bool complete = flight.advance(Frame);
+        if (controls < 0.0 && (complete || flight.nearGround()))
+            controls = now;
+        const MapGlobeEyePose shown = complete ? session.walking.eyePose() : flight.pose();
+        if (controls < 0.0)
+            session.model.setGlobeEyePose(shown);
+        else
+        {
+            session.model.setGlobeEyePose(session.walking.eyePose());
+            session.model.setGlobeFlightPose(complete ? std::optional<MapGlobeEyePose>() : shown);
+        }
+        camera.syncFromMapModel(session.model);
+        camera.updateRenderOrigin();
+        session.surface.setRenderOriginEcef(camera.renderOriginEcef());
+        session.surface.prepareVisibleWindow(viewport);
+        session.walking.look(0.5, 0.0);
+        if (controls >= 0.0)
+            session.frame(0, 1);
+        if (walks < 0.0 && away(start, session.walking.feetPosition()) > 0.3)
+            walks = now;
+        // Never back up, and never through the ground.
+        const double distance = away(shown.eye, session.walking.eyePose().eye);
+        check(distance < apart + 0.2, "the camera only comes closer");
+        apart = distance;
+        check(away(last.eye, shown.eye) < 0.12 * from_m + 1.0, "without a jump");
+        last = shown;
+        double lon = 0.0, lat = 0.0, height = 0.0;
+        GeoWgs84Ellipsoid::ecefToGeodetic(session.walking.feetPosition(), &lon, &lat, &height);
+        lowest = std::min(lowest, height);
+        if (complete)
+            arrives = now;
+    }
+    std::printf("from %.0f m: controls after %.2f s, walks after %.2f s, camera there after %.2f s, %.1f m walked by then\n", from_m, controls, walks,
+                arrives, away(start, session.walking.feetPosition()));
+    check(controls >= 0.0 && controls < (from_m <= 3000.0 ? 0.05 : 0.6 * arrives), "the controls come early");
+    check(walks >= 0.0 && walks < controls + 0.35, "and he walks at once");
+    check(arrives > 1.3 && apart < 0.1, "the camera arrives where he is by then");
+    check(lowest > -0.3, "he stays on the ground");
+}
+
 // Somebody behind the driver comes off with him.
 void rideTogether()
 {
@@ -278,6 +339,8 @@ int main()
     ride(false);
     rideTogether();
     rideFar();
+    for (const double from_m : {300.0, 5000.0, 2000000.0})
+        comeDown(from_m);
     runOver();
     if (failures == 0)
         std::puts("falls: ok");

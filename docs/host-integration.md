@@ -114,6 +114,12 @@ coverage has colliders, and does not accumulate missed time. Only
 `Unavailable` (physics-disabled builds) should use the existing
 `move()` and `walkingGroundHeightAtCoordinate()` fallback.
 
+`MapGlobeWalkTransition` is the camera flight between the map and the walk. It does not hold up the
+controls: publish its pose with `MapModel::setGlobeFlightPose()`, which only changes the picture,
+and move its end every frame to where the walk (`globeEyePose()`) or the orbit camera is by now.
+On the way down walking begins at `nearGround()`, 3 km above the ground or at once below that;
+on the way up the map can be moved from the first frame. Clear the flight pose at the end.
+
 The eye remains 1.7 m above the feet, and the geographical centre at the
 player position preserves tile request priorities. The camera pose
 identifies walking independently from a panorama pose; the HUD shows

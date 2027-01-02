@@ -53,7 +53,7 @@ void MapGlobeCamera::setViewportSize(const QSize &viewport_size)
 void MapGlobeCamera::syncFromMapModel(const MapModel &map_model)
 {
     const MapCameraViewState view = map_model.cameraViewState();
-    this->eye_pose = map_model.globeEyePose();
+    this->eye_pose = map_model.globeViewPose();
     this->field_of_view_deg = map_model.globeFieldOfViewDeg();
     this->target_lon_deg = view.center_lon_deg;
     this->target_lat_deg = view.center_lat_deg;
@@ -100,7 +100,7 @@ void MapGlobeCamera::updateRenderOrigin()
         * Float32FractionScale;
     const double rebase_threshold_m = this->eye_pose
         && (this->eye_pose->ground_walk ||
-            (this->eye_pose->transition_distance_m > 0.0 && distance_m < 1000.0))
+            (this->eye_pose->transition_distance_m > 0.0 && distance_m <= MapGlobeWalkingMotion::NearGroundM))
         ? 1000.0
         : qMax(GlobeRenderOriginMinimumRebaseThresholdM, precision_scaled_threshold_m);
     const double threshold_squared_m =

@@ -664,9 +664,9 @@ QVector<MapGlobeQuadtreeLeaf> MapGlobeSurfaceScene::selectVisibleLeaves(
             map_model.viewGlobeYawDeg(),
             pitch_deg,
             distance_m);
-    if (map_model.globeEyePose())
+    if (map_model.globeViewPose())
     {
-        const MapGlobeEyePose &pose = *map_model.globeEyePose();
+        const MapGlobeEyePose &pose = *map_model.globeViewPose();
         visibility_camera_basis.eye = QVector3D(float(pose.eye.x), float(pose.eye.y), float(pose.eye.z));
         visibility_camera_basis.forward = pose.orientation.rotatedVector(QVector3D(0, 0, -1));
         visibility_camera_basis.right = pose.orientation.rotatedVector(QVector3D(1, 0, 0));

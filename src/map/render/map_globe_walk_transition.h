@@ -6,7 +6,8 @@
 #include "map/render/map_globe_walking_motion.h"
 
 // progress = 0 at the orbit, 1 at the FPS eye. Both directions use the same
-// continuous path, including optical FOV and depth precision.
+// continuous path, including optical FOV and depth precision. The end that it flies to
+// may move meanwhile: whoever walks or moves the map already is caught up with.
 struct MapGlobeWalkTransition
 {
     MapGlobeEyePose orbit;
@@ -14,6 +15,8 @@ struct MapGlobeWalkTransition
     double orbit_distance_m = MapGlobeWalkingMotion::ReferenceDistanceM;
     double progress = 0.0;
     bool entering = true;
+    // As orbit_distance_m; another one where the way up begins before the way down has ended.
+    double walk_distance_m = MapGlobeWalkingMotion::ReferenceDistanceM;
 
     double lengthM() const
     {
@@ -27,6 +30,9 @@ struct MapGlobeWalkTransition
         this->progress = std::clamp(this->progress + (this->entering ? step : -step), 0.0, 1.0);
         return this->entering ? this->progress >= 1.0 : this->progress <= 0.0;
     }
+
+    // Walking can begin below the camera while it still comes down.
+    bool nearGround() const { return pose().transition_distance_m <= MapGlobeWalkingMotion::NearGroundM; }
 
     MapGlobeEyePose pose() const
     {
@@ -47,7 +53,7 @@ struct MapGlobeWalkTransition
         result.magnification = std::exp((1.0 - t) * std::log(this->orbit.magnification)
             + t * std::log(this->walk.magnification));
         result.transition_distance_m = std::exp((1.0 - t) * std::log(this->orbit_distance_m)
-            + t * std::log(MapGlobeWalkingMotion::ReferenceDistanceM));
+            + t * std::log(this->walk_distance_m));
         // Explicit endpoints avoid rounding at the hand-off.
         if (this->progress <= 0.0)
         {
@@ -61,7 +67,7 @@ struct MapGlobeWalkTransition
             result.eye = this->walk.eye;
             result.orientation = this->walk.orientation;
             result.magnification = this->walk.magnification;
-            result.transition_distance_m = MapGlobeWalkingMotion::ReferenceDistanceM;
+            result.transition_distance_m = this->walk_distance_m;
         }
         return result;
     }
