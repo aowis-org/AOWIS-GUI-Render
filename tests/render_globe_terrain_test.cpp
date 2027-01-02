@@ -819,6 +819,48 @@ void testFreeLookFollow()
 }
 }
 
+// Somebody on the ground who looks at hills far away.
+void testDepthRanges()
+{
+    const QSize viewport(1600, 700);
+    MapModel model;
+    model.setViewMode(MapViewMode::Globe, viewport);
+    const MapGlobeWalking walking(78.1, 11.2, 300.0, 0.0);
+    model.setGlobeEyePose(walking.eyePose());
+    MapGlobeCamera camera;
+    camera.setViewportSize(viewport);
+    camera.syncFromMapModel(model);
+    camera.updateRenderOrigin();
+    MapGlobeCameraBasis basis;
+    const QMatrix4x4 whole = camera.viewProjectionMatrix(&basis);
+    const QVector3D forward = QVector3D::crossProduct(basis.up, basis.right).normalized();
+    const std::vector<MapGlobeCamera::DepthRange> ranges = camera.depthRanges();
+    expectTrue(ranges.size() >= 2 && ranges.back().near_m < 0.11 && ranges.front().far_m > 50000.0, "from the eyes to the horizon");
+    for (std::size_t i = 0; i + 1 < ranges.size(); ++i)
+        expectTrue(ranges[i].near_m < ranges[i + 1].far_m && ranges[i].near_m > 0.99 * ranges[i + 1].far_m, "no gap between them");
+    const std::function<double(const QMatrix4x4 &, double)> depth = [&](const QMatrix4x4 &matrix, double metres)
+    {
+        const QVector4D clip = matrix * QVector4D(basis.eye + forward * float(metres) + basis.right * float(0.2 * metres), 1.0f);
+        return 0.5 + 0.5 * double(clip.z()) / double(clip.w());
+    };
+    constexpr double Step = 1.0 / 16777216.0; // 24 bits
+    expectTrue(depth(whole, 10020.0) - depth(whole, 10000.0) < 2.0 * Step, "one range does not tell 20 m apart at 10 km");
+    for (const double metres : {0.5, 20.0, 700.0, 10000.0, 60000.0})
+    {
+        bool told = false;
+        for (const MapGlobeCamera::DepthRange &range : ranges)
+        {
+            if (metres < range.near_m || 1.002 * metres > range.far_m)
+                continue;
+            told = told || depth(range.view_projection, 1.002 * metres) - depth(range.view_projection, metres) > 50.0 * Step;
+            const QVector4D a = range.view_projection * QVector4D(basis.eye + forward * float(metres) + basis.up, 1.0f);
+            const QVector4D b = whole * QVector4D(basis.eye + forward * float(metres) + basis.up, 1.0f);
+            expectTrue(std::abs(a.y() / a.w() - b.y() / b.w()) < 1e-5, "the same picture");
+        }
+        expectTrue(told, "with plenty of room in its range");
+    }
+}
+
 int main()
 {
     if (!MapGlobeTerrainPhysics::enabled())
@@ -834,6 +876,7 @@ int main()
                    "disabled physics leaves walking state untouched");
     }
     testFixedEyeCamera();
+    testDepthRanges();
     testWalkCameraTransition();
     testTerrainLevels();
     testForeshorteningFloor();

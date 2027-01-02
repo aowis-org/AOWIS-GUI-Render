@@ -9,6 +9,9 @@
 #include <QSize>
 #include <QVector3D>
 
+#include <optional>
+#include <vector>
+
 class MapModel;
 
 struct MapGlobeCameraBasis
@@ -46,6 +49,18 @@ public:
     QMatrix4x4 viewProjectionMatrixForOrigin(
         const GeoWgs84Ellipsoid::EcefPositionD &origin_ecef,
         MapGlobeCameraBasis *camera_basis = nullptr) const;
+    // The depth of a picture that begins at 0.1 m and ends at the horizon is good for what
+    // is near. Ten kilometres away nothing is left of it: 24 bits are 60 m there, and
+    // the rounding of coordinates far from the origin can cost hundreds. Terrain is
+    // therefore drawn in ranges, the farthest first, each over the whole depth and
+    // cut off where the next one begins. Empty if one range does for everything.
+    struct DepthRange
+    {
+        double near_m = 0.0; // along the view
+        double far_m = 0.0;
+        QMatrix4x4 view_projection; // relative to renderOriginEcef()
+    };
+    std::vector<DepthRange> depthRanges() const;
     bool screenRay(
         const QPointF &screen_position,
         MapGlobeScreenRay *ray) const;
@@ -55,6 +70,9 @@ public:
     MapGlobeEyePose orbitEyePose() const;
 
 private:
+    QMatrix4x4 matrixFrom(const GeoWgs84Ellipsoid::EcefPositionD &origin_ecef, double near_plane_m,
+                          double far_plane_m, MapGlobeCameraBasis *camera_basis) const;
+    void nearAndFar(double *near_plane_m, double *far_plane_m) const;
     std::optional<MapGlobeEyePose> eye_pose;
     double field_of_view_deg = 45.0;
     double nearest_m = NearestM;

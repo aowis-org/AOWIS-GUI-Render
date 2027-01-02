@@ -33,6 +33,7 @@
 #define BGFX_STATE_MSAA (std::uint64_t(1) << 2)
 #define BGFX_STATE_WRITE_Z (std::uint64_t(1) << 3)
 #define BGFX_STATE_DEPTH_TEST_LEQUAL (std::uint64_t(1) << 4)
+#define BGFX_STATE_DEPTH_TEST_ALWAYS (std::uint64_t(1) << 60)
 #define BGFX_STATE_CULL_CW (std::uint64_t(1) << 5)
 #define BGFX_STATE_PT_LINES (std::uint64_t(1) << 6)
 #define BGFX_STATE_BLEND_ONE (1)

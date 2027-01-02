@@ -124,22 +124,59 @@ QMatrix4x4 MapGlobeCamera::viewProjectionMatrixForOrigin(
     const GeoWgs84Ellipsoid::EcefPositionD &origin_ecef,
     MapGlobeCameraBasis *camera_basis) const
 {
+    double near_plane_m = 0.0;
+    double far_plane_m = 0.0;
+    nearAndFar(&near_plane_m, &far_plane_m);
+    return matrixFrom(origin_ecef, near_plane_m, far_plane_m, camera_basis);
+}
+
+std::vector<MapGlobeCamera::DepthRange> MapGlobeCamera::depthRanges() const
+{
+    // How many times as far away as it begins a range may end, and up to where one is enough.
+    constexpr double Share = 300.0, OneIsEnough = 1000.0;
+    constexpr double Overlap = 0.995; // no gap between two of them
+    double near_plane_m = 0.0;
+    double far_plane_m = 0.0;
+    nearAndFar(&near_plane_m, &far_plane_m);
+    const double ratio = far_plane_m / near_plane_m;
+    if (!(ratio > OneIsEnough) || !std::isfinite(ratio))
+        return {};
+    const int count = int(std::ceil(std::log(ratio) / std::log(Share)));
+    const double step = std::pow(ratio, 1.0 / count);
+    std::vector<DepthRange> ranges;
+    for (int index = count - 1; index >= 0; --index)
+    {
+        DepthRange range;
+        range.near_m = near_plane_m * std::pow(step, index) * (index > 0 ? Overlap : 1.0);
+        range.far_m = index == count - 1 ? far_plane_m : near_plane_m * std::pow(step, index + 1);
+        range.view_projection = matrixFrom(this->render_origin_ecef, range.near_m, range.far_m, nullptr);
+        ranges.push_back(range);
+    }
+    return ranges;
+}
+
+void MapGlobeCamera::nearAndFar(double *near_plane_m, double *far_plane_m) const
+{
+    const double bounded_distance_m = orbitDistanceM();
+    const GeoWgs84Ellipsoid::EcefPositionD eye_ecef = this->eye_pose
+        ? this->eye_pose->eye
+        : GeoWgs84Ellipsoid::orbitCameraEyeEcefD(this->target_lon_deg, this->target_lat_deg,
+            this->yaw_deg, qBound(MapModel::MinViewGlobeFreeLookPitchDeg, this->pitch_deg, MapModel::MaxViewGlobePitchDeg),
+            bounded_distance_m, this->vertical_offset_m, this->camera_collision_lift_m);
+    globeNearFarPlanesM(bounded_distance_m, eye_ecef, this->vertical_exaggeration,
+                       this->eye_pose ? this->nearest_m : NearestM, near_plane_m, far_plane_m);
+}
+
+QMatrix4x4 MapGlobeCamera::matrixFrom(
+    const GeoWgs84Ellipsoid::EcefPositionD &origin_ecef, double near_plane_m, double far_plane_m,
+    MapGlobeCameraBasis *camera_basis) const
+{
     const int viewport_width = qMax(1, this->viewport_size.width());
     const int viewport_height = qMax(1, this->viewport_size.height());
     const double bounded_pitch_deg = qBound(
         MapModel::MinViewGlobeFreeLookPitchDeg, this->pitch_deg,
         MapModel::MaxViewGlobePitchDeg);
     const double bounded_distance_m = orbitDistanceM();
-
-    double near_plane_m = 0.0;
-    double far_plane_m = 0.0;
-    const GeoWgs84Ellipsoid::EcefPositionD eye_ecef = this->eye_pose
-        ? this->eye_pose->eye
-        : GeoWgs84Ellipsoid::orbitCameraEyeEcefD(this->target_lon_deg, this->target_lat_deg,
-            this->yaw_deg, bounded_pitch_deg, bounded_distance_m,
-            this->vertical_offset_m, this->camera_collision_lift_m);
-    globeNearFarPlanesM(bounded_distance_m, eye_ecef, this->vertical_exaggeration,
-                       this->eye_pose ? this->nearest_m : NearestM, &near_plane_m, &far_plane_m);
 
     QMatrix4x4 projection;
     projection.perspective(

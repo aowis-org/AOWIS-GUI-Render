@@ -21,6 +21,7 @@
 
 #include <array>
 #include <functional>
+#include <utility>
 
 #include <bgfx/bgfx.h>
 
@@ -235,6 +236,9 @@ private:
     void resolveRasterHeatmap(double opacity, FrameResult *result);
     MapGlobeRasterTiles raster_tiles;
     // The sky triangle (see above); before everything else in the view.
+    // From where to where along the view a tile lies, roughly but not less. Eye relative to
+    // the render origin.
+    std::pair<double, double> tileDepthM(const MapGlobeSurfaceTile &tile, const QVector3D &eye, const QVector3D &forward) const;
     void drawSky(bgfx::ViewId view, const MapGlobeCameraBasis &basis,
                  const GeoWgs84Ellipsoid::EcefPositionD &render_origin, const QSize &logical_viewport);
     void destroyBuffers();

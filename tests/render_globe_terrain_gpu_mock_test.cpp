@@ -116,8 +116,18 @@ int main()
     CHECK(!gpu.drawWireframe(view, wireframe, 0, frame));
     CHECK(bgfx::mock::submissions.size() == 7);
 
+    // Between two depth ranges: depth only, whatever is there.
+    CHECK(gpu.resetDepth(view));
+    CHECK(bgfx::mock::submissions.size() == 8 && !bgfx::mock::submissions.back().indexed);
+    CHECK((bgfx::mock::submissions.back().state & (BGFX_STATE_WRITE_RGB | BGFX_STATE_DEPTH_TEST_LEQUAL)) == 0);
+    CHECK((bgfx::mock::submissions.back().state & BGFX_STATE_WRITE_Z) != 0
+          && (bgfx::mock::submissions.back().state & BGFX_STATE_DEPTH_TEST_ALWAYS) != 0);
+    CHECK(gpu.drawTileDepth(view, window, 20, 30, tile_indices, frame));
+    CHECK((bgfx::mock::submissions.back().state & BGFX_STATE_WRITE_RGB) == 0);
+
     gpu.release();
     CHECK(!gpu.ready());
+    CHECK(!gpu.resetDepth(view));
     CHECK(bgfx::mock::destroyed_programs == 3);
     CHECK(bgfx::mock::destroyed_uniforms == 13);
     CHECK(bgfx::mock::destroyed_textures == 2);

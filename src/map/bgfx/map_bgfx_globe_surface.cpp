@@ -17,7 +17,12 @@
 #include <QtMath>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <functional>
+#include <limits>
+#include <utility>
+#include <vector>
 
 namespace
 {
@@ -265,6 +270,42 @@ void MapBgfxGlobeSurface::setMapVisible(bool visible)
 void MapBgfxGlobeSurface::setHillshadeVisible(bool visible)
 {
     this->hillshade_visible = visible;
+}
+
+std::pair<double, double> MapBgfxGlobeSurface::tileDepthM(const MapGlobeSurfaceTile &tile, const QVector3D &eye,
+                                                          const QVector3D &forward) const
+{
+    const std::pair<double, double> anywhere{-std::numeric_limits<double>::max(), std::numeric_limits<double>::max()};
+    QVector3D middle;
+    double reach = 0.0;
+    if (tile.terrain_ray_bounds_valid)
+    {
+        middle = 0.5f * (tile.terrain_ray_bounds_min + tile.terrain_ray_bounds_max);
+        const QVector3D half = 0.5f * (tile.terrain_ray_bounds_max - tile.terrain_ray_bounds_min);
+        reach = std::abs(double(half.x() * forward.x())) + std::abs(double(half.y() * forward.y()))
+            + std::abs(double(half.z() * forward.z()));
+    }
+    else
+    {
+        // Still flat, without bounds: around its corners.
+        const QVector<MapGlobeSurfaceVertex> &vertices = this->surface_preparation.windowVertices();
+        const qsizetype cells = tile.grid_cell_count, first = tile.first_vertex, row = cells + 1;
+        if (cells < 1 || first < 0 || first + row * row > vertices.size())
+            return anywhere;
+        std::array<QVector3D, 4> corners;
+        const std::array<qsizetype, 4> places{0, cells, row * cells, row * row - 1};
+        for (std::size_t i = 0; i < corners.size(); ++i)
+        {
+            const MapGlobeSurfaceVertex &vertex = vertices.at(first + places[i]);
+            corners[i] = QVector3D(vertex.x, vertex.y, vertex.z);
+            middle += 0.25f * corners[i];
+        }
+        for (const QVector3D &corner : corners)
+            reach = std::max(reach, double((corner - middle).length()));
+    }
+    const double depth = double(QVector3D::dotProduct(middle - eye, forward));
+    reach *= 1.1; // what hangs below the edges
+    return {depth - reach, depth + reach};
 }
 
 int MapBgfxGlobeSurface::drawDepth(bgfx::ViewId view, const QMatrix4x4 &clip, double longitude,
@@ -629,6 +670,7 @@ MapBgfxGlobeSurface::FrameResult MapBgfxGlobeSurface::render(
     // Canonical OpenGL clip space (z in [-w, w]); Direct3D, Vulkan and Metal
     // expect [0, w]: z' = (z + w) / 2.
     const bgfx::Caps *caps = bgfx::getCaps();
+    std::vector<MapGlobeCamera::DepthRange> ranges = camera.depthRanges();
     if (caps != nullptr && !caps->homogeneousDepth)
     {
         const QMatrix4x4 depth_correction(1.0f, 0.0f, 0.0f, 0.0f,
@@ -636,6 +678,8 @@ MapBgfxGlobeSurface::FrameResult MapBgfxGlobeSurface::render(
                                           0.0f, 0.0f, 0.5f, 0.5f,
                                           0.0f, 0.0f, 0.0f, 1.0f);
         view_projection = depth_correction * view_projection;
+        for (MapGlobeCamera::DepthRange &range : ranges)
+            range.view_projection = depth_correction * range.view_projection;
     }
     // QMatrix4x4 stores column-major, as bgfx's mul(matrix, vector) expects.
     const float *matrix = view_projection.constData();
@@ -669,28 +713,32 @@ MapBgfxGlobeSurface::FrameResult MapBgfxGlobeSurface::render(
         // The sky first (the view is sequential): the surface covers it.
         if (this->sky_gpu.ready())
             drawSky(view, camera_basis, camera.renderOriginEcef(), inputs.logical_viewport);
-        // Caps and per-tile imagery now submit through the shared Render GPU.
-        for (const MapGlobeSurfaceTile &tile : this->surface_preparation.capTiles())
-        {
-            if (tile.index_count <= 0)
-                continue;
-            this->terrain_gpu.drawCap(view, this->terrain_buffers.caps(),
-                                      this->terrain_buffers.capIndices(),
-                                      std::uint32_t(tile.first_index),
-                                      std::uint32_t(tile.index_count), gpu_frame);
-        }
         const QVector<MapGlobeSurfaceTile> &tiles = this->surface_preparation.windowTiles();
-        if (!this->window_upload_pending && bgfx::isValid(this->terrain_buffers.window()))
+        const bool window_drawn = !this->window_upload_pending && bgfx::isValid(this->terrain_buffers.window());
+        std::vector<std::pair<double, double>> depths;
+        for (qsizetype index = 0; !ranges.empty() && window_drawn && index < tiles.size(); ++index)
+            depths.push_back(tileDepthM(tiles.at(index), camera_basis.eye, forward));
+        const std::function<bgfx::IndexBufferHandle(const MapGlobeSurfaceTile &)> indices_of =
+            [this](const MapGlobeSurfaceTile &tile) -> bgfx::IndexBufferHandle
+        {
+            if (tile.index_count <= 0 || tile.vertex_count <= 0)
+                return BGFX_INVALID_HANDLE;
+            return tile.adaptive_indices.isEmpty()
+                ? this->tile_index_pool.get(tile.grid_cell_count)
+                : this->tile_index_pool.getAdaptive(tile.adaptive_index_revision,
+                    {tile.adaptive_indices.constData(), std::size_t(tile.adaptive_indices.size())});
+        };
+        std::vector<bool> counted(std::size_t(tiles.size()), false);
+        // Of one depth range, or all.
+        const std::function<void(const MapGlobeCamera::DepthRange *, const MapBgfxGlobeTerrainGpu::Frame &)> draw_tiles =
+            [&](const MapGlobeCamera::DepthRange *range, const MapBgfxGlobeTerrainGpu::Frame &range_frame)
         {
             for (qsizetype index = 0; index < tiles.size(); ++index)
             {
                 const MapGlobeSurfaceTile &tile = tiles.at(index);
-                if (tile.index_count <= 0 || tile.vertex_count <= 0)
+                if (range && (depths[std::size_t(index)].second < range->near_m || depths[std::size_t(index)].first > range->far_m))
                     continue;
-                const bgfx::IndexBufferHandle tile_indices = tile.adaptive_indices.isEmpty()
-                    ? this->tile_index_pool.get(tile.grid_cell_count)
-                    : this->tile_index_pool.getAdaptive(tile.adaptive_index_revision,
-                        {tile.adaptive_indices.constData(), std::size_t(tile.adaptive_indices.size())});
+                const bgfx::IndexBufferHandle tile_indices = indices_of(tile);
                 if (!bgfx::isValid(tile_indices))
                     continue;
                 const TileImagery &state = this->window_imagery.at(index);
@@ -719,8 +767,11 @@ MapBgfxGlobeSurface::FrameResult MapBgfxGlobeSurface::render(
                                                std::uint32_t(tile.first_vertex),
                                                std::uint32_t(tile.vertex_count),
                                                tile_indices, state.texture,
-                                               state.uniform, gpu_frame, overlay, shadow))
+                                               state.uniform, range_frame, overlay, shadow))
                 {
+                    if (counted[std::size_t(index)])
+                        continue; // in more than one range
+                    counted[std::size_t(index)] = true;
                     ++result.tiles_drawn;
                     if (diagnostics)
                     {
@@ -744,7 +795,46 @@ MapBgfxGlobeSurface::FrameResult MapBgfxGlobeSurface::render(
                     }
                 }
             }
+        };
+        const std::function<void(const MapBgfxGlobeTerrainGpu::Frame &)> draw_caps =
+            [&](const MapBgfxGlobeTerrainGpu::Frame &range_frame)
+        {
+            for (const MapGlobeSurfaceTile &tile : this->surface_preparation.capTiles())
+            {
+                if (tile.index_count <= 0)
+                    continue;
+                this->terrain_gpu.drawCap(view, this->terrain_buffers.caps(),
+                                          this->terrain_buffers.capIndices(),
+                                          std::uint32_t(tile.first_index),
+                                          std::uint32_t(tile.index_count), range_frame);
+            }
+        };
+        // The farthest range first, each as if nothing had been drawn before. What comes
+        // after the terrain is drawn over the whole depth again, so that needs the
+        // terrain's depth there.
+        for (const MapGlobeCamera::DepthRange &range : ranges)
+        {
+            MapBgfxGlobeTerrainGpu::Frame range_frame = gpu_frame;
+            std::copy_n(range.view_projection.constData(), 16, range_frame.view_projection.begin());
+            draw_caps(range_frame);
+            if (window_drawn)
+                draw_tiles(&range, range_frame);
+            this->terrain_gpu.resetDepth(view);
         }
+        if (ranges.empty())
+        {
+            draw_caps(gpu_frame);
+            if (window_drawn)
+                draw_tiles(nullptr, gpu_frame);
+        }
+        else if (window_drawn)
+            for (const MapGlobeSurfaceTile &tile : tiles)
+            {
+                const bgfx::IndexBufferHandle tile_indices = indices_of(tile);
+                if (bgfx::isValid(tile_indices))
+                    this->terrain_gpu.drawTileDepth(view, this->terrain_buffers.window(), std::uint32_t(tile.first_vertex),
+                                                    std::uint32_t(tile.vertex_count), tile_indices, gpu_frame);
+            }
     }
     // Wireframe is also supported when map imagery is hidden.
     const QVector<MapGlobeSurfaceWireframeVertex> &wireframe =

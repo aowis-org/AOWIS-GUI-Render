@@ -44,6 +44,16 @@ bool MapBgfxGlobeTerrainGpu::initialize(ProgramLoader load_program,
     this->tile_sampler = bgfx::createUniform("s_globe_tile", bgfx::UniformType::Sampler);
     this->missing_texture = solidTexture(missing_rgba);
     this->cap_texture = solidTexture(cap_rgba);
+    bgfx::VertexLayout layout;
+    layout.begin()
+        .add(bgfx::Attrib::Position, 3, bgfx::AttribType::Float)
+        .add(bgfx::Attrib::TexCoord0, 2, bgfx::AttribType::Float)
+        .add(bgfx::Attrib::Normal, 3, bgfx::AttribType::Float)
+        .end();
+    constexpr std::array<float, 24> whole_view_triangle{-1, -1, 1, 0, 0, 0, 0, 1, 3, -1, 1, 0, 0, 0, 0, 1,
+                                                        -1, 3, 1, 0, 0, 0, 0, 1};
+    this->whole_view = bgfx::createVertexBuffer(
+        bgfx::copy(whole_view_triangle.data(), std::uint32_t(sizeof(whole_view_triangle))), layout);
     if (!this->ready())
     {
         this->release();
@@ -74,7 +84,7 @@ bool MapBgfxGlobeTerrainGpu::ready() const
         && bgfx::isValid(this->background_uniform) && bgfx::isValid(this->origin_uniform)
         && bgfx::isValid(this->light_uniform) && bgfx::isValid(this->shading_uniform)
         && bgfx::isValid(this->tile_sampler) && bgfx::isValid(this->missing_texture)
-        && bgfx::isValid(this->cap_texture);
+        && bgfx::isValid(this->cap_texture) && bgfx::isValid(this->whole_view);
 }
 
 bool MapBgfxGlobeTerrainGpu::shadowReady() const
@@ -99,6 +109,7 @@ void MapBgfxGlobeTerrainGpu::releaseShadow()
 void MapBgfxGlobeTerrainGpu::release()
 {
     releaseShadow();
+    destroyHandle(&this->whole_view);
     destroyHandle(&this->missing_texture);
     destroyHandle(&this->cap_texture);
     destroyHandle(&this->tile_sampler);
@@ -204,7 +215,21 @@ bool MapBgfxGlobeTerrainGpu::drawTileDepth(bgfx::ViewId view,
     bgfx::setIndexBuffer(indices);
     bgfx::setTexture(0, this->tile_sampler, this->missing_texture, std::uint32_t(kTileSamplerFlags));
     bindSurface(frame, kWholeTexture);
-    bgfx::setState(BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LEQUAL);
+    bgfx::setState(BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LEQUAL | BGFX_STATE_MSAA);
+    bgfx::submit(view, this->surface_program);
+    return true;
+}
+
+bool MapBgfxGlobeTerrainGpu::resetDepth(bgfx::ViewId view) const
+{
+    if (!ready())
+        return false;
+    Frame frame;
+    frame.view_projection = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    bgfx::setVertexBuffer(0, this->whole_view);
+    bgfx::setTexture(0, this->tile_sampler, this->missing_texture, std::uint32_t(kTileSamplerFlags));
+    bindSurface(frame, kWholeTexture);
+    bgfx::setState(BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_ALWAYS | BGFX_STATE_MSAA);
     bgfx::submit(view, this->surface_program);
     return true;
 }

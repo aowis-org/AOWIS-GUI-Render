@@ -535,6 +535,16 @@ uniforms, the missing-imagery and polar-cap textures and the draw submission;
   (flat 100 -> 100, facing the light 133 (formula 133.1), facing away 20
   (20.0), off 100); normal tests (slope direction and size, no seam across
   a DEM tile border with the neighbour carried, missing-neighbour mask).
+* Depth: from 0.1 m before the eyes to the horizon one depth buffer is not enough.
+  24 bits are 60 m at a distance of 10 km, and rounding relative to the render
+  origin costs as much or more, so the skirts and the far side of a hill showed through its
+  front and flickered. The terrain is therefore drawn in ranges
+  (`MapGlobeCamera::depthRanges()`, each ending at most 300 times as far away as it
+  begins), the farthest first. Each uses the whole depth, which
+  `MapBgfxGlobeTerrainGpu::resetDepth()` clears in between without another view, and
+  is cut off by its near and far plane; a tile is drawn in every range it reaches into.
+  At the end the depth of all tiles is drawn once more with the camera's ordinary
+  matrix, for everything that comes after the terrain.
 * GPU: window and cap vertices in dynamic buffers (window: the pool, patched
   per new tile and finished mesh; caps: full upload on a rebuild), one
   indexed draw per tile, depth test and write LessEqual. In the default regular-grid path, window tiles have no index buffer

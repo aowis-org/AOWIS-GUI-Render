@@ -64,10 +64,13 @@ public:
                   bgfx::IndexBufferHandle indices, bgfx::TextureHandle imagery,
                   const float *tile_rect, const Frame &frame,
                   const Heatmap *heatmap = nullptr, const Shadow *shadow = nullptr) const;
-    // Only the depth of a tile, for a target of its own (ambient occlusion).
+    // Only the depth of a tile: for a target of its own (ambient occlusion), or under
+    // what is drawn after it.
     bool drawTileDepth(bgfx::ViewId view, bgfx::DynamicVertexBufferHandle vertices,
                        std::uint32_t first_vertex, std::uint32_t vertex_count,
                        bgfx::IndexBufferHandle indices, const Frame &frame) const;
+    // As if nothing had been drawn in this view so far, but the picture stays.
+    bool resetDepth(bgfx::ViewId view) const;
     bool drawWireframe(bgfx::ViewId view, bgfx::DynamicVertexBufferHandle vertices,
                        std::uint32_t vertex_count, const Frame &frame) const;
 
@@ -93,6 +96,7 @@ private:
     bgfx::UniformHandle tile_sampler = BGFX_INVALID_HANDLE;
     bgfx::TextureHandle missing_texture = BGFX_INVALID_HANDLE;
     bgfx::TextureHandle cap_texture = BGFX_INVALID_HANDLE;
+    bgfx::VertexBufferHandle whole_view = BGFX_INVALID_HANDLE; // a triangle at the far plane
 };
 
 #endif // MAP_BGFX_GLOBE_TERRAIN_GPU_H
