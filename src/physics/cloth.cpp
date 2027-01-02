@@ -109,6 +109,7 @@ struct Cloth::Impl {
     };
     static Entry entered(JPH::Vec3Arg from, JPH::Vec3Arg direction, JPH::Vec3Arg a, JPH::Vec3Arg b, float radius);
     static float width(std::span<const float> widths, float height);
+    float pressed(JPH::Vec3Arg at, const Obstacle &one, std::span<const Obstacle> body, JPH::Vec3Arg towards) const;
     void giveWay(JPH::SoftBodyMotionProperties &cloth, std::span<const Obstacle> obstacles, std::span<const Obstacle> body, const Motion &motion, float step) const;
     struct Solid {
         JPH::BodyID body;
@@ -349,6 +350,23 @@ Cloth::Impl::Entry Cloth::Impl::entered(JPH::Vec3Arg from, JPH::Vec3Arg directio
     return first;
 }
 
+// How far a place has to go that way to get past it, at most up to the body.
+float Cloth::Impl::pressed(JPH::Vec3Arg at, const Obstacle &one, std::span<const Obstacle> body, JPH::Vec3Arg towards) const {
+    constexpr float Beyond = 3.0f, FarthestM = 0.35f, ApartM = 0.008f;
+    const Entry back = entered(at + Beyond * towards, -towards, JPH::Vec3(one.from[0], one.from[1], one.from[2]),
+                               JPH::Vec3(one.to[0], one.to[1], one.to[2]), one.radius + ApartM);
+    const float past = Beyond - back.way;
+    if (!(back.way < Beyond) || past > FarthestM) return 0.0f;
+    const float middle = std::clamp(back.depth / 0.5f, 0.0f, 1.0f);
+    float way = middle * middle * (3.0f - 2.0f * middle) * past;
+    for (const Obstacle &limb : body) {
+        const Entry skin = entered(at, towards, JPH::Vec3(limb.from[0], limb.from[1], limb.from[2]),
+                                   JPH::Vec3(limb.to[0], limb.to[1], limb.to[2]), limb.radius + this->material.thickness_m + 0.002f);
+        way = std::min(way, skin.way);
+    }
+    return std::max(0.0f, way);
+}
+
 void Cloth::Impl::giveWay(JPH::SoftBodyMotionProperties &cloth, std::span<const Obstacle> obstacles, std::span<const Obstacle> body, const Motion &motion, float step) const {
     // So fast at most, however suddenly somebody is there.
     constexpr float MostMps = 3.0f, ApartM = 0.012f, ClosestM = 0.11f, Softly = 0.6f, Rubs = 0.85f;
@@ -397,6 +415,11 @@ void Cloth::Impl::giveWay(JPH::SoftBodyMotionProperties &cloth, std::span<const 
         else
             for (const Obstacle &one : obstacles) {
                 if (!(this->heights[i] < one.below)) continue;
+                const JPH::Vec3 towards(one.towards[0], one.towards[1], one.towards[2]);
+                if (towards.LengthSq() > 0.25f) {
+                    at += pressed(at, one, body, towards) * towards;
+                    continue;
+                }
                 const JPH::Vec3 from(one.from[0], one.from[1], one.from[2]), bone = JPH::Vec3(one.to[0], one.to[1], one.to[2]) - from;
                 const float share = std::clamp((at - from).Dot(bone) / std::max(1.0e-8f, bone.LengthSq()), 0.0f, 1.0f);
                 const JPH::Vec3 off = at - from - share * bone;
@@ -546,7 +569,7 @@ bool Cloth::advance(double seconds, std::span<const Transform> joints, const Mot
         if (!std::all_of(joint.begin(), joint.end(), [](float v) { return std::isfinite(v) && std::abs(v) < 100.0f; }))
             return false;
     for (const Obstacle &one : motion.obstacles)
-        if (!finite(one.from) || !finite(one.to) || !(one.radius >= 0.0f && one.radius < 10.0f)) return false;
+        if (!finite(one.from) || !finite(one.to) || !finite(one.towards) || !(one.radius >= 0.0f && one.radius < 10.0f)) return false;
     for (const Hanging &other : motion.others)
         if (!finite(other.foot)) return false;
     JPH::BodyInterface &interface = own.system.GetBodyInterface();

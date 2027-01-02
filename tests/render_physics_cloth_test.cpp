@@ -428,6 +428,39 @@ int main()
         near.obstacles = nowhere;
         check(!beside.advance(1.0 / 60, pose(0), near), "refuses obstacles nowhere");
     }
+    // A hand that presses one way: the cloth ends up on that side of it, although it began on
+    // the other, and comes to rest.
+    {
+        Cloth under(model.vertices, model.triangles, model.poles, 3);
+        Cloth::Motion press;
+        press.restart = true;
+        under.advance(1.0 / 60, pose(0), press);
+        press.restart = false;
+        press.reach = 3.0;
+        const std::function<double()> over = [&]()
+        {
+            std::vector<Cloth::Point> now;
+            under.positions(now);
+            double most = -1.0;
+            for (const Cloth::Point &p : now)
+                if (std::abs(p[2]) < 0.05f && std::abs(p[1] - 0.5f) < 0.035f)
+                    most = std::max(most, double(p[0]));
+            return most;
+        };
+        for (int i = 0; i < 60; ++i)
+            under.advance(1.0 / 60, pose(0), press);
+        const double free = over();
+        const std::array<Cloth::Obstacle, 1> hand{{{{float(free) - 0.08f, 0.5f, -0.1f}, {float(free) - 0.08f, 0.5f, 0.1f}, 0.06f, 1.0e9f, {-1, 0, 0}}}};
+        press.obstacles = hand;
+        for (int i = 0; i < 180; ++i)
+            check(under.advance(1.0 / 60, pose(0), press), "goes on under a hand");
+        std::printf("under a hand: %.3f m, free %.3f m\n", over(), free);
+        check(over() < free - 0.09, "stays below the hand");
+        press.obstacles = {};
+        for (int i = 0; i < 240; ++i)
+            under.advance(1.0 / 60, pose(0), press);
+        check(over() > free - 0.05, "and comes back without it");
+    }
     // Turning on the spot beside somebody it turns along instead of winding itself up.
     {
         Cloth turned(model.vertices, model.triangles, model.poles, 3);

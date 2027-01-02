@@ -318,7 +318,7 @@ A long fall goes over into `air`, which is also what a figure without `jump` sho
 
 Everybody breathes (`MapGlobeExertion`): 13 breaths a minute at rest, up to 44 and deeper after running, climbing,
 crawling or jumping, and it takes a while to get calm again. Running flat out exhausts within a minute; who then
-stands still leans on his knees, later puts his hands on his hips, and is off at once when he moves.
+stands still leans on his knees (loose cloth stays between hand and leg), later puts his hands on his hips, and is off at once when he moves.
 `mapGlobeBreathe()` and `mapGlobeCatchBreath()` turn this into movement on top of the clips, for every figure with
 the joint names of the built-in one; no clip is needed.
 
@@ -443,7 +443,7 @@ facing him, a click opens his menu (`openPersonMenu()`, `closePersonMenu()`, `Ac
   (`mapGlobePassengerSeats()`), those who have been there longest first: one next to the driver, on the motorbike
   behind him, and in the SHERP six more on the two benches in the rear. The others stay behind and
   are back after getting off. In the closed cabin of the SHERP cloth and hair are simulated for a moment after
-  sitting down and then only carried along.
+  sitting down and then only carried along, whatever the camera does, until they get out.
 - *Remove*.
 - *Place*: his hips go to the middle of the view, at most 15 m away, with his feet on the ground below
   (`placingPerson()`). The nearest he comes is where the bodies of the

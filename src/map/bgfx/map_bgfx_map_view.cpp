@@ -1066,26 +1066,35 @@ void MapBgfxMapView::PlayerFigure::advanceLoose(std::span<const QMatrix4x4> matr
     constexpr double CarriedM = 30.0, MarginM = 2.0;
     constexpr double SeldomM = 8.0, SeldomS = 1.0 / 30.0;
     constexpr double AllStrandsM = 5.0, FewestStrands = 0.2;
-    constexpr double SettlingS = 1.5;
     this->gpu.setFibreShare(float(std::clamp(AllStrandsM / std::max(distance_m, 0.1), FewestStrands, 1.0)));
     this->loose_seconds += this->cloth_seconds;
     this->cloth_seconds = 0.0;
+    // In a closed cabin it settles once and then goes along with him as it is,
+    // wherever it is looked at from, until he gets out.
+    if (still)
+    {
+        if (settled())
+            this->loose = Loose::AsBefore;
+        else
+        {
+            constexpr double LongestStepS = 0.1;
+            const double step = std::min(this->loose_seconds, LongestStepS);
+            this->settled_seconds += step;
+            this->cloth.leaveFibresToOthers(this->gpu.posedByCard());
+            this->cloth.advance(step, matrices, heading_deg, 0.0, 0.0, 0.0, false, 0.0);
+            this->loose = Loose::Moved;
+        }
+        this->loose_seconds = 0.0;
+        return;
+    }
     if (distance_m > (this->loose == Loose::Carried ? CarriedM - MarginM : CarriedM + MarginM))
     {
         if (this->loose != Loose::Carried)
             this->cloth.restart(); // where it is the next time
         this->loose = Loose::Carried;
-        this->loose_seconds = this->settled_seconds = 0.0;
-        return;
-    }
-    // Nothing to see of it inside: once it hangs, it goes along with him as it is.
-    if (still && this->settled_seconds >= SettlingS)
-    {
-        this->loose = Loose::AsBefore;
         this->loose_seconds = 0.0;
         return;
     }
-    this->settled_seconds = still ? this->settled_seconds + this->loose_seconds : 0.0;
     // A little early rather than a whole picture late.
     if (distance_m > SeldomM && this->loose != Loose::Carried && this->loose_seconds > 0.0 && this->loose_seconds < 0.8 * SeldomS)
     {
@@ -1223,8 +1232,13 @@ void MapBgfxMapView::advancePlayerFigure(const MapGlobeWalking &walking, double 
         figure.fallen.reset();
         figure.animator.beginIdling(1);
         this->player_animation.reset();
-        if (!this->terrain_physics.seatedFigureVisible() && this->own_view != OwnView::Seated)
+        const bool shown = this->terrain_physics.seatedFigureVisible() || this->own_view == OwnView::Seated;
+        // Looking through his eyes for a while is not getting out of the closed cabin.
+        const bool inside = this->terrain_physics.drivingVehicle() && this->terrain_physics.occupiedKind() == MapGlobeVehicleKind::Sherp;
+        if (!shown && !inside)
             figure.seated = false;
+        else if (!shown && figure.seated && figure.settled())
+            figure.cloth_seconds = 0.0;
         else if (seconds > 0.0)
             settleSeatedFigure(figure, seconds);
         return;
@@ -1780,7 +1794,7 @@ void MapBgfxMapView::copyFigure(PlayerFigure &figure, const PlayerFigure &from, 
     else
         figure.cloth.build(figure.asset);
     figure.cloth.restart();
-    figure.cloth_seconds = 0.0;
+    figure.cloth_seconds = figure.settled_seconds = 0.0;
     figure.surface = look.surface;
     figure.ragdoll = look.ragdoll;
     figure.face.bind(figure.asset, face);
@@ -2509,7 +2523,11 @@ void MapBgfxMapView::appendSeatedFigures(const MapGlobeVehiclePlacement &vehicle
         return;
     const MapBgfxGlobeVehicleDrawPose pose = poses.back();
     const bool own = this->own_view == OwnView::Seated;
-    if (this->terrain_physics.seatedFigureVisible() || own)
+    const bool shown = this->terrain_physics.seatedFigureVisible() || own;
+    // In the closed cabin his hair and cloth settle right after sitting down, also unseen.
+    const bool settles = vehicle.kind == MapGlobeVehicleKind::Sherp && this->player_figure.ready
+        && !(this->player_figure.seated && this->player_figure.settled());
+    if (shown || settles)
     {
         MapGlobeSeat seat = mapGlobeSeat(vehicle.kind);
         if (vehicle.kind == MapGlobeVehicleKind::Motorbike && vehicle.wheel_states && this->motorbike_gpu.wheelRig())
@@ -2519,8 +2537,10 @@ void MapBgfxMapView::appendSeatedFigures(const MapGlobeVehiclePlacement &vehicle
         {
             const std::size_t before = poses.size();
             appendSeatedFigure(this->player_figure, seat, vehicle, pose, poses);
-            if (poses.size() > before)
+            if (poses.size() > before && shown)
                 poses.back().without_head = own;
+            else
+                poses.resize(before);
         }
     }
     // The passengers are also seen from the driver's own eyes.
@@ -2684,7 +2704,7 @@ void MapBgfxMapView::appendFiguresOnFoot(std::vector<MapBgfxGlobeVehicleDrawPose
         PlayerFigure &figure = *step.figure;
         figure.cloth.sit(false);
         // Bent over, cloth has to follow the legs as well.
-        figure.cloth.lie(figure.animator.posture().low() > 0.0 || figure.animator.leansOnKnees());
+        figure.cloth.lie(figure.animator.posture().low() > 0.0 || figure.animator.leansOnKnees(), figure.animator.posture().low() <= 0.0);
         if (figure.fallen && figure.ragdoll && figure.ragdoll->ready())
         {
             step.matrices = fallenPose(figure);

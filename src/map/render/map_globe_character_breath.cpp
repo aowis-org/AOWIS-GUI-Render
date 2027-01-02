@@ -165,6 +165,17 @@ void mapGlobeCatchBreath(const MapGlobeVehicleAsset &asset, std::vector<QMatrix4
             }
         }
     };
+    // Loose cloth over the legs lies between hand and knee.
+    float above_leg = 0.215f * thigh_length;
+    const std::function<bool(const MapGlobeVehiclePrimitive &)> loose = [](const MapGlobeVehiclePrimitive &one) { return !one.clothFreedom.empty(); };
+    if (std::any_of(asset.meshes.begin(), asset.meshes.end(),
+                    [&loose](const QVector<MapGlobeVehiclePrimitive> &mesh) { return std::any_of(mesh.begin(), mesh.end(), loose); }))
+        for (const MapGlobeVehicleSkin::Collider &collider : asset.skin.clothColliders)
+            if (!collider.fibres && asset.skin.nodes.at(std::size_t(collider.slot)) == limbs[0].thigh)
+            {
+                constexpr float HandAndClothM = 0.050f;
+                above_leg = std::max(above_leg, collider.radius + HandAndClothM);
+            }
     struct Hold { QVector3D wrist, reach, thumb, elbow; };
     const std::function<Hold(std::size_t, bool)> hold = [&](std::size_t s, bool knee)
     {
@@ -175,7 +186,7 @@ void mapGlobeCatchBreath(const MapGlobeVehicleAsset &asset, std::vector<QMatrix4
             // The heel of the hand above the knee, the fingers over it and a little inwards.
             const QVector3D hip = moved[std::size_t(one.thigh)].map(at(one.thigh)), cap = moved[std::size_t(one.thigh)].map(at(one.calf));
             const QVector3D along = (cap - hip).normalized(), above = across({0, 1, 0.9f}, along);
-            return Hold{cap - along * 0.30f * thigh_length + above * 0.215f * thigh_length + QVector3D(0.012f * out, 0, 0),
+            return Hold{cap - along * 0.30f * thigh_length + above * above_leg + QVector3D(0.012f * out, 0, 0),
                         along - QVector3D(0.18f * out, 0.10f, 0), QVector3D(-out, 0, 0.1f), QVector3D(0.75f * out, 0.1f, -0.65f)};
         }
         // On the crest of the hip, fingers forwards and down, the thumb behind.

@@ -80,6 +80,10 @@ public:
         // Only what is below this height at rest gives way: the figure's own hands
         // push only the lower part of its cloth.
         float below = 1.0e9f;
+        // It presses this way (unit vector), for instance a hand on a knee: the cloth has to
+        // stay on that side of it, unless the figure itself is in the way. 0: any side.
+        // Not with Motion::around.
+        Point towards{};
     };
     // Cloth of another figure that stands at foot. Where both overlap, they are pushed
     // apart half-way.

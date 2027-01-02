@@ -236,8 +236,13 @@ void MapGlobeCharacterHands::bind(const MapGlobeVehicleAsset &asset)
 
 void MapGlobeCharacterHands::keepOut(std::vector<QMatrix4x4> &skin) const
 {
-    constexpr float Upright = 0.85f;
-    if (this->cloth.empty() || this->pelvis >= skin.size() || skin[this->pelvis].mapVector(QVector3D(0, 1, 0)).y() < Upright)
+    // Less and less while he bends down, or the arms would jerk.
+    constexpr float Bent = 0.88f, Upright = 0.97f;
+    if (this->cloth.empty() || this->pelvis >= skin.size())
+        return;
+    const float upright = std::clamp((skin[this->pelvis].mapVector(QVector3D(0, 1, 0)).y() - Bent) / (Upright - Bent), 0.0f, 1.0f);
+    const float counts = upright * upright * (3.0f - 2.0f * upright);
+    if (!(counts > 0.0f))
         return;
     // Arms are only ever turned upwards.
     constexpr float BelowM = 0.10f;
@@ -295,6 +300,8 @@ void MapGlobeCharacterHands::keepOut(std::vector<QMatrix4x4> &skin) const
                 break;
             moved = turnedAbout(QQuaternion::rotationTo(wrist - shoulder, wrist + push - shoulder), shoulder) * moved;
         }
+        if (counts < 1.0f)
+            moved = turnedAbout(QQuaternion::slerp(QQuaternion(), QQuaternion::fromRotationMatrix(moved.normalMatrix()), counts), shoulder);
         for (std::size_t slot : arm.all)
             skin[slot] = moved * skin[slot];
         // Then the hand is turned along the surface.
@@ -308,7 +315,7 @@ void MapGlobeCharacterHands::keepOut(std::vector<QMatrix4x4> &skin) const
             {
                 const Outline::Inside in = outline.inside(place.first, place.second);
                 const QVector3D along = place.first - wrist;
-                const float sine = std::min(MostTurned, gently(in.depth) / std::max(0.03f, along.length()));
+                const float sine = counts * std::min(MostTurned, gently(in.depth) / std::max(0.03f, along.length()));
                 const QVector3D axis = QVector3D::crossProduct(along, in.out);
                 if (sine > most && axis.lengthSquared() > 1.0e-8f)
                 {

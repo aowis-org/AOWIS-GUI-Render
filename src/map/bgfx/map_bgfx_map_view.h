@@ -924,6 +924,7 @@ private:
         bool airborne = false;
         bool seated = false; // as shown last
         double settled_seconds = 0.0; // hair and cloth, since he sat down in a closed cabin
+        bool settled() const { return this->settled_seconds >= 1.5; }
         double rest_seconds = 0.0; // since the vehicle stopped
         MapGlobeExertion exertion;
         std::optional<GeoWgs84Ellipsoid::EcefPositionD> exerted_at; // where he was on his feet last

@@ -43,7 +43,8 @@ public:
     void sit(bool seated, bool astride = false, std::span<const Support> supports = {});
     // On hands and knees or flat on the ground it is limp in the same way and lies on
     // the ground. It goes over from one to the other without a break.
-    void lie(bool lying);
+    // leaning: bent over, with the hands on the knees. They press the cloth against the legs.
+    void lie(bool lying, bool leaning = false);
     // Somebody is thrown about, maybe down a slope, faster than the origin of his
     // model follows: cloth and fibres then move with the hips, and up is not always
     // the model's. Ground as a point and the direction away from it, none while it is
