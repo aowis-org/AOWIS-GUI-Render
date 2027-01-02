@@ -132,7 +132,36 @@ std::vector<MapGlobeSeatSupport> mapGlobeSeatSupports(const MapGlobeSeat &seat, 
     return result;
 }
 
-std::optional<MapGlobeSeat> mapGlobePassengerSeat(MapGlobeVehicleKind kind)
+namespace
+{
+// Somebody on a low bench along the side of the SHERP, knees up and hands on them.
+MapGlobeSeat benchSeat(float side, float along, float facing_deg)
+{
+    MapGlobeSeat seat;
+    seat.hip = {side * 0.470f, 1.450f, along};
+    seat.facing_deg = -side * facing_deg;
+    seat.lean_deg = 4.0f;
+    seat.most_lean_deg = -0.5f; // the wall is right behind him
+    seat.headroom_y = along < -1.0f ? 2.350f : 2.385f;
+    seat.most_wind_mps = 0.6f;
+    // Short of the feet opposite; those who turn back put one foot past the engine.
+    for (std::size_t s = 0; s < 2; ++s)
+    {
+        const float outwards = s == 0 ? -1.0f : 1.0f;
+        const float reach = facing_deg <= 90.0f ? 0.370f : outwards == side ? 0.520f : 0.400f;
+        MapGlobeSeat::Hand &hand = seat.hands[s];
+        hand.grip = seat.hip + QVector3D(outwards * 0.130f, 0.215f, 0.275f);
+        hand.thumb = QVector3D(-outwards * 0.95f, 0.0f, 0.30f).normalized();
+        hand.reach = {-outwards * 0.15f, 0.10f, 0.95f};
+        hand.fist = 0.12f;
+        hand.elbow = {outwards * 0.45f, -0.60f, -0.50f};
+        seat.feet[s] = {{seat.hip.x() + outwards * 0.095f, 1.122f, seat.hip.z() + reach}, 0.0f, {outwards * 0.10f, 0.90f, 0.40f}};
+    }
+    return seat;
+}
+}
+
+std::vector<MapGlobeSeat> mapGlobePassengerSeats(MapGlobeVehicleKind kind)
 {
     if (kind == MapGlobeVehicleKind::Motorbike)
     {
@@ -151,7 +180,7 @@ std::optional<MapGlobeSeat> mapGlobePassengerSeat(MapGlobeVehicleKind kind)
             hand.elbow = {s * 0.85f, -0.45f, -0.20f};
             seat.feet[side] = {{s * 0.225f, 0.512f, -0.350f}, -4.0f, {s * 0.60f, 0.45f, 0.70f}};
         }
-        return seat;
+        return {seat};
     }
     // The same seat on the right, feet on the floor and hands on the thighs.
     MapGlobeSeat seat = mapGlobeSeat(kind);
@@ -177,7 +206,31 @@ std::optional<MapGlobeSeat> mapGlobePassengerSeat(MapGlobeVehicleKind kind)
             foot.ball = {foot.ball.x(), 0.46f, 0.34f};
             foot.toe_up_deg = 0.0f;
         }
-    return seat;
+    std::vector<MapGlobeSeat> seats{seat};
+    if (kind == MapGlobeVehicleKind::Sherp)
+    {
+        // Three on each bench. The engine is between the front ones, who turn back past it.
+        for (const float side : {1.0f, -1.0f})
+            seats.push_back(benchSeat(side, -0.76f, 90.0f));
+        for (const float side : {1.0f, -1.0f})
+            seats.push_back(benchSeat(side, -1.22f, 90.0f));
+        for (const float side : {1.0f, -1.0f})
+            seats.push_back(benchSeat(side, -0.17f, 150.0f));
+    }
+    return seats;
+}
+
+QVector3D mapGlobeTurnToSeat(const MapGlobeSeat &seat, QMatrix4x4 &basis)
+{
+    if (seat.facing_deg == 0.0f)
+        return {};
+    const QVector3D right = basis.column(0).toVector3D(), ahead = basis.column(1).toVector3D();
+    const float c = std::cos(seat.facing_deg * Degrees), s = std::sin(seat.facing_deg * Degrees);
+    const QVector3D turned_right = right * c - ahead * s, turned_ahead = ahead * c + right * s;
+    basis.setColumn(0, QVector4D(turned_right, 0.0f));
+    basis.setColumn(1, QVector4D(turned_ahead, 0.0f));
+    // The hips stay where they are.
+    return (right - turned_right) * seat.hip.x() + (ahead - turned_ahead) * seat.hip.z();
 }
 
 void mapGlobeTurnHandlebar(MapGlobeSeat &seat, const QVector3D &pivot, const QVector3D &axis, double steer_radians)

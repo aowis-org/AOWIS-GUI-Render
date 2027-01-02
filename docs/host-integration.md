@@ -439,9 +439,11 @@ facing him, a click opens his menu (`openPersonMenu()`, `closePersonMenu()`, `Ac
   up to others to stay with them for a while.
 - *Follow me* (`MapGlobeCompanion`): walks along the player's track at the player's pace, stops about two
   metres away, keeps apart from the others, steps aside, crouches and crawls with him, jumps where he is stuck
-  and turns up behind the player if he lost touch. The first one takes the passenger seat
-  (`mapGlobePassengerSeat()`), on the motorbike the one behind the driver; the others run along, stay behind and
-  are back after getting off.
+  and turns up behind the player if he lost touch. In a vehicle the followers take the seats there are
+  (`mapGlobePassengerSeats()`), those who have been there longest first: one next to the driver, on the motorbike
+  behind him, and in the SHERP six more on the two benches in the rear. The others stay behind and
+  are back after getting off. In the closed cabin of the SHERP cloth and hair are simulated for a moment after
+  sitting down and then only carried along.
 - *Remove*.
 - *Place*: his hips go to the middle of the view, at most 15 m away, with his feet on the ground below
   (`placingPerson()`). The nearest he comes is where the bodies of the

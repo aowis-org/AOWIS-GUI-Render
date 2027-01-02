@@ -239,7 +239,7 @@ MapBgfxGlobeVehicleShadowFrame MapBgfxGlobeVehicleShadowGpu::bake(
     struct Candidate { std::size_t index; double distance; };
     std::vector<Candidate> candidates;
     for (std::size_t i=0;i<poses.size();++i) {
-        if (poses[i].gpu == nullptr || poses[i].bounds == nullptr) continue;
+        if (poses[i].gpu == nullptr || poses[i].bounds == nullptr || poses[i].sheltered) continue;
         const GeoWgs84Ellipsoid::EcefPositionD &p = poses[i].origin;
         const double distance = std::hypot(p.x-eye.x,p.y-eye.y,p.z-eye.z);
         if (std::isfinite(distance) && distance<=MaxCameraDistanceM)

@@ -17,6 +17,7 @@
 #include <cmath>
 #include <iostream>
 #include <map>
+#include <set>
 #include <vector>
 
 namespace
@@ -239,6 +240,36 @@ void testOnSlope(const Kind &kind, double slope, double heading)
     check(!scene.physics.drivingVehicle() && !scene.walking.boardingVehicle(), kind, slope, heading, "is left");
 }
 
+// Followers fill the seats, everybody his own; the rest waits and all are back afterwards.
+void testPassengers(const Kind &kind, std::size_t seats)
+{
+    using Place = MapGlobeTerrainPhysics::Companion::Place;
+    Scene scene(kind, 0.0, 0.0);
+    if (!scene.prepare())
+    {
+        check(false, kind, 0, 0, "terrain is ready");
+        return;
+    }
+    while (scene.physics.callCompanion())
+        continue;
+    scene.run(2.0);
+    check(scene.toggle(), kind, 0, 0, "can be entered");
+    scene.run(8.0);
+    std::set<std::size_t> taken;
+    std::size_t riding = 0;
+    for (const MapGlobeTerrainPhysics::Companion &one : scene.physics.companions())
+        if (one.place == Place::Riding)
+        {
+            ++riding;
+            taken.insert(one.seat);
+        }
+    check(riding == seats && taken.size() == seats && *taken.rbegin() == seats - 1, kind, 0, 0, "the seats are taken", double(riding));
+    check(scene.toggle(), kind, 0, 0, "can be left");
+    scene.run(8.0);
+    for (const MapGlobeTerrainPhysics::Companion &one : scene.physics.companions())
+        check(one.place == Place::OnFoot, kind, 0, 0, "everybody is back on foot", one.id);
+}
+
 void testWhileRolling(const Kind &kind)
 {
     Scene scene(kind, 0.0, 0.0);
@@ -284,6 +315,7 @@ int main(int argc, char **argv)
                 testOnSlope(kind, slope, heading);
         testWhileRolling(kind);
         testTooFast(kind);
+        testPassengers(kind, kind.kind == MapGlobeVehicleKind::Sherp ? 7 : 1);
     }
     if (failures == 0)
         std::cout << "Vehicles on slopes passed\n";

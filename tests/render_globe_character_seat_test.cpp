@@ -128,9 +128,9 @@ int main()
     // Passengers next to the driver.
     for (const MapGlobeVehicleKind kind : {MapGlobeVehicleKind::Sherp, MapGlobeVehicleKind::Buggy, MapGlobeVehicleKind::DesertBuggy})
     {
-        const std::optional<MapGlobeSeat> seat = mapGlobePassengerSeat(kind);
+        const MapGlobeSeat first = mapGlobePassengerSeats(kind).at(0), *const seat = &first;
         const MapGlobeVehicleAsset asset = person(1.0f);
-        const Sitting sitting{asset, seat ? mapGlobeSeatedPose(asset, *seat, Height) : std::vector<QMatrix4x4>()};
+        const Sitting sitting{asset, mapGlobeSeatedPose(asset, *seat, Height)};
         check(!sitting.matrices.empty() && seat->hip.x() > 0.25f && mapGlobeSeat(kind).hip.x() < -0.25f, "passenger on the right", int(kind));
         if (sitting.matrices.empty())
             continue;
@@ -144,11 +144,48 @@ int main()
             check(off > 0.03f && off < 0.17f && palm.y() > hip.y(), "hands on the thighs", off);
         }
     }
+    // On the benches of the SHERP: under the roof, feet on the floor, everybody in a place of his own.
+    {
+        const std::vector<MapGlobeSeat> seats = mapGlobePassengerSeats(MapGlobeVehicleKind::Sherp);
+        check(seats.size() == 7, "seven passengers", double(seats.size()));
+        std::vector<QVector3D> chests;
+        for (std::size_t i = 0; i < seats.size(); ++i)
+        {
+            const MapGlobeVehicleAsset asset = person(1.0f);
+            const Sitting sitting{asset, mapGlobeSeatedPose(asset, seats[i], Height)};
+            QMatrix4x4 basis;
+            basis.setColumn(1, {0, 0, 1, 0});
+            basis.setColumn(2, {0, 1, 0, 0});
+            const QVector3D by = mapGlobeTurnToSeat(seats[i], basis);
+            const std::function<QVector3D(const QVector3D &)> placed = [&](const QVector3D &v)
+            {
+                return by + basis.mapVector(QVector3D(v.x(), v.z(), v.y()));
+            };
+            check((placed(seats[i].hip) - seats[i].hip).length() < 1e-5f, "turns about his hips", int(i));
+            check(sitting.at("head").y() + (Height - 1.57f) < seats[i].headroom_y + 0.02f, "head under the roof", sitting.at("head").y());
+            chests.push_back(placed(sitting.at("spine2")));
+            for (const QString side : {"_L", "_R"})
+            {
+                const QVector3D toe = sitting.rest("toe" + side);
+                check((sitting.carried("foot" + side, {toe.x(), 0.0f, toe.z()}) - seats[i].feet[side == "_L" ? 0 : 1].ball).length() < 0.05f, "feet on the floor", int(i));
+                if (i > 0)
+                {
+                    const QVector3D knee = placed(sitting.at("calf" + side)), foot = placed(sitting.at("foot" + side));
+                    check(std::abs(knee.x()) < std::abs(seats[i].hip.x()) && knee.x() * seats[i].hip.x() > 0.0f, "knees towards the aisle", knee.x());
+                    check(foot.x() * seats[i].hip.x() > 0.0f && (foot.z() < -0.46f || std::abs(foot.x()) > 0.33f), "feet beside those opposite and clear of the engine", std::abs(foot.x()));
+                }
+            }
+        }
+        for (std::size_t i = 0; i < chests.size(); ++i)
+            for (std::size_t k = 0; k < i; ++k)
+                check((chests[i] - chests[k]).length() > 0.42f, "room between them", (chests[i] - chests[k]).length());
+    }
     // And behind him.
     {
         const MapGlobeVehicleAsset asset = person(1.0f);
-        const std::optional<MapGlobeSeat> seat = mapGlobePassengerSeat(MapGlobeVehicleKind::Motorbike);
-        check(seat.has_value(), "a second seat on the motorbike");
+        const std::vector<MapGlobeSeat> seats = mapGlobePassengerSeats(MapGlobeVehicleKind::Motorbike);
+        check(seats.size() == 1, "a second seat on the motorbike");
+        const MapGlobeSeat *const seat = seats.data();
         const Sitting driver{asset, mapGlobeSeatedPose(asset, mapGlobeSeat(MapGlobeVehicleKind::Motorbike), Height)};
         const Sitting behind{asset, mapGlobeSeatedPose(asset, *seat, Height)};
         check(behind.at("spine2").z() < driver.at("spine2").z() - 0.3f && behind.at("head").z() < driver.at("head").z() - 0.3f, "room between them",

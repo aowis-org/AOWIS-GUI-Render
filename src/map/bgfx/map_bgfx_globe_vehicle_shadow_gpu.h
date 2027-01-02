@@ -27,6 +27,8 @@ struct MapBgfxGlobeVehicleDrawPose
     const MapGlobeVehicleBounds *bounds = nullptr;
     // The player's figure, seen out of its own eyes. Its shadow is complete.
     bool without_head = false;
+    // In a closed cabin: lies in its shadow and needs none of his own.
+    bool sheltered = false;
 };
 
 // Information shared with the main terrain pass. Regions are just a

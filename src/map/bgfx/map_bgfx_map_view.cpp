@@ -1061,11 +1061,12 @@ MapGlobeWalkingStep MapBgfxMapView::advanceWalkingPhysics(
 }
 
 void MapBgfxMapView::PlayerFigure::advanceLoose(std::span<const QMatrix4x4> matrices, double heading_deg, const QVector3D &moving_mps,
-                                                bool airborne_now, double crouch, double distance_m)
+                                                bool airborne_now, double crouch, double distance_m, bool still)
 {
     constexpr double CarriedM = 30.0, MarginM = 2.0;
     constexpr double SeldomM = 8.0, SeldomS = 1.0 / 30.0;
     constexpr double AllStrandsM = 5.0, FewestStrands = 0.2;
+    constexpr double SettlingS = 1.5;
     this->gpu.setFibreShare(float(std::clamp(AllStrandsM / std::max(distance_m, 0.1), FewestStrands, 1.0)));
     this->loose_seconds += this->cloth_seconds;
     this->cloth_seconds = 0.0;
@@ -1074,9 +1075,17 @@ void MapBgfxMapView::PlayerFigure::advanceLoose(std::span<const QMatrix4x4> matr
         if (this->loose != Loose::Carried)
             this->cloth.restart(); // where it is the next time
         this->loose = Loose::Carried;
+        this->loose_seconds = this->settled_seconds = 0.0;
+        return;
+    }
+    // Nothing to see of it inside: once it hangs, it goes along with him as it is.
+    if (still && this->settled_seconds >= SettlingS)
+    {
+        this->loose = Loose::AsBefore;
         this->loose_seconds = 0.0;
         return;
     }
+    this->settled_seconds = still ? this->settled_seconds + this->loose_seconds : 0.0;
     // A little early rather than a whole picture late.
     if (distance_m > SeldomM && this->loose != Loose::Carried && this->loose_seconds > 0.0 && this->loose_seconds < 0.8 * SeldomS)
     {
@@ -1139,6 +1148,11 @@ namespace
 QVector3D fromTo(const GeoWgs84Ellipsoid::EcefPositionD &from, const GeoWgs84Ellipsoid::EcefPositionD &to)
 {
     return QVector3D(float(to.x - from.x), float(to.y - from.y), float(to.z - from.z));
+}
+
+GeoWgs84Ellipsoid::EcefPositionD movedBy(const GeoWgs84Ellipsoid::EcefPositionD &from, const QVector3D &by)
+{
+    return {from.x + double(by.x()), from.y + double(by.y()), from.z + double(by.z())};
 }
 }
 
@@ -1261,18 +1275,21 @@ MapGlobeCharacterRagdoll::Parts MapBgfxMapView::figureParts(int person)
     std::optional<VehiclePose> place;
     std::vector<QMatrix4x4> skin;
     const std::vector<MapGlobeTerrainPhysics::Companion> &companions = this->terrain_physics.companions();
-    const bool passenger = std::any_of(companions.begin(), companions.end(), [person](const MapGlobeTerrainPhysics::Companion &one)
+    const std::vector<MapGlobeTerrainPhysics::Companion>::const_iterator passenger = std::find_if(companions.begin(), companions.end(),
+        [person](const MapGlobeTerrainPhysics::Companion &one)
         { return one.id == person && one.place == MapGlobeTerrainPhysics::Companion::Place::Riding; });
-    if ((figure == &this->player_figure || passenger) && this->terrain_physics.drivingVehicle())
+    if ((figure == &this->player_figure || passenger != companions.end()) && this->terrain_physics.drivingVehicle())
     {
         MapGlobeSeat seat;
         place = occupiedVehiclePose(&seat);
-        if (passenger)
+        if (passenger != companions.end())
         {
-            const std::optional<MapGlobeSeat> second = mapGlobePassengerSeat(this->terrain_physics.occupiedKind());
-            if (!second)
+            const std::vector<MapGlobeSeat> seats = mapGlobePassengerSeats(this->terrain_physics.occupiedKind());
+            if (passenger->seat >= seats.size())
                 return {};
-            seat = *second;
+            seat = seats[passenger->seat];
+            if (place)
+                place->origin = movedBy(place->origin, mapGlobeTurnToSeat(seat, place->basis));
         }
         skin = mapGlobeSeatedPose(figure->asset, seat, float(figure->bounds.maximum.y));
     }
@@ -2506,13 +2523,13 @@ void MapBgfxMapView::appendSeatedFigures(const MapGlobeVehiclePlacement &vehicle
                 poses.back().without_head = own;
         }
     }
-    // The passenger is also seen from the driver's own eyes.
-    const std::optional<MapGlobeSeat> passenger = mapGlobePassengerSeat(vehicle.kind);
+    // The passengers are also seen from the driver's own eyes.
+    const std::vector<MapGlobeSeat> seats = mapGlobePassengerSeats(vehicle.kind);
     const std::vector<MapGlobeTerrainPhysics::Companion> &companions = this->terrain_physics.companions();
-    for (std::size_t i = 0; passenger && i < std::min(companions.size(), this->companion_figures.size()); ++i)
+    for (std::size_t i = 0; i < std::min(companions.size(), this->companion_figures.size()); ++i)
         if (companions[i].place == MapGlobeTerrainPhysics::Companion::Place::Riding
-            && loadCompanionFigure(*this->companion_figures[i]))
-            appendSeatedFigure(this->companion_figures[i]->figure, *passenger, vehicle, pose, poses);
+            && companions[i].seat < seats.size() && loadCompanionFigure(*this->companion_figures[i]))
+            appendSeatedFigure(this->companion_figures[i]->figure, seats[companions[i].seat], vehicle, pose, poses);
 }
 
 // The pose is the simulated transform of the vehicle's body.
@@ -2523,6 +2540,7 @@ void MapBgfxMapView::appendSeatedFigure(PlayerFigure &figure, const MapGlobeSeat
     if (matrices.empty())
         return;
     mapGlobeBreathe(figure.asset, matrices, figure.exertion, 1.0);
+    pose.origin = movedBy(pose.origin, mapGlobeTurnToSeat(seat, pose.basis));
     const QVector3D forward = pose.basis.column(1).toVector3D();
     double longitude = 0.0;
     double latitude = 0.0;
@@ -2550,7 +2568,7 @@ void MapBgfxMapView::appendSeatedFigure(PlayerFigure &figure, const MapGlobeSeat
     {
         figure.seated = true;
         figure.cloth.restart();
-        figure.cloth_seconds = figure.rest_seconds = 0.0;
+        figure.cloth_seconds = figure.rest_seconds = figure.settled_seconds = 0.0;
     }
     std::vector<MapGlobeCharacterCloth::Support> supports;
     for (const MapGlobeSeatSupport &one : mapGlobeSeatSupports(seat, vehicle.kind))
@@ -2563,10 +2581,11 @@ void MapBgfxMapView::appendSeatedFigure(PlayerFigure &figure, const MapGlobeSeat
         figure.eyes.look(matrices, directionInModel(this->map_model->globeEyePose()->orientation, pose.basis));
     else
         figure.face.advance(figure.cloth_seconds, matrices, camera, figure.exertion.level(), figure.exertion.breath());
+    const bool closed = vehicle.kind == MapGlobeVehicleKind::Sherp;
     const double east = std::sin(heading) * moving.y() + std::cos(heading) * moving.x();
     const double north = std::cos(heading) * moving.y() - std::sin(heading) * moving.x();
-    figure.advanceLoose(matrices, heading * 180.0 / std::numbers::pi, QVector3D(float(east), float(north), moving.z()), false, 0.0,
-                        camera ? double(camera->length()) : 0.0);
+    figure.advanceLoose(matrices, heading * 180.0 / std::numbers::pi, closed ? QVector3D() : QVector3D(float(east), float(north), moving.z()), false, 0.0,
+                        camera ? double(camera->length()) : 0.0, closed);
     showPlayerFigure(figure, matrices);
     figure.seated_bounds.minimum = {seat.hip.x() - 0.9, seat.hip.y() - 1.0, seat.hip.z() - 1.0};
     figure.seated_bounds.maximum = {seat.hip.x() + 0.9, seat.hip.y() + 1.2, seat.hip.z() + 1.3};
@@ -2574,6 +2593,7 @@ void MapBgfxMapView::appendSeatedFigure(PlayerFigure &figure, const MapGlobeSeat
     pose.entrance = {};
     pose.gpu = &figure.gpu;
     pose.bounds = &figure.seated_bounds;
+    pose.sheltered = closed;
     poses.push_back(pose);
 }
 

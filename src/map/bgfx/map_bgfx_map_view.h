@@ -914,7 +914,7 @@ private:
         Loose loose = Loose::Moved;
         double loose_seconds = 0.0; // since they were simulated last
         void advanceLoose(std::span<const QMatrix4x4> matrices, double heading_deg, const QVector3D &moving_mps, bool airborne,
-                          double crouch, double distance_m);
+                          double crouch, double distance_m, bool still = false);
         double up_mps = 0.0;
         QVector3D carried_mps; // wind for hair and cloth of whoever is carried
         std::shared_ptr<const MapGlobeFigureSurface> surface;
@@ -923,6 +923,7 @@ private:
         std::vector<QMatrix4x4> fall_start; // the pose in which that began
         bool airborne = false;
         bool seated = false; // as shown last
+        double settled_seconds = 0.0; // hair and cloth, since he sat down in a closed cabin
         double rest_seconds = 0.0; // since the vehicle stopped
         MapGlobeExertion exertion;
         std::optional<GeoWgs84Ellipsoid::EcefPositionD> exerted_at; // where he was on his feet last

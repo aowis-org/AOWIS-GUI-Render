@@ -109,9 +109,9 @@ public:
     }
     std::uint64_t occupiedVehicleId() const { return this->occupied_vehicle_id; }
     bool drivingVehicle() const { return this->occupied_vehicle_id != 0; }
-    // Other people. Followers go with the player (MapGlobeCompanion): on foot, one
-    // of them in the passenger seat where the vehicle has one. They stay behind when
-    // the player drives off without them and turn up again when that ends. The
+    // Other people. Followers go with the player (MapGlobeCompanion): on foot, and
+    // in the vehicle as far as it has seats. The rest stays behind when
+    // the player drives off and turns up again when that ends. The
     // others are where they were left, also after the walk has ended.
     struct Companion
     {
@@ -121,6 +121,7 @@ public:
         // Never used again for another one.
         int id = 0;
         Place place = Place::Away;
+        std::size_t seat = 0; // while riding, of mapGlobePassengerSeats()
         GeoWgs84Ellipsoid::EcefPositionD feet;
         bool airborne = false;
         bool crouched = false;

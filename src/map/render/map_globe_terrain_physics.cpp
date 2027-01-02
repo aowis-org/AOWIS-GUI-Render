@@ -1018,10 +1018,15 @@ void MapGlobeTerrainPhysics::steerCompanion(std::size_t index, const MapGlobeSur
         return;
     }
     const bool driving = drivingVehicle() || walking.drivingVehicle();
-    // The seat is for the follower who has been there longest.
-    const bool first = std::none_of(this->player_companions.begin(), this->player_companions.begin() + std::ptrdiff_t(index),
-        [](const Companion &other) { return other.behaviour == Companion::Behaviour::Follow; });
-    if (first && driving && mapGlobePassengerSeat(this->occupied_kind))
+    // The best free seat; those who have been there longest choose first and everybody keeps his.
+    if (driving && own.place != Companion::Place::Riding)
+    {
+        own.seat = 0;
+        while (std::any_of(this->player_companions.begin(), this->player_companions.end(), [&own](const Companion &other)
+            { return other.place == Companion::Place::Riding && other.seat == own.seat; }))
+            ++own.seat;
+    }
+    if (driving && own.seat < mapGlobePassengerSeats(this->occupied_kind).size())
     {
         removeCompanionBody(own.id);
         own.place = Companion::Place::Riding;
