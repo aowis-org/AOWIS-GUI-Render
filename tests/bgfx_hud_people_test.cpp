@@ -133,6 +133,21 @@ int main(int argc, char **argv)
         check(button.x() > 0 && wide.click(button).action == Action::TogglePanini, "the wide view");
         wide.hud.setAnythingPlaced(true);
         wide.build();
+        // The slider for the eye height, if there is a text for it.
+        wide.hud.setEyeHeight(0.5, QStringLiteral("1.75 m"), QStringLiteral("3.00 m"));
+        wide.build();
+        QVector<MapBgfxHud::Command> dragged;
+        for (double y = 300; y < 800 && dragged.isEmpty(); y += 4)
+            for (double x = 1196; x > 4 && dragged.isEmpty(); x -= 4)
+                if (wide.hud.mousePress(x, y))
+                {
+                    wide.hud.mouseMove(4, y, nullptr);
+                    wide.hud.mouseRelease(4, y, nullptr, nullptr);
+                    dragged = wide.hud.takeCommands();
+                }
+        check(dragged.size() == 3 && dragged.front().action == Action::EyeHeight && dragged.front().phase == MapBgfxHud::Phase::Begin
+                  && dragged.front().number > 0.9 && dragged.back().phase == MapBgfxHud::Phase::End && dragged.back().number == 0.0, "the eye height");
+        wide.build();
         check(wide.find(Action::TogglePanini, MapBgfxHud::Command().value).x() > 0
                   && wide.find(Action::RemovePlaced, MapBgfxHud::Command().value).x() > 0, "beside the other button");
     }

@@ -1118,7 +1118,9 @@ void MapBgfxMapView::movePlayerFigure(PlayerFigure &figure, const GeoWgs84Ellips
     const GeoWgs84Ellipsoid::LocalFrame frame = GeoWgs84Ellipsoid::localFrameAtGeodetic(longitude, latitude, 0.0);
     const QVector3D moved(float(feet.x - figure.feet->x), float(feet.y - figure.feet->y),
                           float(feet.z - figure.feet->z));
-    figure.animator.advance(seconds, QVector3D::dotProduct(moved, frame.east), QVector3D::dotProduct(moved, frame.north),
+    // Shorter legs take more steps.
+    figure.animator.advance(seconds, double(QVector3D::dotProduct(moved, frame.east)) / figure.scale,
+                            double(QVector3D::dotProduct(moved, frame.north)) / figure.scale,
                             airborne, double(QVector3D::dotProduct(moved, frame.up)) / seconds);
     figure.airborne = airborne;
     if (figure.ground_normal.isNull())
@@ -1192,6 +1194,7 @@ void MapBgfxMapView::advancePlayerFigure(const MapGlobeWalking &walking, double 
         : walking.drivingVehicle() ? OwnView::Seated : OwnView::OnFoot;
     const bool own = this->own_view == OwnView::OnFoot;
     figure.visible = walking.playerFigureVisible() || own;
+    figure.scale = walking.figureScale();
     figure.animator.setLook(own ? std::optional<double>(walking.headingDeg()) : std::nullopt);
     figure.animator.setCrouch(walking.crouchShare());
     figure.animator.setPosture(walking.posture());
@@ -2458,7 +2461,8 @@ bool MapBgfxMapView::placeOwnEyes(MapGlobeWalking &walking, const std::optional<
             if (this->own_eyes && (*eye - *this->own_eyes).length() < 0.6f)
                 eye = *this->own_eyes + (*eye - *this->own_eyes) * float(1.0 - std::exp(-std::max(0.0, seconds) / 0.10));
             this->own_eyes = eye;
-            const QVector3D away = place->basis.mapVector(QVector3D(eye->x(), eye->z(), eye->y()));
+            const QVector3D away = place->basis.mapVector(QVector3D(eye->x(), eye->z(), eye->y()))
+                * float(this->own_view == OwnView::OnFoot ? figure.scale : 1.0);
             const QVector3D by(float(place->origin.x - usual.eye.x + double(away.x())), float(place->origin.y - usual.eye.y + double(away.y())),
                                float(place->origin.z - usual.eye.z + double(away.z())));
             // Somebody else's idea of where he is.
@@ -2644,7 +2648,7 @@ void MapBgfxMapView::appendFiguresOnFoot(std::vector<MapBgfxGlobeVehicleDrawPose
     const std::function<void(PlayerFigure &)> add = [&](PlayerFigure &figure)
     {
         if (figure.visible && figure.feet && figure.ready)
-            steps.push_back({&figure, {}, cameraInModel(eye, *figure.feet, figureBasis(figure)), std::nullopt});
+            steps.push_back({&figure, {}, cameraInModel(eye, *figure.feet, figureBasis(figure)) / float(figure.scale), std::nullopt});
     };
     if (on_ground && this->player_figure.visible && loadPlayerFigure())
     {
@@ -2800,7 +2804,8 @@ void MapBgfxMapView::appendPlayerFigure(PlayerFigure &figure, const std::vector<
     if (!GeoWgs84Ellipsoid::ecefToGeodetic(*figure.feet, &longitude, &latitude))
         return;
     const GeoWgs84Ellipsoid::LocalFrame frame = GeoWgs84Ellipsoid::localFrameAtGeodetic(longitude, latitude, 0.0);
-    const QMatrix4x4 basis = figureBasis(figure);
+    QMatrix4x4 basis = figureBasis(figure);
+    basis.scale(float(figure.scale));
     const QVector3D enu = mapBgfxHillshadeLightEnu();
     const QVector3D light = frame.east * enu.x() + frame.north * enu.y() + frame.up * enu.z();
     poses.push_back({*figure.feet, basis, light, frame.up, nullptr, {}, &figure.gpu,
@@ -4055,6 +4060,24 @@ void MapBgfxMapView::renderPanorama(const QSizeF &logical)
     this->panorama_gpu.draw(this->map_view_id, this->panorama_vertices);
 }
 
+void MapBgfxMapView::setEyeHeightM(double metres)
+{
+    this->eye_height_m = std::clamp(metres, MapGlobeWalking::LowestEyesM, MapGlobeWalking::HighestEyesM);
+    requestRedraw();
+}
+
+double MapBgfxMapView::eyeHeightAtM(double slider)
+{
+    const double metres = std::lerp(MapGlobeWalking::LowestEyesM, MapGlobeWalking::HighestEyesM, std::clamp(slider, 0.0, 1.0));
+    return std::round(100.0 * metres) / 100.0;
+}
+
+void MapBgfxMapView::setHudLengthFormatter(std::function<QString(double)> format)
+{
+    this->length_formatter = std::move(format);
+    requestRedraw();
+}
+
 void MapBgfxMapView::setPaniniProjection(bool enabled)
 {
     this->panini_wanted = enabled;
@@ -4921,6 +4944,9 @@ void MapBgfxMapView::renderHud(const QSizeF &logical, const MapBgfx2d::Camera &c
     const std::optional<MapGlobeBoarding::Sample> boarding = this->terrain_physics.boardingSample();
     this->hud.setBoardingStage(boarding ? std::optional(boarding->stage) : std::nullopt);
     showAnimations();
+    if (this->length_formatter)
+        this->hud.setEyeHeight((this->eye_height_m - MapGlobeWalking::LowestEyesM) / (MapGlobeWalking::HighestEyesM - MapGlobeWalking::LowestEyesM),
+                               this->length_formatter(this->eye_height_m), this->length_formatter(MapGlobeWalking::HighestEyesM));
     MapBgfxHud::FrameInputs inputs;
     inputs.viewport = logical;
     inputs.layout_direction = this->host->mapViewLayoutDirection();

@@ -19,6 +19,7 @@ class MapGlobeWalking
 {
 public:
     static constexpr double EyeHeightM = 1.7;
+    static constexpr double LowestEyesM = 0.5, HighestEyesM = 3.0;
     static constexpr double WalkSpeedMps = MapGlobeWalkingMotion::WalkSpeedMps;
     static constexpr double RunSpeedMps = MapGlobeWalkingMotion::RunSpeedMps;
     static constexpr double MaxElevationDeg = 89.0;
@@ -29,6 +30,11 @@ public:
     double longitudeDeg() const { return this->longitude_deg; }
     double latitudeDeg() const { return this->latitude_deg; }
     double groundHeightM() const { return this->ground_height_m; }
+    // Of somebody standing, above his feet. His figure is as much larger or smaller;
+    // the room that he needs and his speed stay.
+    void setEyeHeightM(double metres);
+    double eyeHeightM() const { return this->eye_height_m; }
+    double figureScale() const { return this->eye_height_m / EyeHeightM; }
     double headingDeg() const { return this->heading_deg; }
     double elevationDeg() const { return this->elevation_deg; }
 
@@ -235,6 +241,7 @@ private:
     double ground_height_m;
     double heading_deg;
     double elevation_deg = 0.0;
+    double eye_height_m = EyeHeightM;
     bool jump_requested = false;
     bool outside_view = false;
     bool fall_shown = false;

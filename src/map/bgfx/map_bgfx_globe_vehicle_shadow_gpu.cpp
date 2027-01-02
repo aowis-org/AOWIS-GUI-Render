@@ -55,6 +55,12 @@ double maskRadius(const MapGlobeVehicleBounds &bounds,const std::optional<MapGlo
     return radius+0.75;
 }
 
+// Figures may be drawn larger or smaller than they are modelled.
+double basisScale(const MapBgfxGlobeVehicleDrawPose &pose)
+{
+    return double(pose.basis.column(0).toVector3D().length());
+}
+
 double nearestCasterDepth(const MapGlobeVehicleBounds &bounds,
     const MapBgfxGlobeVehicleDrawPose &pose,const LightFrame &frame)
 {
@@ -174,7 +180,7 @@ void MapBgfxGlobeVehicleShadowFrame::applyTo(std::size_t pose_index,
 {
     if (!bgfx::isValid(this->depth) || this->cell_size <= 0 || pose.bounds == nullptr) return;
     const MapGlobeVehicleBounds &bounds = *pose.bounds;
-    const double reach = std::hypot(std::max(std::abs(bounds.minimum.x),std::abs(bounds.maximum.x)),
+    const double reach = basisScale(pose)*std::hypot(std::max(std::abs(bounds.minimum.x),std::abs(bounds.maximum.x)),
         std::max(std::abs(bounds.minimum.y),std::abs(bounds.maximum.y)),
         std::max(std::abs(bounds.minimum.z),std::abs(bounds.maximum.z)));
     struct Choice { std::size_t slot; double distance; };
@@ -270,7 +276,7 @@ MapBgfxGlobeVehicleShadowFrame MapBgfxGlobeVehicleShadowGpu::bake(
         const MapGlobeVehicleBounds &bounds = *pose.bounds;
         const MapGlobeVehicleBounds casterBounds = vehicle.entranceRig()
             ? mapGlobeVehicleEntranceBounds(bounds,*vehicle.entranceRig(),pose.entrance) : bounds;
-        const double radius = maskRadius(casterBounds,vehicle.wheelRig());
+        const double radius = maskRadius(casterBounds,vehicle.wheelRig())*std::max(1.0,basisScale(pose));
         if (!std::isfinite(radius) || radius <= 0.0 || radius > 20.0) continue;
         const double nearSun = nearestCasterDepth(casterBounds,pose,*frame);
         if (!std::isfinite(nearSun) || nearSun<=-DownSunReachM) continue;

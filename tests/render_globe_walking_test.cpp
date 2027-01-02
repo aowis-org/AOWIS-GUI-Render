@@ -47,6 +47,23 @@ int main()
           "explicit eye is valid WGS84");
     check(near(longitude, 8.0) && near(latitude, 50.0), "eye stays above feet");
     check(near(height, 400.0 + MapGlobeWalking::EyeHeightM), "standing eye height above ground");
+    {
+        MapGlobeWalking small = origin;
+        const std::function<double()> eyes = [&small]()
+        {
+            double x = 0.0, y = 0.0, z = 0.0;
+            GeoWgs84Ellipsoid::ecefToGeodetic(small.eyePose().eye, &x, &y, &z);
+            return z;
+        };
+        small.setEyeHeightM(1.2);
+        check(near(eyes(), 401.2) && near(small.groundHeightM(), 400.0) && near(small.figureScale(), 1.2 / 1.7), "another eye height");
+        small.setEyeHeightM(99.0);
+        check(near(small.eyeHeightM(), MapGlobeWalking::HighestEyesM), "within limits");
+        small.setDrivingCamera(small.eyePose().eye, 0.0, 0.0);
+        const double seated = eyes();
+        small.setEyeHeightM(1.0);
+        check(near(eyes(), seated), "not in a vehicle");
+    }
     check(initial_pose.ground_walk && initial_pose.magnification < 1.0, "wide first-person pose");
 
     const GeoWgs84Ellipsoid::LocalFrame frame = GeoWgs84Ellipsoid::localFrameAtGeodetic(8.0, 50.0, 400.0);

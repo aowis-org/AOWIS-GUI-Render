@@ -119,6 +119,10 @@ public:
         RemovePlaced,
         // The wide view in the same menu, on or off.
         TogglePanini,
+        // The slider for the height of the eyes there: number 0..1, phase Begin / Move / End.
+        EyeHeight,
+        // Right press on it: back to the usual height.
+        EyeHeightReset,
         // A map credit clicked: Command::url, to be opened in a browser.
         OpenMapCredit
     };
@@ -321,6 +325,8 @@ public:
     void setAnythingPlaced(bool placed) { this->anything_placed = placed; }
     // Checks its button in the menu.
     void setPaniniProjection(bool enabled) { this->panini_projection = enabled; }
+    // Position of its slider, 0 to 1, and its text; `widest`: one that is at least as long.
+    void setEyeHeight(double fraction, const QString &value, const QString &widest);
     // Animations offered in the open menu; none, and it does not mention them.
     struct AnimationGroup
     {
@@ -578,6 +584,7 @@ private:
         PlayerFigure, // in the small menu of somebody there
         RemovePlaced,
         PaniniToggle,
+        EyeHeightSlider,
         PersonChoice,
         AnimationGroup, // opens a list
         Animation, // and in it, index as group * AnimationsPerGroup + place
@@ -798,6 +805,12 @@ private:
     void personPopup(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache, const FrameInputs &inputs, const Palette &palette);
     bool anything_placed = false;
     bool panini_projection = false;
+    double eye_height_fraction = 0.0;
+    QString eye_height_value, eye_height_widest; // without them no slider
+    MapBgfxHudRect eye_height_track;
+    double eyeHeightFraction(double x) const;
+    // "View" in the menu; without a canvas only its height.
+    double viewSection(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache, double x, double y, double width, const Palette &palette);
     std::optional<double> figure_loading;
     bool placing = false;
     bool placing_failed = false;

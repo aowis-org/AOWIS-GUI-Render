@@ -1569,7 +1569,7 @@ MapGlobeWalkingStep MapGlobeTerrainPhysics::advancePlayerFall(const MapGlobeSurf
         const Vector middle = world.toLocal(fall.middle);
         const Vector from{middle.x, middle.y - fall.low_m, middle.z};
         feet = {std::lerp(from.x, feet.x, share), std::lerp(from.y, feet.y, share), std::lerp(from.z, feet.z, share)};
-        pivot = std::lerp(pivot, MapGlobeWalking::FollowPivotHeightM - 0.8 * MapGlobeWalking::ProneEyeDropM, share);
+        pivot = std::lerp(pivot, walking.figureScale() * (MapGlobeWalking::FollowPivotHeightM - 0.8 * MapGlobeWalking::ProneEyeDropM), share);
     }
     const Vector ecef = world.toEcef(feet);
     walking.setFeetPosition({ecef.x, ecef.y, ecef.z});
@@ -2574,8 +2574,10 @@ bool MapGlobeTerrainPhysics::toggleSideEntryDriving(const MapGlobeSurfacePrepara
         this->figure_visible = false;
         this->chase_diagnostics = {};
         const bool outside = walking.outsideView();
+        const double eyes = walking.eyeHeightM();
         walking = MapGlobeWalking(coordinate.longitude_deg,coordinate.latitude_deg,height+.05,facing->heading);
         walking.setOutsideView(outside);
+        walking.setEyeHeightM(eyes);
         return true;
     }
 #else

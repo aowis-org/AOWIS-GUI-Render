@@ -717,6 +717,73 @@ double MapBgfxHud::animationButtonWidth(MapBgfxHudTextCache *cache) const
     return this->animations.isEmpty() ? 0.0 : std::max(width, buttonWidth(cache, tr("Stop animation")) + 24.0);
 }
 
+void MapBgfxHud::setEyeHeight(double fraction, const QString &value, const QString &widest)
+{
+    this->eye_height_fraction = std::clamp(fraction, 0.0, 1.0);
+    this->eye_height_value = value;
+    this->eye_height_widest = widest;
+}
+
+double MapBgfxHud::eyeHeightFraction(double x) const
+{
+    const MapBgfxHudRect &track = this->eye_height_track;
+    const double travel = track.width - SliderHandleHeightPx;
+    if (!(travel > 0.0))
+        return 0.0;
+    const double along = std::clamp((x - track.x - 0.5 * SliderHandleHeightPx) / travel, 0.0, 1.0);
+    return this->right_to_left ? 1.0 - along : along;
+}
+
+double MapBgfxHud::viewSection(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache, double x, double y, double width,
+                               const Palette &palette)
+{
+    const QString heading = tr("View"), panini = tr("Panini projection"), label = tr("Eye height");
+    const QSizeF heading_size = cache->measure(heading, this->bold_font);
+    const double top = std::ceil(heading_size.height()) + 4.0, row = buttonHeight(cache), gap = 16.0;
+    if (canvas == nullptr)
+        return top + row;
+    drawText(canvas, cache, x + 0.5 * (width - heading_size.width()), y, heading, this->bold_font, palette.text);
+    y += top;
+    // Button, name, slider, value; the slider takes what is left, up to a handy length.
+    const bool slider = !this->eye_height_value.isEmpty();
+    const QSizeF label_size = cache->measure(label, this->font), value_size = cache->measure(this->eye_height_value, this->font);
+    const double value_width = std::max(value_size.width(), cache->measure(this->eye_height_widest, this->font).width());
+    const double button_width = buttonWidth(cache, panini) + 16.0;
+    const double fixed = button_width + (slider ? gap + label_size.width() + 8.0 + 8.0 + value_width : 0.0);
+    const double track_width = slider ? std::clamp(width - fixed, 40.0, 220.0) : 0.0;
+    const double start = std::floor(x + 0.5 * (width - fixed - track_width));
+    const std::function<double(double, double)> place = [this, start, fixed, track_width](double from, double wide)
+    {
+        return this->right_to_left ? start + fixed + track_width - from - wide : start + from;
+    };
+    drawButton(canvas, cache, MapBgfxHudRect{place(0.0, button_width), y, button_width, row}, panini,
+               Target{Element::PaniniToggle, -1, 0}, true, this->panini_projection, palette,
+               tr("A wider view without stretched edges"));
+    if (!slider)
+        return top + row;
+    double from = button_width + gap;
+    drawText(canvas, cache, place(from, label_size.width()), y + 0.5 * (row - label_size.height()), label, this->font, palette.text);
+    from += label_size.width() + 8.0;
+    const MapBgfxHudRect track{place(from, track_width), y, track_width, row};
+    this->eye_height_track = track;
+    const double middle = std::round(y + 0.5 * row);
+    canvas->fillRoundedRect(MapBgfxHudRect{track.x + 0.5 * SliderHandleHeightPx, middle - 0.5 * SliderGrooveWidthPx,
+                                           track_width - SliderHandleHeightPx, SliderGrooveWidthPx}, 2.0, withAlpha(palette.border, 160));
+    const Target target{Element::EyeHeightSlider, -1, 0};
+    const double along = this->right_to_left ? 1.0 - this->eye_height_fraction : this->eye_height_fraction;
+    const double handle_height = std::min(row, SliderHandleWidthPx);
+    const MapBgfxHudRect handle{track.x + along * (track_width - SliderHandleHeightPx), middle - 0.5 * handle_height,
+                                SliderHandleHeightPx, handle_height};
+    canvas->fillRoundedRect(handle, ButtonRadiusPx, this->armed == target ? palette.highlight
+        : this->hovered == target ? lighter(palette.button, 106) : palette.button);
+    canvas->strokeRoundedRect(handle, ButtonRadiusPx, 1.0, palette.border);
+    addHitBox(track, target, true, Cursor::Arrow, tr("Height of the eyes above the ground. The player character grows with it.\nRight click: back to the usual height"));
+    from += track_width + 8.0;
+    drawText(canvas, cache, place(from, value_size.width()), y + 0.5 * (row - value_size.height()), this->eye_height_value,
+             this->font, palette.text);
+    return top + row;
+}
+
 double MapBgfxHud::animationButtons(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache, double x, double y, double width, bool stacked,
                                     const Palette &palette)
 {
@@ -1024,7 +1091,9 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
         const double width = std::ceil(std::max({title_size.width(), detail_size.width(),
             cards_visible ? card_count * card_width + (card_count - 1.0) * gap : 0.0}) + 2.0 * FramePaddingPx);
         const double header_height = std::ceil(title_size.height() + detail_size.height() + 2.0 * FramePaddingPx + 3.0);
-        const double footer_height = cards_visible ? buttonHeight(cache) + gap : 0.0;
+        const double footer_height = cards_visible && this->anything_placed ? buttonHeight(cache) + gap : 0.0;
+        const double view_room = cards_visible
+            ? viewSection(nullptr, cache, 0.0, 0.0, width - 2.0 * FramePaddingPx, palette) + gap : 0.0;
         const double animation_height = cards_visible
             ? animationButtons(nullptr, cache, 0.0, 0.0, width - 2.0 * FramePaddingPx, false, palette) : 0.0;
         const double animation_room = animation_height > 0.0 ? animation_height + gap : 0.0;
@@ -1039,7 +1108,7 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
         if (cards_visible && people_count > 0)
         {
             const double inner = width - 2.0 * FramePaddingPx;
-            const double room = viewport_height - 2.0 * MarginPx - header_height - card_height - heading_height - footer_height - animation_room - 3.0 * gap;
+            const double room = viewport_height - 2.0 * MarginPx - header_height - card_height - heading_height - footer_height - view_room - animation_room - 3.0 * gap;
             for (int rows = 1; rows <= 2; ++rows)
             {
                 const int per_row = (people_count + rows - 1) / rows;
@@ -1057,7 +1126,7 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
         }
         const double person_height = std::floor(person_width * 4.0 / 3.0) + card_label_height + 6.0 + choice_height;
         const double height = header_height + (cards_visible ? card_height + gap : 0.0)
-            + (people_rows > 0 ? heading_height + people_rows * (person_height + gap) : 0.0) + animation_room + footer_height;
+            + (people_rows > 0 ? heading_height + people_rows * (person_height + gap) : 0.0) + animation_room + view_room + footer_height;
         const MapBgfxHudRect panel{std::floor((viewport_width - width) * 0.5), MarginPx, width, height};
         canvas->fillRoundedRect(panel, PanelRadiusPx, palette.panel);
         canvas->strokeRoundedRect(panel, PanelRadiusPx, 1.0, palette.border);
@@ -1088,25 +1157,15 @@ void MapBgfxHud::buildOnce(MapBgfxHudCanvas *canvas, MapBgfxHudTextCache *cache,
             if (footer_height > 0.0)
             {
                 const QString remove = tr("Remove all vehicles and people");
-                const QString panini = tr("Panini projection");
-                const double panini_width = buttonWidth(cache, panini) + 16.0;
-                const double remove_width = this->anything_placed ? buttonWidth(cache, remove) + 16.0 : 0.0;
-                const double between = this->anything_placed ? gap : 0.0;
-                // Both in one row, narrower if they have to be.
-                const double fitting = std::min(1.0, (width - 2.0 * FramePaddingPx - between) / (panini_width + remove_width));
-                const double start = std::floor(panel.x + 0.5 * (width - fitting * (panini_width + remove_width) - between));
-                const double top = panel.y + height - footer_height;
-                const double panini_x = this->right_to_left ? start + fitting * remove_width + between : start;
-                drawButton(canvas, cache, MapBgfxHudRect{panini_x, top, fitting * panini_width, footer_height - gap}, panini,
-                           Target{Element::PaniniToggle, -1, 0}, true, this->panini_projection, palette,
-                           tr("A wider view without stretched edges"));
-                if (this->anything_placed)
-                    drawButton(canvas, cache, MapBgfxHudRect{this->right_to_left ? start : start + fitting * panini_width + between, top,
-                                   fitting * remove_width, footer_height - gap},
-                               remove, Target{Element::RemovePlaced, -1, 0}, true, false, palette);
+                const double button_width = std::min(width - 2.0 * FramePaddingPx, buttonWidth(cache, remove) + 16.0);
+                drawButton(canvas, cache, MapBgfxHudRect{std::floor(panel.x + 0.5 * (width - button_width)),
+                               panel.y + height - footer_height, button_width, footer_height - gap},
+                           remove, Target{Element::RemovePlaced, -1, 0}, true, false, palette);
             }
+            viewSection(canvas, cache, panel.x + FramePaddingPx, panel.y + height - footer_height - view_room,
+                        width - 2.0 * FramePaddingPx, palette);
             if (animation_room > 0.0)
-                animationButtons(canvas, cache, panel.x + FramePaddingPx, panel.y + height - footer_height - animation_room,
+                animationButtons(canvas, cache, panel.x + FramePaddingPx, panel.y + height - footer_height - view_room - animation_room,
                                  width - 2.0 * FramePaddingPx, false, palette);
             if (people_rows > 0)
             {
@@ -2699,6 +2758,7 @@ bool MapBgfxHud::hitBoxLive(const HitBox &box) const
         case Element::PersonSpawn:
         case Element::RemovePlaced:
         case Element::PaniniToggle:
+        case Element::EyeHeightSlider:
             return this->walking_active && this->vehicle_menu_open && !this->driving_active && !this->boarding_stage;
         case Element::PersonVariants:
             return this->walking_active && this->vehicle_menu_open && !this->driving_active && !this->boarding_stage;
@@ -3064,6 +3124,17 @@ bool MapBgfxHud::mousePress(double x, double y)
             this->open_person_at = QPointF(x, y);
             this->press_consumed = true;
             return true;
+        case Element::EyeHeightSlider:
+        {
+            this->armed = target;
+            Command command;
+            command.action = Action::EyeHeight;
+            command.number = eyeHeightFraction(x);
+            command.phase = Phase::Begin;
+            this->pending_commands.append(command);
+            this->press_consumed = true;
+            return true;
+        }
         case Element::GlobeSlider:
         {
             // Dragged from the press on: the value follows the pointer.
@@ -3136,6 +3207,15 @@ MapBgfxHud::Action MapBgfxHud::mouseRelease(double x, double y, bool *consumed, 
     if (command != nullptr)
         *command = Command();
     // Continuous interactions end wherever the button is released.
+    if (armed_target.element == Element::EyeHeightSlider)
+    {
+        Command end;
+        end.action = Action::EyeHeight;
+        end.number = eyeHeightFraction(x);
+        end.phase = Phase::End;
+        this->pending_commands.append(end);
+        return Action::None;
+    }
     if (armed_target.element == Element::GlobeSlider)
     {
         Command end;
@@ -3194,7 +3274,15 @@ bool MapBgfxHud::mouseMove(double x, double y, bool *over_button)
     this->pointer_inside = true;
     if (this->armed.element == Element::LegendComboScroll)
         dragComboThumbTo(y);
-    if (this->armed.element == Element::GlobeSlider)
+    if (this->armed.element == Element::EyeHeightSlider)
+    {
+        Command command;
+        command.action = Action::EyeHeight;
+        command.number = eyeHeightFraction(x);
+        command.phase = Phase::Move;
+        this->pending_commands.append(command);
+    }
+    else if (this->armed.element == Element::GlobeSlider)
     {
         Command command;
         command.action = Action::GlobeSlider;
@@ -3241,6 +3329,13 @@ bool MapBgfxHud::mousePressRight(double x, double y)
         Command command;
         command.action = Action::GlobeSliderReset;
         command.group = target.index;
+        this->pending_commands.append(command);
+        return true;
+    }
+    if (target.element == Element::EyeHeightSlider && !popupOpen())
+    {
+        Command command;
+        command.action = Action::EyeHeightReset;
         this->pending_commands.append(command);
         return true;
     }

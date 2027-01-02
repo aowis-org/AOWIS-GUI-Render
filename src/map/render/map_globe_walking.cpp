@@ -64,9 +64,20 @@ bool MapGlobeWalking::advancePosture(MapGlobeStance taken, double seconds)
     return this->current_posture.advance(taken, seconds);
 }
 
+void MapGlobeWalking::setEyeHeightM(double metres)
+{
+    if (!std::isfinite(metres))
+        return;
+    const double wanted = std::clamp(metres, LowestEyesM, HighestEyesM);
+    // In a vehicle the eyes are where they are.
+    if (this->driving_vehicle)
+        this->ground_height_m += this->eye_height_m - wanted;
+    this->eye_height_m = wanted;
+}
+
 double MapGlobeWalking::eyeDropM() const
 {
-    return std::lerp(CrouchEyeDropM * this->crouch_share,
+    return figureScale() * std::lerp(CrouchEyeDropM * this->crouch_share,
                      std::lerp(AllFoursEyeDropM, ProneEyeDropM, this->current_posture.flatness()), this->current_posture.low());
 }
 
@@ -74,7 +85,7 @@ double MapGlobeWalking::pivotHeightM() const
 {
     if (this->fall_pivot_m)
         return *this->fall_pivot_m;
-    return std::max(FollowPivotLowestM, FollowPivotHeightM + this->follow_pivot_offset_m - 0.8 * eyeDropM());
+    return std::max(FollowPivotLowestM, FollowPivotHeightM * figureScale() + this->follow_pivot_offset_m - 0.8 * eyeDropM());
 }
 
 void MapGlobeWalking::raiseFollowPivot(double steps)
@@ -432,7 +443,7 @@ bool MapGlobeWalking::setDrivingCamera(const GeoWgs84Ellipsoid::EcefPositionD &e
         || std::abs(elevation-this->elevation_deg) > 1e-5;
     this->longitude_deg = lon;
     this->latitude_deg = lat;
-    this->ground_height_m = height - EyeHeightM;
+    this->ground_height_m = height - this->eye_height_m;
     this->heading_deg = heading;
     this->elevation_deg = elevation;
     this->driving_vehicle = true;
@@ -597,7 +608,7 @@ MapGlobeEyePose MapGlobeWalking::lookPose(double elevation_deg) const
 
     MapGlobeEyePose pose;
     pose.eye = GeoWgs84Ellipsoid::geodeticToEcefD(this->longitude_deg, this->latitude_deg,
-                                                this->ground_height_m + EyeHeightM - eyeDropM());
+                                                this->ground_height_m + this->eye_height_m - eyeDropM());
     pose.orientation = QQuaternion::fromAxes(right.normalized(), up, -forward.normalized()).normalized();
     // MapModel's nominal vertical FoV is 45 degrees; widen it to 70 degrees.
     pose.magnification = std::tan(qDegreesToRadians(22.5)) / std::tan(qDegreesToRadians(35.0));

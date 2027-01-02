@@ -320,6 +320,12 @@ public:
     // MapBgfxHud::Action::TogglePanini.
     void setPaniniProjection(bool enabled);
     bool paniniProjection() const { return this->panini_wanted; }
+    // MapBgfxHud::Action::EyeHeight: the slider in the walking menu. The host owns the
+    // value and gives it to MapGlobeWalking::setEyeHeightM(). Without a text for a length
+    // in metres there is no slider.
+    void setEyeHeightM(double metres);
+    static double eyeHeightAtM(double slider); // 0 to 1, in whole centimetres
+    void setHudLengthFormatter(std::function<QString(double metres)> format);
     // MapBgfxHud::Action::RemovePlaced: all vehicles and people.
     void removeAllPlaced();
     // A figure of the host's (a GLB as in docs/host-integration.md) for the
@@ -758,6 +764,8 @@ private:
     // picture of its own (scene_view_id), otherwise into the map view.
     MapBgfxPaniniGpu panini_gpu;
     bool panini_wanted = false;
+    double eye_height_m = MapGlobeWalking::EyeHeightM; // as the menu shows it
+    std::function<QString(double)> length_formatter;
     double panini_share = 0.0; // gradually 0 to 1
     bgfx::ViewId panini_view_id = 0;
     bgfx::ViewId scene_view_id = 0;
@@ -890,6 +898,7 @@ private:
         MapGlobeVehicleBounds low_bounds; // and on the ground
         QVector3D ground_normal; // smoothed, ECEF
         MapGlobeCharacterAnimator animator;
+        double scale = 1.0; // as drawn on foot; MapGlobeWalking::figureScale()
         MapGlobeCharacterCloth cloth;
         MapGlobeCharacterFace face;
         MapGlobeCharacterEyes eyes;
